@@ -208,7 +208,7 @@ gpu_cooling.o: amr_parameters.o cooling_module.o hydro_parameters.o oct_commons.
 gpu_core.o: amr_parameters.o constants.o cub_module_radix_sort_f.o gpu_feedback.o gpu_runner.o gpu_sink.o gpu_utils.o hydro_parameters.o ramses_commons.o
 gpu_core_merger.o: amr_parameters.o constants.o cub_inclusive_scan_f.o cub_module_radix_sort_f.o gpu_feedback.o gpu_runner.o gpu_utils.o ramses_commons.o
 gpu_core_star.o: amr_parameters.o constants.o core_sf_support.o gpu_runner.o gpu_utils.o ramses_commons.o star_formation_common.o
-gpu_cr.o: amr_parameters.o cr_parameters.o gpu_utils.o hydro_parameters.o oct_commons.o rt_parameters.o
+gpu_cr.o: amr_parameters.o cr_parameters.o gpu_hydro.o gpu_utils.o hydro_parameters.o oct_commons.o rt_parameters.o
 gpu_feedback.o: amr_parameters.o gpu_utils.o hydro_parameters.o oct_commons.o
 gpu_flag.o: amr_parameters.o gpu_feedback.o gpu_utils.o hydro_parameters.o oct_commons.o
 gpu_hilbert.o: amr_parameters.o hilbert.o

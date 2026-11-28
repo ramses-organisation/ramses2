@@ -2422,7 +2422,8 @@ contains
     call cr_transport_kernel<<<num_octs, 64, shmem_bytes>>>(grid, nbor, uold, bold, cruold, unew, crunew, &
          & cr_dep_val, cr_dep_src, gamma_rad, d_cr_d_code, d_cr_d_perp_factors, &
          & head_idx, num_octs, sim%m%ngridmax, int(sim%r%iecr,4), cr_c, dt, dx, &
-         & sim%r%cr_isotropic_pressure, reset_at_refined, do_deposit, cr_fail_d)
+         & sim%r%cr_isotropic_pressure, reset_at_refined, do_deposit, cr_fail_d, &
+         & sim%r%cr_streaming_diffusion, real(sim%r%cr_v_alfven,kind=dp), real(sim%r%cr_dmax_code,kind=dp))
     call GPU_Error_Check(__FILE__, __LINE__)
     call nvtxEndRange()
 
@@ -2462,16 +2463,27 @@ contains
 
     integer(kind=4) :: head_idx, num_octs
     integer :: num_blocks
+    real(kind=8) :: scale_l, scale_t, scale_d, scale_v, scale_nH, scale_T2, dtcool
 
     head_idx = sim%m%head(ilevel)
     num_octs = sim%m%noct(ilevel)
     if (num_octs <= 0) return
     num_blocks = (num_octs + 15) / 16
     d_cr_d_code = real(sim%r%cr_d_code, kind=dp)
+    ! CR cooling time step in seconds and hydrogen density scale of the current step
+    scale_nH = 0d0
+    dtcool = 0d0
+    if (sim%r%cr_cooling) then
+       call units(sim%r,sim%g,scale_l,scale_t,scale_d,scale_v,scale_nH,scale_T2)
+       dtcool = sim%g%dtnew(ilevel) * scale_t
+    end if
     call nvtxStartRange("GPU CR source terms", color=0)!green
-    call cr_source_kernel<<<num_blocks, dim3(twotondim,16,1)>>>(grid, bold, unew, crunew, gamma_rad, &
-         & d_cr_d_code, d_cr_d_perp_factors, head_idx, num_octs, int(sim%r%iecr,4), &
-         & real(sim%g%cr_c(ilevel),kind=dp), real(sim%g%dtnew(ilevel),kind=dp), sim%r%cr_isotropic_pressure)
+    call cr_source_kernel<<<num_blocks, dim3(twotondim,16,1)>>>(grid, nbor, father, uold, bold, unew, crunew, &
+         & gamma_rad, d_cr_d_code, d_cr_d_perp_factors, head_idx, num_octs, sim%m%ngridmax, int(sim%r%iecr,4), &
+         & real(sim%g%cr_c(ilevel),kind=dp), real(sim%g%dtnew(ilevel),kind=dp), real(sim%r%boxlen/2**ilevel,kind=dp), &
+         & sim%r%cr_isotropic_pressure, sim%r%cr_streaming_diffusion, sim%r%cr_streaming_heating, &
+         & real(sim%r%cr_v_alfven,kind=dp), real(sim%r%cr_dmax_code,kind=dp), sim%r%cr_cooling, &
+         & real(scale_nH,kind=dp), real(dtcool,kind=dp), real(sim%r%cr_c_fraction,kind=dp))
     call GPU_Error_Check(__FILE__, __LINE__)
     call nvtxEndRange()
 
