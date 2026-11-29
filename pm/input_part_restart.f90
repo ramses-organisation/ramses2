@@ -61,7 +61,7 @@ subroutine m_input_part_restart(pst)
 
      ! Call recursive slave routine
      call r_input_part_restart(pst,npart_file,ncpu_file+1,output,2)
-     write(*,*)'Total mass in dark matter=',output%mass
+     write(*,'(" Total mass in dark matter = ",1PE13.7)')output%mass
 
      ! Deallocate local array
      deallocate(npart_file)
@@ -98,7 +98,7 @@ subroutine m_input_part_restart(pst)
 
      ! Call recursive slave routine
      call r_input_part_restart(pst,npart_file,ncpu_file+1,output,2)
-     write(*,*)'Total mass in stars=',output%mass
+     write(*,'(" Total mass in stars = ",1PE13.7)')output%mass
      pst%s%g%mass_star_tot=output%mass
 
      ! Deallocate local array
@@ -136,7 +136,7 @@ subroutine m_input_part_restart(pst)
 
      ! Call recursive slave routine
      call r_input_part_restart(pst,npart_file,ncpu_file+1,output,2)
-     write(*,*)'Total mass in sinks=',output%mass
+     write(*,'(" Total mass in sinks = ",1PE13.7)')output%mass
      pst%s%g%mass_sink_tot=output%mass
 
      ! Deallocate local array
@@ -174,7 +174,7 @@ subroutine m_input_part_restart(pst)
 
      ! Call recursive slave routine
      call r_input_part_restart(pst,npart_file,ncpu_file+1,output,2)
-     write(*,*)'Total mass in cores=',output%mass
+     write(*,'(" Total mass in cores = ",1PE13.7)')output%mass
      pst%s%g%mass_sink_tot=pst%s%g%mass_sink_tot+output%mass
 
      ! Deallocate local array

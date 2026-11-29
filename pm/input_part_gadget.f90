@@ -33,9 +33,9 @@ subroutine m_input_part_gadget(pst)
   ! Call recursive slave routine
   call r_input_part_gadget(pst,dummy,1,output,12)
 
-  write(*,*)'Total mass in gas=',output%mass_gas
-  write(*,*)'Total mass in dark matter=',output%mass_halo
-  write(*,*)'Total mass in stars=',output%mass_star
+  write(*,'(" Total mass in gas = ",1PE13.7)')output%mass_gas
+  write(*,'(" Total mass in dark matter = ",1PE13.7)')output%mass_halo
+  write(*,'(" Total mass in stars = ",1PE13.7)')output%mass_star
 
   write(*,*)'Total number of particles in gas=',output%ngas
   write(*,*)'Total number of particles in dark matter=',output%nhalo
