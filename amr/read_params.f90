@@ -1028,9 +1028,9 @@ subroutine m_read_params(pst)
 #endif
 #ifdef DO_RT
   if(.not. rt)then
-     write(*,*)'You are not using the rt solver but'
-     write(*,*)'the code was compiled with RT=1'
-     write(*,*)'This is just a warning and RAMSES will continue'
+     write(*,'(1x,a)')c_dim()//'You are not using the rt solver but'//c_reset()
+     write(*,'(1x,a)')c_dim()//'the code was compiled with RT=1'//c_reset()
+     write(*,'(1x,a)')c_dim()//'This is just a warning and RAMSES will continue'//c_reset()
   endif
 #else
   if(rt)then
