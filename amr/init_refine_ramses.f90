@@ -43,8 +43,8 @@ subroutine m_init_refine_ramses(pst)
   ! Read parameters from output file
   file_params=TRIM(r%initfile(r%levelmin))//'/params.bin'
   call input_params(mdl,r,g,file_params,ncpu_file,ncpu_file_dummy,levelmin_file,nlevelmax_file)
-  write(*,'(" Output folder has levelmin=",I4)')levelmin_file
-  write(*,'(" Output folder has levelmax=",I4)')nlevelmax_file
+  write(*,'(" Output folder has levelmin = ",I0)')levelmin_file
+  write(*,'(" Output folder has levelmax = ",I0)')nlevelmax_file
 
   ! Broadcast parameters to all CPUs.
   call m_broadcast_params(pst)

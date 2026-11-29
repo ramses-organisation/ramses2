@@ -50,8 +50,8 @@ subroutine m_init_refine_restart(pst)
      file_rt='backup_'//TRIM(nchar)//'/rt_groups.bin'
      call input_rt_groups(r,g,file_rt)
   endif
-  write(*,'(" Restart snapshot has levelmin=",I4)')levelmin_file
-  write(*,'(" Restart snapshot has levelmax=",I4)')nlevelmax_file
+  write(*,'(" Restart snapshot has levelmin = ",I0)')levelmin_file
+  write(*,'(" Restart snapshot has levelmax = ",I0)')nlevelmax_file
 
   ! Broadcast parameters to all CPUs.
   call m_broadcast_params(pst)

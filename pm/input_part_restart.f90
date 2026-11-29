@@ -37,7 +37,7 @@ subroutine m_input_part_restart(pst)
      call title(pst%s%r%nrestart,nchar)
      file_head='backup_'//TRIM(nchar)//'/part_header.txt'
      call input_header(pst%s%r,pst%s%g,file_head,npart_tot_file,ncpu_file)
-     write(*,'(" Restart snapshot has ",I12," DM particles")')npart_tot_file
+     write(*,'(" Restart snapshot has ",I0,"DM particles")')npart_tot_file
 
      ! Allocate local array
      allocate(npart_file(0:ncpu_file))
@@ -74,7 +74,7 @@ subroutine m_input_part_restart(pst)
      call title(pst%s%r%nrestart,nchar)
      file_head='backup_'//TRIM(nchar)//'/star_header.txt'
      call input_header(pst%s%r,pst%s%g,file_head,npart_tot_file,ncpu_file)
-     write(*,'(" Restart snapshot has ",I12," star particles")')npart_tot_file
+     write(*,'(" Restart snapshot has ",I0,"star particles")')npart_tot_file
 
      ! Allocate local array
      allocate(npart_file(0:ncpu_file))
@@ -112,7 +112,7 @@ subroutine m_input_part_restart(pst)
      call title(pst%s%r%nrestart,nchar)
      file_head='backup_'//TRIM(nchar)//'/sink_header.txt'
      call input_header(pst%s%r,pst%s%g,file_head,npart_tot_file,ncpu_file)
-     write(*,'(" Restart snapshot has ",I12," sink particles")')npart_tot_file
+     write(*,'(" Restart snapshot has ",I0,"sink particles")')npart_tot_file
 
      ! Allocate local array
      allocate(npart_file(0:ncpu_file))
@@ -150,7 +150,7 @@ subroutine m_input_part_restart(pst)
      call title(pst%s%r%nrestart,nchar)
      file_head='backup_'//TRIM(nchar)//'/core_header.txt'
      call input_header(pst%s%r,pst%s%g,file_head,npart_tot_file,ncpu_file)
-     write(*,'(" Restart snapshot has ",I12," core particles")')npart_tot_file
+     write(*,'(" Restart snapshot has ",I0,"core particles")')npart_tot_file
 
      ! Allocate local array
      allocate(npart_file(0:ncpu_file))
@@ -188,7 +188,7 @@ subroutine m_input_part_restart(pst)
      call title(pst%s%r%nrestart,nchar)
      file_head='backup_'//TRIM(nchar)//'/tree_header.txt'
      call input_header(pst%s%r,pst%s%g,file_head,npart_tot_file,ncpu_file)
-     write(*,'(" Restart snapshot has ",I12," tree particles")')npart_tot_file
+     write(*,'(" Restart snapshot has ",I0,"tree particles")')npart_tot_file
 
      ! Allocate local array
      allocate(npart_file(0:ncpu_file))

@@ -147,8 +147,8 @@ subroutine m_update_time(pst,ilevel,done)
 #endif
         endif
         write(*,'(a)')trim(line)
-        if(r%star)write(*,'(" Total mass in stars=",1PE14.7)')g%mass_star_tot
-        if(r%sink.or.r%core)write(*,'(" Total mass in sinks=",1PE14.7)')g%mass_sink_tot
+        if(r%star)write(*,'(" Total mass in stars = ",1PE13.7)')g%mass_star_tot
+        if(r%sink.or.r%core)write(*,'(" Total mass in sinks = ",1PE13.7)')g%mass_sink_tot
         if(r%rt.and.r%rt_nsubcycle>1.and.g%rt_nsub_max>0)then
            write(*,'(" RT subcycles min=",I0," max=",I0)')g%rt_nsub_min,g%rt_nsub_max
            g%rt_nsub_min=huge(0)

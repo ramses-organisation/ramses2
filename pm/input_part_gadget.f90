@@ -37,9 +37,9 @@ subroutine m_input_part_gadget(pst)
   write(*,'(" Total mass in dark matter = ",1PE13.7)')output%mass_halo
   write(*,'(" Total mass in stars = ",1PE13.7)')output%mass_star
 
-  write(*,*)'Total number of particles in gas=',output%ngas
-  write(*,*)'Total number of particles in dark matter=',output%nhalo
-  write(*,*)'Total number of particles in stars=',output%nstar
+  write(*,'(" Total number of particles in gas = ",I0)')output%ngas
+  write(*,'(" Total number of particles in dark matter = ",I0)')output%nhalo
+  write(*,'(" Total number of particles in stars = ",I0)')output%nstar
 
   if(pst%s%r%part)pst%s%p%npart_tot=output%nhalo
   if(pst%s%r%hydro)pst%s%gas%npart_tot=output%ngas
