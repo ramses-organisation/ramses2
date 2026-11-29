@@ -6,10 +6,10 @@ from plot_backend import set_backend
 import argparse
 import ramses as ram
 
-parser = argparse.ArgumentParser(description="Compare the halo mass functions of several runs from the clump catalogs")
-parser.add_argument("nout", help="enter output number")
+parser = argparse.ArgumentParser(description="Compare the halo mass functions of several runs and outputs from the clump catalogs")
+parser.add_argument("nout", help="output numbers: 7, 3,5,7 or 3:7")
 parser.add_argument("paths", nargs="+", help="run directories containing output_*")
-parser.add_argument("--labels", nargs="+", help="legend labels, one per run")
+parser.add_argument("--labels", nargs="+", help="legend labels, one per (run, output) pair")
 parser.add_argument("--nbin", help="number of bins per dex")
 parser.add_argument("--npart", help="minimum number of dark matter particles per halo (default 100)")
 parser.add_argument("--mass_min", nargs="?", type=int, const=100,
@@ -18,10 +18,22 @@ parser.add_argument("--out", help="output a png image")
 args = parser.parse_args()
 no_display = set_backend()
 
-nout = args.nout
-labels = args.labels if args.labels else args.paths
-if len(labels) != len(args.paths):
-    print("Need one label per run")
+def parse_nouts(s):
+    # "7" -> [7], "3,5,7" -> [3,5,7], "3:7" -> [3,4,5,6,7]
+    nouts = []
+    for item in s.split(","):
+        if ":" in item:
+            n1, n2 = item.split(":")
+            nouts += list(range(int(n1), int(n2)+1))
+        else:
+            nouts.append(int(item))
+    return nouts
+
+# One curve per (run, output) pair
+nouts = parse_nouts(args.nout)
+runs = [(nout, path) for path in args.paths for nout in nouts]
+if args.labels and len(args.labels) != len(runs):
+    print("Need one label per (run, output) pair: %d" % len(runs))
     exit()
 if args.nbin==None:
     nbin=4
@@ -33,9 +45,11 @@ npart_min = int(args.npart) if args.npart else 100
 masses = []
 vols = []
 mparts = []
-for path in args.paths:
+redshifts = []
+for nout, path in runs:
     print("Reading output number ",nout," in ",path)
     i=ram.rd_info(nout,path=path+"/")
+    redshifts.append(1/i.aexp - 1)
     c=ram.rd_clump(nout,path=path+"/")
     unit_m = i.unit_d * i.unit_l**3 / 2e33
     # Halos are central clumps (index = parent = halo), mass = mpatch
@@ -45,6 +59,16 @@ for path in args.paths:
     vols.append((i.boxlen * i.unit_l / i.aexp / 3.08568e24)**3)
     # Dark matter particle mass, assuming unigrid initial conditions at levelmin
     mparts.append((1 - i.omega_b/i.omega_m) * i.boxlen**3 / 2**(3*i.levelmin) * unit_m)
+
+# Default labels: run path, redshift, or both
+if args.labels:
+    labels = args.labels
+elif len(nouts) == 1:
+    labels = [path for nout, path in runs]
+elif len(args.paths) == 1:
+    labels = ["z=%.2f" % z for z in redshifts]
+else:
+    labels = ["%s z=%.2f" % (path, z) for (nout, path), z in zip(runs, redshifts)]
 
 # Common logarithmic bins
 lmin = np.floor(np.log10(min([np.min(m) for m in masses]))*nbin)/nbin
