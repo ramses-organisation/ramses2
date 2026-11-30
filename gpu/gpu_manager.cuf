@@ -629,7 +629,8 @@ subroutine gpu_allocate_amr(sim)
 #ifdef DO_CR
   allocate(cruold(1:twotondim,1:ncruvar,1:sim%m%ngridmax+sim%m%ncachemax))
   allocate(crunew(1:twotondim,1:ncruvar,1:sim%m%ngridmax))
-  if(sim%r%cr .and. sim%r%cr_advect)then
+  ! Star particles switch CR advection on after this allocation (input_part, star formation)
+  if(sim%r%cr .and. (sim%r%cr_advect .or. sim%r%star))then
      allocate(cr_dep_val(1:2*ndim,1:4,1:ncrgrp*(ndim+1),1:sim%m%ncachemax))
      allocate(cr_dep_src(1:2*ndim,1:sim%m%ncachemax))
   endif
