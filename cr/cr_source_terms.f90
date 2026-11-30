@@ -62,7 +62,7 @@ subroutine cr_source_terms(s,ilevel)
   integer,dimension(1:twondim)::igridn,icelln,refined
   type(msg_large_realdp)::dummy_large_realdp
   real(kind=8),dimension(1:nvector,1:ndim,1:ncrgrp),save::gradecr_loc,gradpcr_loc
-  real(kind=8),dimension(1:3)::vs_loc,bloc
+  real(kind=8),dimension(1:3)::vs_loc,vs_grp,bloc
 
   real(kind=8)::dx, dx_g,dx_d
   real(kind=8)::pcrg,pcrd,sqrt3,fred,frotx,froty,frotz,sint,cost,sinp,cosp
@@ -214,7 +214,7 @@ subroutine cr_source_terms(s,ilevel)
               bdotgradE_loc = bdotgradE_loc + bloc(idim)*gradecr_loc(i,idim,iGrp)
             enddo
             ! Local streaming velocity, needed for eq 18 in Jiang & Oh
-            vs_loc(:) = -vs_loc(:) * bdotgradE_loc / max(1d-50,abs(bdotgradE_loc)) !! eq 3 in PO17
+            vs_grp(:) = -vs_loc(:) * bdotgradE_loc / max(1d-50,abs(bdotgradE_loc)) !! eq 3 in PO17
 
             Ecr = max(m%unew(ind,r%iEcr+igrp-1,ind_leaf(i)),smallecr) ! Ecr
 
@@ -239,7 +239,7 @@ subroutine cr_source_terms(s,ilevel)
             call rotatevec(sint, cost, sinp, cosp, frotx, froty, frotz)
             v1=0. ; v2=0. ; v3=0.
             if(r%cr_streaming_heating) then
-              v1 = vs_loc(1) ; v2 = vs_loc(2) ; v3 = vs_loc(3)
+              v1 = vs_grp(1) ; v2 = vs_grp(2) ; v3 = vs_grp(3)
             endif
 
             ! Rotate streaming velocity
