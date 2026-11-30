@@ -41,7 +41,7 @@ recursive subroutine m_amr_step(pst,ilevel,icount,done)
   use rt_step_module, only: m_rt_step
   use cr_godunov_fine_module, only: r_set_crunew, r_conserve_cr_flux
   use cr_step_module, only: m_cr_step
-  use sink_evolution_module, only: r_sink_evolution, out_accretion_t
+  use sink_evolution_module, only: r_sink_evolution, in_sink_evolution_t, out_accretion_t
   use sink_mechanical_module, only: m_sink_mechanical
   use sink_merger_module, only: r_sink_merger
   use turb_driving, only: r_drive_turb
@@ -70,6 +70,7 @@ recursive subroutine m_amr_step(pst,ilevel,icount,done)
   type(out_core_to_star_t) :: output_core_star
   type(in_feedback_t) :: input_fbk
   type(out_feedback_t) :: output_fbk
+  type(in_sink_evolution_t) :: input_acc
   type(out_accretion_t) :: output_acc
   type(core_step_state_t) :: core_state
   real(kind=8) :: mass_fbk
@@ -406,7 +407,9 @@ recursive subroutine m_amr_step(pst,ilevel,icount,done)
         endif
      else
         call m_timer('sink - evolution','start')
-        call r_sink_evolution(pst,ilevel,1,output_acc,2)
+        input_acc%ilevel=ilevel
+        input_acc%texp_old=g%texp_old(ilevel)
+        call r_sink_evolution(pst,input_acc,storage_size(input_acc)/32,output_acc,2)
         if(output_acc%mass>0)then
            g%mass_sink_tot=g%mass_sink_tot+output_acc%mass
         end if

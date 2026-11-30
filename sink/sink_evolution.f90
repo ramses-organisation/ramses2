@@ -3,6 +3,10 @@ module sink_evolution_module
 #ifdef _CUDA
   use sink_device, only: gpu_sink_evolution
 #endif
+  type :: in_sink_evolution_t
+     integer::ilevel
+     real(kind=8)::texp_old
+  end type in_sink_evolution_t
   type :: out_accretion_t
      real(kind=8)::mass
   end type out_accretion_t
@@ -11,7 +15,7 @@ contains
   !##############################################################################
   !##############################################################################
   !##############################################################################`
-  recursive subroutine r_sink_evolution(pst,ilevel,input_size,output,output_size)
+  recursive subroutine r_sink_evolution(pst,input,input_size,output,output_size)
     use mdl_module
     use ramses_commons, only: pst_t
     use mdl_parameters
@@ -19,21 +23,21 @@ contains
     type(pst_t)::pst
     integer,VALUE::input_size
     integer::output_size
+    type(in_sink_evolution_t)::input
     type(out_accretion_t)::output,next_output
 
-    integer::ilevel
     integer::rID
 
     if(pst%nLower>0)then
-       rID = mdl_send_request(pst%s%mdl,MDL_SINK_EVOLUTION,pst%iUpper+1,input_size,output_size,ilevel)
-       call r_sink_evolution(pst%pLower,ilevel,input_size,output,output_size)
+       rID = mdl_send_request(pst%s%mdl,MDL_SINK_EVOLUTION,pst%iUpper+1,input_size,output_size,input)
+       call r_sink_evolution(pst%pLower,input,input_size,output,output_size)
        call mdl_get_reply(pst%s%mdl,rID,output_size,next_output)
        output%mass=output%mass+next_output%mass
     else
 #ifdef _CUDA
-       call gpu_sink_evolution(pst%s,ilevel,output%mass)
+       call gpu_sink_evolution(pst%s,input%ilevel,output%mass)
 #else
-       call sink_evolution(pst%s,pst%s%sink,ilevel,output%mass)
+       call sink_evolution(pst%s,pst%s%sink,input%ilevel,input%texp_old,output%mass)
 #endif
     endif
 
@@ -42,7 +46,7 @@ contains
   !##############################################################################
   !##############################################################################
   !##############################################################################
-  subroutine sink_evolution(s,p,ilevel,macc_loc)
+  subroutine sink_evolution(s,p,ilevel,texp_old,macc_loc)
     use constants
     use amr_parameters, only: ndim, twotondim
     use hydro_parameters, only: nvar, nener
@@ -60,7 +64,7 @@ contains
     type(ramses_t)::s
     type(part_t)::p
     integer::ilevel
-    real(kind=8)::macc_loc
+    real(kind=8)::texp_old,macc_loc
     !==================================================================
     ! This is the RAMSES routine for sink evolution, calling further accretion,
     ! evolution and feedback routines.
@@ -71,7 +75,7 @@ contains
     real(kind=8)::dx_loc,vol_loc,current_time
     integer::nBHnei,nBH_fb_nei
     real(kind=8)::jet_angle,tan_theta,lambda_sonic
-    integer::kk,jj,ii,ipart,istep,idim
+    integer::kk,jj,ii,ipart,istep,istep_old,idim
     real(kind=8),dimension(1:ndim)::x_rel
     real(kind=8)::r_rel,dmacc_loc
     type(msg_large_realdp)::dummy_large_realdp
@@ -118,17 +122,18 @@ contains
     !-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-
     ! Check if high frequency dump
     !-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-
+    ! Dump the sinks of this level if a multiple of sink_delta_tout falls
+    ! within the time step of this level, so that each sink is dumped once
+    ! whatever its level
     output_file = .false.
     if(r%sink_delta_tout>0)then
        unit_yr = 3600*24*365.25
        ! proper time in Myr (careful in cosmology it is negative)
        current_time = g%texp * scale_t / g%aexp**2 / unit_yr / 1e6
-       istep = int(current_time / r%sink_delta_tout)
-       if (.not. p%init_counter) then
-          p%step_counter = istep - 1
-          p%init_counter = .true.
-       endif
-       if(istep > p%step_counter)then
+       istep = floor(current_time / r%sink_delta_tout)
+       current_time = texp_old * scale_t / g%aexp**2 / unit_yr / 1e6
+       istep_old = floor(current_time / r%sink_delta_tout)
+       if(istep > istep_old)then
           p%step_counter = istep
           output_file = .true.
        endif
