@@ -2,6 +2,9 @@
 module feedback_device
   use amr_parameters, only: ndim, twotondim, dp, i8b
   use hydro_parameters, only: nvar
+#ifdef DO_CR
+  use cr_parameters, only: ncrgrp
+#endif
   use oct_commons, only: oct
   use gpu_utils
   use cudafor
@@ -72,7 +75,11 @@ contains
        & isp_swap, num_selected, &
        & hash_key_d, hash_val_d, hash_size_d, ckey_max_d, key_off_d, ngridmax, &
        & eta_SNII, yield_SNII, e_SN, metal, imetal, entropy, dual_energy, gamma, &
-       & ientropy, d_skip, dx_loc, vol_loc, ilevel, leading, msn_loc_d)
+       & ientropy, d_skip, dx_loc, vol_loc, ilevel, leading, &
+#ifdef DO_CR
+       & cr, iecr, fecr, &
+#endif
+       & msn_loc_d)
     implicit none
     type(oct), device :: grid(*)
     real(kind=dp), device :: uold(1:twotondim,1:nvar,*)
@@ -101,6 +108,12 @@ contains
     integer(kind=4), intent(in), value :: ilevel
     integer(kind=8), intent(in), value :: leading
     real(kind=8), device :: msn_loc_d
+#ifdef DO_CR
+    logical, intent(in), value :: cr
+    integer(kind=4), intent(in), value :: iecr
+    real(kind=dp), device :: fecr(1:ncrgrp)
+    integer :: igrp
+#endif
 
     integer :: tid, ipart, igrid, icell, idim, info
     real(kind=dp) :: mejecta, dloss, ethermal, ekinetic, zloss, dzloss, dold
@@ -194,6 +207,15 @@ contains
        info = atomicadd(unew(icell, imetal, igrid), dzloss)
     endif
 
+#ifdef DO_CR
+    ! The CR part of the thermal energy goes to the CR groups
+    if (cr) then
+       do igrp = 1, ncrgrp
+          info = atomicadd(unew(icell, iecr+igrp-1, igrid), ethermal * fecr(igrp))
+       end do
+    endif
+#endif
+
     ! If dual energy scheme is activated, update entropy
     if (entropy .and. dual_energy >= 0.0d0) then
        dold = uold(icell, 1, igrid)
@@ -216,7 +238,11 @@ contains
        & hash_key_d, hash_val_d, hash_size_d, ckey_max_d, key_off_d, ngridmax, &
        & box_ckey_min_d, box_ckey_max_d, periodic_d, &
        & eta_SNII, yield_SNII, e_SN, E_SNII_51, m_SN, M_SNII, z_ave, scale_nH, metal, imetal, gamma, &
-       & skip1, skip2, skip3, dx_loc, vol_loc, ilevel, leading, msn_loc_d, smallr)
+       & skip1, skip2, skip3, dx_loc, vol_loc, ilevel, leading, msn_loc_d, &
+#ifdef DO_CR
+       & cr, iecr, e_sn_crs, &
+#endif
+       & smallr)
     implicit none
     type(oct), device :: grid(*)
     real(kind=dp), device :: uold(1:twotondim,1:nvar,*)
@@ -246,6 +272,12 @@ contains
     integer(kind=8), intent(in), value :: leading
     real(kind=dp), device :: msn_loc_d
     real(kind=dp), intent(in), value :: smallr
+#ifdef DO_CR
+    logical, intent(in), value :: cr
+    integer(kind=4), intent(in), value :: iecr
+    real(kind=dp), device :: e_sn_crs(1:ncrgrp)
+    integer :: igrp
+#endif
 
     ! Neighbor coordinate offsets
     real(kind=dp), parameter, dimension(3, 48) :: xSNnei_const = reshape((/ &
@@ -508,6 +540,16 @@ contains
           if (metal .and. ivar == imetal) cycle
           info = atomicadd(unew(icell, ivar, igrid), (dloss - dloss * f_LOAD - d * f_LOAD_CEN) * q(ivar))
        end do
+
+#ifdef DO_CR
+       ! The CR part of the SN energy goes to the CR groups and to the total energy
+       if (cr) then
+          do igrp = 1, ncrgrp
+             info = atomicadd(unew(icell, iecr+igrp-1, igrid), e_sn_crs(igrp) * dloss)
+             info = atomicadd(unew(icell, 5, igrid), e_sn_crs(igrp) * dloss)
+          end do
+       endif
+#endif
 
        ! Update particle mass
        star_mp(ipart) = star_mp(ipart) - mejecta
