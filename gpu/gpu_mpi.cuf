@@ -394,6 +394,7 @@ contains
     call MPI_ALLREDUCE(local, largest, 1, MPI_2INTEGER, MPI_MAXLOC, MPI_COMM_WORLD, info)
     if (largest(1) == 0) return
     if (sim%g%myid == largest(2)) write(*,'(a,i0,a,i0,1x,a)') 'gpu_mpi: rank ', sim%g%myid, ' has ', ndefect, what
+    flush(6)
     call MPI_BARRIER(MPI_COMM_WORLD, info)
     call mdl_abort(sim%mdl)
 #endif
