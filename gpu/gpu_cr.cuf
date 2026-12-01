@@ -4,12 +4,13 @@ module cr_device
 #ifdef DO_CR
   use amr_parameters, only: dp, ndim, twotondim, twondim
   use hydro_parameters, only: nvar, nener
-  use cr_parameters, only: ncrgrp, ncruvar, smallecr
+  use cr_parameters, only: ncrgrp, ncruvar, smallecr, cr_lambda, cr_lambda_rad
 #ifdef DO_RT
   ! nrtvar for interpol_rt_d of gpu_interpol.cuf
   use rt_parameters, only: nrtvar
 #endif
   use oct_commons, only: oct
+  use hydro_device, only: hhh, iii
   use gpu_utils
   use cudafor
   implicit none
@@ -344,7 +345,8 @@ contains
   !> ghost octs are staged for cr_deposit_kernel.
   attributes(global) subroutine cr_transport_kernel(grid, nbor, uold, bold, cruold, unew, crunew, &
        & cr_dep_val, cr_dep_src, gamma_rad, cr_d_code, cr_d_perp_factors, &
-       & head_idx, num_octs, ngridmax, iecr, cr_c, dt, dx, isotropic, reset_at_refined, do_deposit, cr_fail)
+       & head_idx, num_octs, ngridmax, iecr, cr_c, dt, dx, isotropic, reset_at_refined, do_deposit, cr_fail, &
+       & stream_diff, cr_v_alfven, cr_dmax_code)
     implicit none
     type(oct), device :: grid(*)
     integer(kind=4), device :: nbor(1:subgridsize,*)
@@ -361,6 +363,8 @@ contains
     real(kind=dp), intent(in), value :: cr_c, dt, dx
     logical, intent(in), value :: isotropic, reset_at_refined, do_deposit
     integer(kind=4), device :: cr_fail
+    logical, intent(in), value :: stream_diff
+    real(kind=dp), intent(in), value :: cr_v_alfven, cr_dmax_code
 
     type(cr_smem_t), shared :: smem(*)
 
@@ -373,7 +377,9 @@ contains
     integer :: c1, c2, c3, c4, ind_son, iv, q, n
     integer :: ghost, fghost, gdim, gside, gn
     integer, dimension(1:4), parameter :: outside = (/ -1, 0, 3, 4 /)
-    logical :: in_stencil
+    logical :: in_stencil, inner
+    integer :: eci, ecj, eck, esrc, ecell
+    real(kind=dp) :: bn(1:3), gp(1:3), rho, va, bdotgradp, gdx
 
     associate(uin => smem(1)%uin, cflx => smem(1)%cflx, lmax => smem(1)%lmax, flux => smem(1)%flux, &
          & okloc => smem(1)%okloc)
@@ -438,7 +444,33 @@ contains
        do q = 1, 3
           bhat(q) = bcell(q)/norm
        end do
+       bn = bhat
        if (norm <= 1e-10) bhat = (/ 1.0_dp, 0.0_dp, 0.0_dp /)
+       ! With streaming diffusion: the cells next to the oct's faces take the streaming term in their wave
+       ! speeds, from their density and the CR pressure gradient
+       inner = max(ci, cj, ck) <= 3 .and. min(ci, cj, ck) >= 0
+       if (stream_diff) rho = uold(cell,1,src)
+    end if
+
+    ! Edge cells of the stencil, for the CR pressure gradient of the cells next to the oct's faces
+    if (stream_diff .and. t <= 24) then
+       s = (t-1)/8
+       r = mod(t-1, 8)
+       a = 3*mod(r, 2)
+       b = 3*mod(r/2, 2)
+       o = 1 + r/4
+       if (s == 0) then
+          eci = a; ecj = b; eck = o
+       else if (s == 1) then
+          eci = a; ecj = o; eck = b
+       else
+          eci = o; ecj = a; eck = b
+       end if
+       io = (eci+1)/2 - 1
+       jo = (ecj+1)/2 - 1
+       ko = (eck+1)/2 - 1
+       ecell = 1 + (eci-2*io-1) + 2*(ecj-2*jo-1) + 4*(eck-2*ko-1)
+       esrc = nbor(1 + (i+io) + nsubgridp2 * (j+jo) + nsubgridp2sq * (k+ko), subgrid_idx)
     end if
 
     do igrp = 1, ncrgrp
@@ -463,10 +495,35 @@ contains
           end do
           dpar = cr_d_code(igrp)
           dperp = cr_d_code(igrp)*cr_d_perp_factors(igrp)
-          do idim = 1, ndim
-             Dcr_ax(idim) = dpar*bhat(idim)**2 + dperp*(1.0_dp-bhat(idim)**2)
-             lmax(ci,cj,ck,idim) = cmp_cr_lmax_d(dx, Dcr_ax(idim), gamma_cr, cr_c, dt, isotropic)
-          end do
+          if (.not. (stream_diff .and. inner)) then
+             do idim = 1, ndim
+                Dcr_ax(idim) = dpar*bhat(idim)**2 + dperp*(1.0_dp-bhat(idim)**2)
+                lmax(ci,cj,ck,idim) = cmp_cr_lmax_d(dx, Dcr_ax(idim), gamma_cr, cr_c, dt, isotropic)
+             end do
+          end if
+       end if
+       if (stream_diff) then
+          if (t <= 24) uin(eci,ecj,eck,1) = uold(ecell,iecr+igrp-1,esrc)
+          call syncthreads()
+          ! Streaming diffusion along the field, as cmp_cr_wavespeeds
+          if (in_stencil .and. inner) then
+             gdx = (gamma_cr-1.0)/(2.0_dp*dx)
+             gp(1) = (uin(ci+1,cj,ck,1) - uin(ci-1,cj,ck,1)) * gdx
+             gp(2) = (uin(ci,cj+1,ck,1) - uin(ci,cj-1,ck,1)) * gdx
+             gp(3) = (uin(ci,cj,ck+1,1) - uin(ci,cj,ck-1,1)) * gdx
+             bdotgradp = 0.0_dp
+             do idim = 1, ndim
+                bdotgradp = bdotgradp + bn(idim) * gp(idim)
+             end do
+             va = norm/sqrt(rho)
+             if (cr_v_alfven > 0.0) va = cr_v_alfven
+             dpar = dpar + min(cr_dmax_code, &
+                  & 3./max(abs(bdotgradp),1.0e-50_dp) * va * gamma_cr * max(uin(ci,cj,ck,1),real(smallecr, kind=dp)))
+             do idim = 1, ndim
+                Dcr_ax(idim) = dpar*bhat(idim)**2 + dperp*(1.0_dp-bhat(idim)**2)
+                lmax(ci,cj,ck,idim) = cmp_cr_lmax_d(dx, Dcr_ax(idim), gamma_cr, cr_c, dt, isotropic)
+             end do
+          end if
        end if
        call syncthreads()
 
@@ -671,32 +728,77 @@ contains
   ! =========================================================================
 
   ! =========================================================================
-  !> CR source terms of the leaf cells of one level, as cr_source_terms: the implicit decay of the CR flux
-  !> along and across the field
-  attributes(global) subroutine cr_source_kernel(grid, bold, unew, crunew, gamma_rad, cr_d_code, &
-       & cr_d_perp_factors, head_idx, num_octs, iecr, cr_c, dt, isotropic)
+  !> Face neighbour cell for the CR energy gradient of cr_source_terms: an interpolated oct stands for a missing
+  !> oct, replaced by its parent cell
+  attributes(device) subroutine cr_nbor_cell_d(grid, father, ngridmax, source_idx, icell, noct, ncell, coarse)
     implicit none
     type(oct), device :: grid(*)
+    integer(kind=4), device :: father(*)
+    integer(kind=4), value :: ngridmax
+    integer, value :: source_idx, icell
+    integer :: noct, ncell, coarse
+
+    if (is_interpolated(source_idx, ngridmax)) then
+       noct = father(source_idx)
+       ncell = parent_cell_idx(grid(source_idx)%ckey, grid(noct)%ckey)
+       coarse = 1
+    else
+       noct = source_idx
+       ncell = icell
+       coarse = 0
+    endif
+
+  end subroutine cr_nbor_cell_d
+  ! =========================================================================
+
+  ! =========================================================================
+  !> CR source terms of the leaf cells of one level, as cr_source_terms: the implicit decay of the CR flux
+  !> along and across the field, streaming and CR cooling
+  attributes(global) subroutine cr_source_kernel(grid, nbor, father, uold, bold, unew, crunew, gamma_rad, &
+       & cr_d_code, cr_d_perp_factors, head_idx, num_octs, ngridmax, iecr, cr_c, dt, dx, isotropic, &
+       & stream_diff, stream_heat, cr_v_alfven, cr_dmax_code, cooling, scale_nH, dtcool, cr_c_fraction)
+    implicit none
+    type(oct), device :: grid(*)
+    integer(kind=4), device :: nbor(1:subgridsize,*)
+    integer(kind=4), device :: father(*)
+    real(kind=dp), device :: uold(1:twotondim,1:nvar,*)
     real(kind=dp), device :: bold(1:twotondim,1:6,*)
     real(kind=dp), device :: unew(1:twotondim,1:nvar,*)
     real(kind=dp), device :: crunew(1:twotondim,1:ncruvar,*)
     real(kind=dp), device :: gamma_rad(1:nener+1)
     real(kind=dp), device :: cr_d_code(1:ncrgrp), cr_d_perp_factors(1:ncrgrp)
-    integer(kind=4), intent(in), value :: head_idx, num_octs, iecr
-    real(kind=dp), intent(in), value :: cr_c, dt
-    logical, intent(in), value :: isotropic
+    integer(kind=4), intent(in), value :: head_idx, num_octs, ngridmax, iecr
+    real(kind=dp), intent(in), value :: cr_c, dt, dx
+    logical, intent(in), value :: isotropic, stream_diff, stream_heat, cooling
+    real(kind=dp), intent(in), value :: cr_v_alfven, cr_dmax_code, scale_nH, dtcool, cr_c_fraction
 
-    integer :: oct_idx, cell_idx, idim, igrp, iE
+    integer :: oct_idx, cell_idx, idim, igrp, iE, subgrid_idx, i, j, k, il, jl, kl, ir, jr, kr, q
+    integer :: icell, og, cg, od, cd, coarse_g, coarse_d
     real(kind=dp) :: bloc(1:3), norm, bxby, sint, cost, sinp, cosp, sqrt3, cr_c_two
     real(kind=dp) :: g_grp, three_gmone, Ecr, f1, f2, f3, fred, frotx, froty, frotz, v1, v2, v3
-    real(kind=dp) :: rhs2, rhs3, rhs4, sigma_x, sigma_y, sigma_z
+    real(kind=dp) :: rhs2, rhs3, rhs4, sigma_x, sigma_y, sigma_z, sigma_stream
     real(kind=dp) :: coef_11, coef_12, coef_13, coef_14, coef_21, coef_22, coef_31, coef_33, coef_41, coef_44
     real(kind=dp) :: e_coef, new_ec, old_ec
+    real(kind=dp) :: gradecr(1:ndim,1:ncrgrp), vs(1:3), vs_grp(1:3), va, bdotgrade, pcrg, pcrd, dx_g, dx_d, nH
+    logical :: streaming
 
     oct_idx = (blockIdx%x - 1) * blockDim%y + threadIdx%y - 1
     if (oct_idx >= num_octs) return
     oct_idx = head_idx + oct_idx
     cell_idx = threadIdx%x
+
+    ! Compute subgrid idx
+    subgrid_idx = (oct_idx - 1) / nsubgridtondim + 1
+
+    ! Compute oct idx within subgrid
+    oct_idx = (oct_idx - 1) - (subgrid_idx - 1) * nsubgridtondim
+    k = oct_idx / nsubgridsq
+    j = (oct_idx - k * nsubgridsq) / nsubgrid
+    i = oct_idx - j * nsubgrid - k * nsubgridsq
+    i = i + 1; j = j + 1; k = k + 1
+
+    ! Compute true oct idx
+    oct_idx = nbor(1 + i + nsubgridp2 * j + nsubgridp2sq * k, subgrid_idx)
 
     ! Leaf cells only
     if (grid(oct_idx)%refined(cell_idx)) return
@@ -704,14 +806,57 @@ contains
     sqrt3 = 1.0_dp
     if (isotropic) sqrt3 = sqrt(3.0_dp)
     cr_c_two = cr_c**2
+    streaming = stream_diff .or. stream_heat
 
-    ! Field direction angles
+    ! CR energy gradients from the face neighbours, a missing neighbour replaced by its parent cell
+    if (streaming) then
+       do idim = 1, ndim
+          il = 0; jl = 0; kl = 0
+          ir = 0; jr = 0; kr = 0
+          if (idim == 1) then
+             il = iii(cell_idx, 2 * (idim-1) + 1)
+             ir = iii(cell_idx, 2 * (idim-1) + 2)
+          else if (idim == 2) then
+             jl = iii(cell_idx, 2 * (idim-1) + 1)
+             jr = iii(cell_idx, 2 * (idim-1) + 2)
+          else
+             kl = iii(cell_idx, 2 * (idim-1) + 1)
+             kr = iii(cell_idx, 2 * (idim-1) + 2)
+          endif
+          icell = hhh(cell_idx, 2 * (idim-1) + 1)
+          call cr_nbor_cell_d(grid, father, ngridmax, &
+               & nbor(1 + (i+il) + nsubgridp2 * (j+jl) + nsubgridp2sq * (k+kl), subgrid_idx), icell, og, cg, coarse_g)
+          icell = hhh(cell_idx, 2 * (idim-1) + 2)
+          call cr_nbor_cell_d(grid, father, ngridmax, &
+               & nbor(1 + (i+ir) + nsubgridp2 * (j+jr) + nsubgridp2sq * (k+kr), subgrid_idx), icell, od, cd, coarse_d)
+          dx_g = dx + coarse_g*dx*0.5
+          dx_d = dx + coarse_d*dx*0.5
+          do igrp = 1, ncrgrp
+             pcrg = max(uold(cg,iecr+igrp-1,og), real(smallecr, kind=dp))
+             pcrd = max(uold(cd,iecr+igrp-1,od), real(smallecr, kind=dp))
+             gradecr(idim,igrp) = (pcrd-pcrg)/(dx_g+dx_d)
+          end do
+       end do
+    end if
+
+    ! Field direction angles, and the Alfven velocity for streaming
     norm = 0.0_dp
+    va = 0.0_dp
     do idim = 1, 3
        bloc(idim) = 0.5 * ( bold(cell_idx,idim,oct_idx) + bold(cell_idx,idim+3,oct_idx) )
+       if (streaming) then
+          vs(idim) = bloc(idim)/sqrt(uold(cell_idx,1,oct_idx))
+          va = va + vs(idim)**2
+       end if
        norm = norm + bloc(idim)**2
     end do
+    va = sqrt(va)
     norm = max(sqrt(norm), 1.0e-30_dp)
+    if (streaming .and. cr_v_alfven > 0.0_dp) then
+       vs = 0.0_dp
+       vs(1) = cr_v_alfven
+       va = cr_v_alfven
+    end if
     bxby = sqrt(bloc(1)**2+bloc(2)**2)
     if (norm > 1e-10) then
        sint = bxby/norm
@@ -732,6 +877,16 @@ contains
        iE = iecr + igrp - 1
        g_grp = gamma_rad(igrp)
        three_gmone = 3.0_dp*(g_grp - 1.0_dp)
+       ! Streaming velocity of the group: along the field, down its CR energy gradient
+       bdotgrade = 0.0_dp
+       if (streaming) then
+          do idim = 1, ndim
+             bdotgrade = bdotgrade + bloc(idim)*gradecr(idim,igrp)
+          end do
+          do q = 1, 3
+             vs_grp(q) = -vs(q) * bdotgrade / max(1.0e-50_dp, abs(bdotgrade))
+          end do
+       end if
 
        Ecr = max(unew(cell_idx,iE,oct_idx), real(smallecr, kind=dp))
 
@@ -745,13 +900,20 @@ contains
        end if
        frotx = f1; froty = f2; frotz = f3
        call rotatevec_d(sint, cost, sinp, cosp, frotx, froty, frotz)
-       ! No streaming: zero streaming velocity
        v1 = 0.0_dp ; v2 = 0.0_dp ; v3 = 0.0_dp
+       if (stream_heat) then
+          v1 = vs_grp(1) ; v2 = vs_grp(2) ; v3 = vs_grp(3)
+       end if
        call rotatevec_d(sint, cost, sinp, cosp, v1, v2, v3)
 
        rhs2 = frotx ; rhs3 = froty ; rhs4 = frotz
 
-       sigma_x = 1./cr_d_code(igrp)
+       if (stream_diff) then
+          sigma_stream = max(1./cr_dmax_code, abs(bdotgrade)/3.0_dp/norm/va/g_grp/Ecr)
+          sigma_x = 1./(cr_d_code(igrp) + 1./sigma_stream)
+       else
+          sigma_x = 1./cr_d_code(igrp)
+       end if
        sigma_y = 1./(cr_d_code(igrp)*cr_d_perp_factors(igrp))
        sigma_z = 1./(cr_d_code(igrp)*cr_d_perp_factors(igrp))
 
@@ -794,6 +956,21 @@ contains
        crunew(cell_idx,1+(igrp-1)*ndim,oct_idx) = frotx
        crunew(cell_idx,2+(igrp-1)*ndim,oct_idx) = froty
        crunew(cell_idx,3+(igrp-1)*ndim,oct_idx) = frotz
+
+       ! Coulomb and hadronic losses: exponential decay of the CR energy and flux; the radiated part leaves
+       ! the total energy
+       if (cooling) then
+          nH = unew(cell_idx,1,oct_idx) * scale_nH
+          old_ec = unew(cell_idx,iE,oct_idx)
+          unew(cell_idx,5,oct_idx) = unew(cell_idx,5,oct_idx) &
+               & - old_ec * (1.0_dp - exp(-real(cr_lambda_rad, kind=dp) * nH * dtcool))
+          unew(cell_idx,iE,oct_idx) = old_ec * exp(-real(cr_lambda, kind=dp) * nH * dtcool)
+          unew(cell_idx,iE,oct_idx) = max(unew(cell_idx,iE,oct_idx), real(smallecr, kind=dp))
+          do idim = 1, ndim
+             crunew(cell_idx,idim+(igrp-1)*ndim,oct_idx) = crunew(cell_idx,idim+(igrp-1)*ndim,oct_idx) &
+                  & * exp(-real(cr_lambda, kind=dp) * nH * dtcool * cr_c_fraction**2)
+          end do
+       end if
     end do
 
   end subroutine cr_source_kernel
