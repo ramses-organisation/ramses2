@@ -135,6 +135,30 @@ contains
     end do
   end subroutine mixed_kernel
 
+  ! Mark the remote octs found on other ranks: found is one and sel zero for each copy.
+  attributes(global) subroutine found_kernel(first, slots, n, found, sel)
+    integer, device :: slots(*), found(*), sel(*)
+    integer, value :: first, n
+    integer :: k
+
+    k = (blockIdx%x-1)*blockDim%x + threadIdx%x
+    if (k > n) return
+    found(slots(k)-first+1) = 1
+    sel(slots(k)-first+1) = 0
+  end subroutine found_kernel
+
+  ! Slots of the remote octs found on no rank, in cache order (sel holds the scan of the misses).
+  attributes(global) subroutine miss_kernel(first, n, found, sel, miss)
+    integer, device :: found(*), sel(*), miss(*)
+    integer, value :: first, n
+    integer :: k
+
+    k = (blockIdx%x-1)*blockDim%x + threadIdx%x
+    if (k > n) return
+    if (found(k) /= 0) return
+    miss(sel(k)) = first+k-1
+  end subroutine miss_kernel
+
   ! Count the octs that are not in the block of the first oct of their group of nsubgrid**ndim.
   attributes(global) subroutine split_kernel(grid, head, n, nsplit)
     type(oct), device :: grid(*)
@@ -173,22 +197,25 @@ contains
   ! them by owner and sends their keys to the owners, which look them up: this gives the octs to
   ! receive from and to send to each rank at every gpu_halo_update. Above levelmin an oct can exist
   ! on no rank: the keys this rank owns are not sent, the owners answer the others, and miss returns
-  ! the cache slots of the octs found nowhere. With ghosts, these become interpolated octs, whose
-  ! parents are checked first.
+  ! on the device the cache slots of the octs found nowhere (unallocated if there are none). With
+  ! ghosts, these become interpolated octs, whose parents are checked first.
   subroutine gpu_halo_build(sim, ilevel, grid, hash_key, hash_val, ckey_max, key_off, ghosts, miss)
+    use cub_inclusive_scan_mod, only: cub_inclusive_sum
+    use iso_c_binding, only: c_loc
     type(ramses_t), intent(in) :: sim
     integer, intent(in) :: ilevel
     type(oct), device :: grid(*)
     integer(kind=8), device :: hash_key(*), key_off(*)
     integer, device :: hash_val(*), ckey_max(*)
     logical, intent(in) :: ghosts
-    integer, allocatable, intent(out) :: miss(:)
+    integer, device, allocatable, intent(out) :: miss(:)
 #ifndef WITHOUTMPI
     integer(kind=8) :: cuts(0:sim%g%ncpu)
     integer(kind=8), device, allocatable :: cuts_d(:)
-    integer, device, allocatable :: owner_d(:), keys_d(:,:), idx_d(:), found_d(:), miss_d(:)
+    integer, device, allocatable :: owner_d(:), keys_d(:,:), idx_d(:), found_d(:), lrecv_d(:)
+    integer, device, allocatable, target :: sel_d(:)
     integer, device :: ndefect_d
-    integer, allocatable :: owner(:), keys(:,:), keys_out(:,:), keys_in(:,:), list(:), idx(:), reply(:), found(:)
+    integer, allocatable :: owner(:), keys(:,:), keys_out(:,:), keys_in(:,:), list(:), idx(:), reply(:)
     integer, allocatable :: lsend(:), lrecv(:)
     integer :: nreq(sim%g%ncpu), nin(sim%g%ncpu), next(sim%g%ncpu), nsend(sim%g%ncpu), nrecv(sim%g%ncpu)
     integer :: qoff(0:sim%g%ncpu), ioff(0:sim%g%ncpu)
@@ -290,34 +317,43 @@ contains
     endif
 
     ! The octs found on other ranks become copies; the others exist nowhere
-    allocate(found(1:max(n,1)), lrecv(1:max(n,1)))
-    found = 0
+    allocate(lrecv(1:max(qoff(ncpu),1)))
     nr = 0
     do r = 1, ncpu
        nrecv(r) = 0
        do k = qoff(r-1)+1, qoff(r)
           if (reply(k) == 0) cycle
-          found(list(k)) = 1
           nr = nr + 1
           lrecv(nr) = first + list(k) - 1
           nrecv(r) = nrecv(r) + 1
        end do
     end do
+
+    ! The slots of the octs found nowhere, in cache order
     nmiss = n - nr
-    allocate(miss(1:nmiss))
-    if (nmiss > 0) miss = pack([(first+k-1, k=1,n)], found(1:n) == 0)
+    if (nmiss > 0) then
+       allocate(miss(1:nmiss), found_d(1:n), sel_d(1:n))
+       found_d = 0
+       sel_d = 1
+       if (nr > 0) then
+          allocate(lrecv_d(1:nr))
+          lrecv_d = lrecv(1:nr)
+          call found_kernel<<<(nr+127)/128,128>>>(first, lrecv_d, nr, found_d, sel_d)
+          call check_cuda(cudaGetLastError())
+          deallocate(lrecv_d)
+       endif
+       call cub_inclusive_sum(c_loc(sel_d), 1, n)
+       call miss_kernel<<<(n+127)/128,128>>>(first, n, found_d, sel_d, miss)
+       call check_cuda(cudaGetLastError())
+    endif
 
     if (ilevel > levelmin .and. ghosts) then
-       if (nmiss > 0) then
-          allocate(miss_d(1:nmiss))
-          miss_d = miss
-       endif
        ! Every interpolated oct reads its parent
        ndefect = 0
        if (nmiss > 0) then
           ndefect_d = 0
           call parent_kernel<<<(nmiss+127)/128,128>>>(grid, hash_key, hash_val, sim%m%hash_size, ckey_max, key_off, &
-               & ilevel, miss_d, nmiss, ndefect_d)
+               & ilevel, miss, nmiss, ndefect_d)
           call check_cuda(cudaGetLastError())
           ndefect = ndefect_d
        endif
@@ -328,20 +364,17 @@ contains
        if (nsubgrid > 1) then
           ndefect = 0
           if (nmiss > 0 .and. nr > 0) then
-             allocate(found_d(1:n))
-             found_d = found(1:n)
              ndefect_d = 0
              call mixed_kernel<<<(nmiss+127)/128,128>>>(grid, hash_key, hash_val, sim%m%hash_size, ckey_max, key_off, &
-                  & ilevel, first, n, found_d, miss_d, nmiss, ndefect_d)
+                  & ilevel, first, n, found_d, miss, nmiss, ndefect_d)
              call check_cuda(cudaGetLastError())
              ndefect = ndefect_d
-             deallocate(found_d)
           endif
           write(what,'(a,i0)') 'mixed block replies at level ', ilevel
           call gpu_halo_check(sim, ndefect, trim(what))
        endif
-       if (allocated(miss_d)) deallocate(miss_d)
     endif
+    if (allocated(found_d)) deallocate(found_d, sel_d)
 
     ! The owner sends the octs it found, in the order of the requests
     allocate(lsend(1:max(nkeys,1)))
@@ -376,8 +409,6 @@ contains
     if (roff(ncpu,ilevel) > 0) irecv(1:roff(ncpu,ilevel)) = hrecv(1:roff(ncpu,ilevel))
     npeer(ilevel) = count(nsend+nrecv > 0)
     peers(1:npeer(ilevel),ilevel) = pack([(r, r=1,ncpu)], nsend+nrecv > 0)
-#else
-    allocate(miss(0))
 #endif
   end subroutine gpu_halo_build
 
