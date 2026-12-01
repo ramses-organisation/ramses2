@@ -1,13 +1,16 @@
 !> GPU core particle accretion CUDA kernels.
 module core_device
   use amr_parameters, only: ndim, twotondim, dp
-  use hydro_parameters, only: nvar
+  use hydro_parameters, only: nvar, nener
   use gpu_utils
   use cudafor
   use feedback_device, only: get_cell_by_key
   use sink_device, only: sink_bspline_device, bondi_alpha_device
   use gpu_runner, only: grid, uold, core_xp, core_vp, core_jp, core_mp, core_zp, core_up, &
        & core_levelp, core_nacc
+#ifdef MHD
+  use gpu_runner, only: bold
+#endif
   implicit none
 
   ! Largest number of B-spline samples of a core (core_b_spline_order=4)
@@ -87,7 +90,13 @@ contains
     logical :: found
     real(kind=dp) :: mp, w, d, d_acc, div_cell, div_right, div_left
     real(kind=dp) :: xcen(3), xnei(3), vp(3), vv(3), vel_gas(3)
-    real(kind=dp) :: weight_sum, rho_sum, eth_sum, div_sum, rho_gas, ethermal, c2, v2
+    real(kind=dp) :: weight_sum, rho_sum, eth_sum, div_sum, rho_gas, ethermal, c2, v2, e
+#ifdef MHD
+    real(kind=dp) :: bx, by, bz, emag
+#endif
+#if NENER>0
+    integer :: irad
+#endif
     real(kind=dp) :: boost, v_bondi, acc_volume, m_gas, r_acc, r2_core, rho_inf
     real(kind=dp) :: dMBondi_overdt, dMdt_flux, sonic_radius
 
@@ -131,7 +140,21 @@ contains
           s_w(j) = w
           s_d(j) = d
           s_vv(1:3, j) = vv(1:3)
-          s_eth(j) = uold(icell, 5, igrid) / d - 0.5_dp * (vv(1)**2 + vv(2)**2 + vv(3)**2)
+          ! Thermal energy only: magnetic and non-thermal energies stay on the grid
+          e = uold(icell, 5, igrid) / d
+#ifdef MHD
+          bx = 0.5_dp * (bold(icell, 1, igrid) + bold(icell, 4, igrid))
+          by = 0.5_dp * (bold(icell, 2, igrid) + bold(icell, 5, igrid))
+          bz = 0.5_dp * (bold(icell, 3, igrid) + bold(icell, 6, igrid))
+          emag = 0.5_dp * (bx**2 + by**2 + bz**2)
+          e = e - emag / d
+#endif
+#if NENER>0
+          do irad = 1, nener
+             e = e - uold(icell, 5+irad, igrid) / d
+          end do
+#endif
+          s_eth(j) = e - 0.5_dp * (vv(1)**2 + vv(2)**2 + vv(3)**2)
 
           ! Divergence of the gas momentum relative to the core
           div_cell = 0.0_dp
@@ -248,7 +271,13 @@ contains
 
     integer(kind=8) :: isample
     integer :: ipart, igrid, icell
-    real(kind=dp) :: rho, cap, d_req, q2, q3, q4
+    real(kind=dp) :: rho, cap, d_req, q2, q3, q4, e
+#ifdef MHD
+    real(kind=dp) :: bx, by, bz, emag
+#endif
+#if NENER>0
+    integer :: irad
+#endif
 
     isample = int(blockIdx%x - 1, kind=8) * blockDim%x + threadIdx%x
     if (isample > nrec) return
@@ -267,7 +296,21 @@ contains
     acc_vrel(isample, 1) = q2 - core_vp(ipart, 1)
     acc_vrel(isample, 2) = q3 - core_vp(ipart, 2)
     acc_vrel(isample, 3) = q4 - core_vp(ipart, 3)
-    acc_u(isample) = max(uold(icell, 5, igrid) / rho - 0.5_dp * (q2**2 + q3**2 + q4**2), umin)
+    ! Thermal energy only: magnetic and non-thermal energies stay on the grid
+    e = uold(icell, 5, igrid) / rho
+#ifdef MHD
+    bx = 0.5_dp * (bold(icell, 1, igrid) + bold(icell, 4, igrid))
+    by = 0.5_dp * (bold(icell, 2, igrid) + bold(icell, 5, igrid))
+    bz = 0.5_dp * (bold(icell, 3, igrid) + bold(icell, 6, igrid))
+    emag = 0.5_dp * (bx**2 + by**2 + bz**2)
+    e = e - emag / rho
+#endif
+#if NENER>0
+    do irad = 1, nener
+       e = e - uold(icell, 5+irad, igrid) / rho
+    end do
+#endif
+    acc_u(isample) = max(e - 0.5_dp * (q2**2 + q3**2 + q4**2), umin)
     if (metal) acc_z(isample) = uold(icell, imetal, igrid) / rho
 
     cap = 0.75_dp * max(rho - smallr, 0.0_dp)
@@ -288,6 +331,13 @@ contains
     integer :: igrid, icell, ivar
     logical :: same
     real(kind=dp) :: req, rho, cap, scale, d_acc
+#ifdef MHD
+    real(kind=dp) :: bx, by, bz, emag
+#endif
+#if NENER>0
+    integer :: irad
+    real(kind=dp) :: erad(1:nener)
+#endif
 
     k = int(blockIdx%x - 1, kind=8) * blockDim%x + threadIdx%x
     if (k > nrec) return
@@ -314,9 +364,26 @@ contains
     cap = 0.75_dp * max(rho - smallr, 0.0_dp)
     scale = min(1.0_dp, cap / req)
     d_acc = scale * req
+#if NENER>0
+    erad(1:nener) = uold(icell, 6:5+nener, igrid)
+#endif
     do ivar = 1, nvar
        uold(icell, ivar, igrid) = uold(icell, ivar, igrid) * (1.0_dp - d_acc / rho)
     end do
+    ! Put the magnetic and non-thermal energies back into the cell
+#ifdef MHD
+    bx = 0.5_dp * (bold(icell, 1, igrid) + bold(icell, 4, igrid))
+    by = 0.5_dp * (bold(icell, 2, igrid) + bold(icell, 5, igrid))
+    bz = 0.5_dp * (bold(icell, 3, igrid) + bold(icell, 6, igrid))
+    emag = 0.5_dp * (bx**2 + by**2 + bz**2)
+    uold(icell, 5, igrid) = uold(icell, 5, igrid) + d_acc / rho * emag
+#endif
+#if NENER>0
+    do irad = 1, nener
+       uold(icell, 5, igrid) = uold(icell, 5, igrid) + d_acc / rho * erad(irad)
+       uold(icell, 5+irad, igrid) = erad(irad)
+    end do
+#endif
     do while (k < kk)
        acc_scale(acc_idx_sorted(k)) = scale
        k = k + 1
