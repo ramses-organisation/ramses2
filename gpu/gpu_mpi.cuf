@@ -48,12 +48,13 @@ contains
     oct_key = key_off(ilevel) + int(ckey(1),8) + int(ckey(2),8)*nx + int(ckey(3),8)*nx*nx
   end function oct_key
 
-  ! Owner rank of each remote oct, from its Hilbert key and the cuts of the level, and its Cartesian key.
-  attributes(global) subroutine owner_kernel(grid, first, n, cuts, ncuts, owner, keys)
+  ! Owner rank of each remote oct, from its Hilbert key and the cuts of the level, or zero for the
+  ! rank drop; sel is one for the octs whose keys are sent.
+  attributes(global) subroutine owner_kernel(grid, first, n, cuts, ncuts, drop, owner, sel)
     type(oct), device :: grid(*)
     integer(kind=8), device :: cuts(0:*)
-    integer, device :: owner(*), keys(1:ndim,*)
-    integer, value :: first, n, ncuts
+    integer, device :: owner(*), sel(*)
+    integer, value :: first, n, ncuts, drop
     integer :: k, lo, hi, mid
     integer(kind=8) :: hkey
 
@@ -70,9 +71,26 @@ contains
           lo = mid + 1
        endif
     end do
+    if (lo == drop) lo = 0
     owner(k) = lo
-    keys(:,k) = grid(first+k-1)%ckey
+    sel(k) = min(lo, 1)
   end subroutine owner_kernel
+
+  ! Slot, owner and key of each remote oct whose key is sent, in cache order (sel holds the scan of
+  ! the keys sent).
+  attributes(global) subroutine request_kernel(grid, first, n, owner, sel, req)
+    type(oct), device :: grid(*)
+    integer, device :: owner(*), sel(*), req(1:ndim+2,*)
+    integer, value :: first, n
+    integer :: k
+
+    k = (blockIdx%x-1)*blockDim%x + threadIdx%x
+    if (k > n) return
+    if (owner(k) == 0) return
+    req(1,sel(k)) = first+k-1
+    req(2,sel(k)) = owner(k)
+    req(3:ndim+2,sel(k)) = grid(first+k-1)%ckey
+  end subroutine request_kernel
 
   ! Index of each requested oct among the owned octs, or zero if this rank does not own it.
   attributes(global) subroutine probe_kernel(grid, hash_key, hash_val, hash_size, ckey_max, key_off, &
@@ -212,14 +230,14 @@ contains
 #ifndef WITHOUTMPI
     integer(kind=8) :: cuts(0:sim%g%ncpu)
     integer(kind=8), device, allocatable :: cuts_d(:)
-    integer, device, allocatable :: owner_d(:), keys_d(:,:), idx_d(:), found_d(:), lrecv_d(:)
+    integer, device, allocatable :: owner_d(:), req_d(:,:), keys_d(:,:), idx_d(:), found_d(:), lrecv_d(:)
     integer, device, allocatable, target :: sel_d(:)
     integer, device :: ndefect_d
-    integer, allocatable :: owner(:), keys(:,:), keys_out(:,:), keys_in(:,:), list(:), idx(:), reply(:)
+    integer, allocatable :: req(:,:), keys_out(:,:), keys_in(:,:), list(:), idx(:), reply(:)
     integer, allocatable :: lsend(:), lrecv(:)
     integer :: nreq(sim%g%ncpu), nin(sim%g%ncpu), next(sim%g%ncpu), nsend(sim%g%ncpu), nrecv(sim%g%ncpu)
     integer :: qoff(0:sim%g%ncpu), ioff(0:sim%g%ncpu)
-    integer :: first, n, nkeys, nmiss, ndefect, ns, nr, k, r, info
+    integer :: first, n, nout, drop, nkeys, nmiss, ndefect, ns, nr, k, r, info
     character(len=64) :: what
 
     ncpu = sim%g%ncpu
@@ -237,41 +255,46 @@ contains
     first = sim%m%ngridmax + sim%m%head_cache(ilevel)
     n = sim%m%ifree_cache - sim%m%head_cache(ilevel)
 
-    allocate(owner(1:max(n,1)), keys(1:ndim,1:max(n,1)), list(1:max(n,1)), keys_out(1:ndim,1:max(n,1)))
+    ! Keys this rank owns exist nowhere above levelmin and are not sent
+    drop = 0
+    if (ilevel > levelmin) drop = sim%g%myid
+    nout = 0
     if (n > 0) then
        cuts = sim%m%domain(ilevel)%b(1,0:ncpu)
-       allocate(cuts_d(0:ncpu), owner_d(1:n), keys_d(1:ndim,1:n))
+       allocate(cuts_d(0:ncpu), owner_d(1:n), sel_d(1:n))
        cuts_d = cuts
-       call owner_kernel<<<(n+127)/128,128>>>(grid, first, n, cuts_d, ncpu, owner_d, keys_d)
+       call owner_kernel<<<(n+127)/128,128>>>(grid, first, n, cuts_d, ncpu, drop, owner_d, sel_d)
        call check_cuda(cudaGetLastError())
-       owner(1:n) = owner_d
-       keys(:,1:n) = keys_d
-       deallocate(cuts_d, owner_d, keys_d)
+       call cub_inclusive_sum(c_loc(sel_d), 1, n)
+       nout = sel_d(n)
     endif
 
-    ! Keys this rank owns exist nowhere above levelmin
-    if (ilevel > levelmin) then
-       do k = 1, n
-          if (owner(k) == sim%g%myid) owner(k) = 0
-       end do
+    ! Only the keys sent reach the host, in cache order
+    allocate(req(1:ndim+2,1:max(nout,1)), list(1:max(nout,1)), keys_out(1:ndim,1:max(nout,1)))
+    if (nout > 0) then
+       allocate(req_d(1:ndim+2,1:nout))
+       call request_kernel<<<(n+127)/128,128>>>(grid, first, n, owner_d, sel_d, req_d)
+       call check_cuda(cudaGetLastError())
+       req(:,1:nout) = req_d
+       deallocate(req_d)
     endif
+    if (n > 0) deallocate(cuts_d, owner_d)
 
-    ! Sort the remote octs by owner, keeping their order in the cache
+    ! Sort the keys sent by owner, keeping their order in the cache
     nreq = 0
-    do k = 1, n
-       if (owner(k) > 0) nreq(owner(k)) = nreq(owner(k)) + 1
+    do k = 1, nout
+       nreq(req(2,k)) = nreq(req(2,k)) + 1
     end do
     qoff(0) = 0
     do r = 1, ncpu
        qoff(r) = qoff(r-1) + nreq(r)
     end do
     next = qoff(0:ncpu-1)
-    do k = 1, n
-       r = owner(k)
-       if (r == 0) cycle
+    do k = 1, nout
+       r = req(2,k)
        next(r) = next(r) + 1
-       list(next(r)) = k
-       keys_out(:,next(r)) = keys(:,k)
+       list(next(r)) = req(1,k)
+       keys_out(:,next(r)) = req(3:ndim+2,k)
     end do
 
     call MPI_ALLTOALL(nreq, 1, MPI_INTEGER, nin, 1, MPI_INTEGER, MPI_COMM_WORLD, info)
@@ -324,7 +347,7 @@ contains
        do k = qoff(r-1)+1, qoff(r)
           if (reply(k) == 0) cycle
           nr = nr + 1
-          lrecv(nr) = first + list(k) - 1
+          lrecv(nr) = list(k)
           nrecv(r) = nrecv(r) + 1
        end do
     end do
@@ -332,7 +355,7 @@ contains
     ! The slots of the octs found nowhere, in cache order
     nmiss = n - nr
     if (nmiss > 0) then
-       allocate(miss(1:nmiss), found_d(1:n), sel_d(1:n))
+       allocate(miss(1:nmiss), found_d(1:n))
        found_d = 0
        sel_d = 1
        if (nr > 0) then
@@ -374,7 +397,8 @@ contains
           call gpu_halo_check(sim, ndefect, trim(what))
        endif
     endif
-    if (allocated(found_d)) deallocate(found_d, sel_d)
+    if (allocated(found_d)) deallocate(found_d)
+    if (allocated(sel_d)) deallocate(sel_d)
 
     ! The owner sends the octs it found, in the order of the requests
     allocate(lsend(1:max(nkeys,1)))
