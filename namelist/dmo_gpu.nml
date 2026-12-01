@@ -1,0 +1,44 @@
+This namelist performs a cosmological simulation with dark matter only.
+You need a grafic file for the initial conditions. You can download one
+easily by executing in the command line the following script:
+./utils/scripts/load_cosmo_ic.sh
+To compile the code with MPI, type in the command line:
+make NDIM=3 MPI=1 UNITS=COSMO GRAV=1 HYDRO=0 COMPILER=NVHPC CUDA_ARCH=sm_100 NPRE=4
+
+&RUN_PARAMS
+cosmo=.true.
+pic=.true.
+poisson=.true.
+hydro=.false.
+nrestart=0
+nsubcycle=1,2
+ncontrol=1
+verbose=.false.
+/
+
+&OUTPUT_PARAMS
+delta_aout=0.1
+aend=1.0
+/
+
+&INIT_PARAMS
+filetype='grafic'
+initfile(1)='ics_ramses'
+/
+
+&AMR_PARAMS
+levelmin=7
+levelmax=13
+ngridmax=600000
+npartmax=2097152
+nexpand=10*0
+/
+
+&POISSON_PARAMS
+epsilon=1d-4
+nvcycle=4
+/
+
+&REFINE_PARAMS
+m_refine=10*8.,
+/
