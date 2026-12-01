@@ -74,6 +74,8 @@ module gpu_runner
   integer(kind=4), device, allocatable, dimension(:,:) :: cr_dep_src
   !> CR diffusion coefficient of each group, and its perpendicular factor
   real(kind=dp), device, dimension(1:ncrgrp) :: d_cr_d_code, d_cr_d_perp_factors
+  !> SN fraction of CR energy of each group, and its part of the SN specific energy in the mechanical feedback
+  real(kind=dp), device, dimension(1:ncrgrp) :: d_fecr, d_e_sn_crs
 #endif
 
 #if defined(MHD) && !defined(PAPER)
@@ -2757,6 +2759,9 @@ contains
 
     ! Supernovae specific energy from cgs to code units
     e_SN=sim%r%E_SNII/(sim%r%M_SNII*2d33)/scale_v**2
+#ifdef DO_CR
+    if (sim%r%cr) d_fecr = real(sim%r%fecr, kind=dp)
+#endif
 
     num_threads = 256
     num_blocks = (num_stars + num_threads - 1) / num_threads
@@ -2791,7 +2796,11 @@ contains
             & sim%r%eta_SNII, sim%r%yield_SNII, e_SN, sim%r%metal, sim%r%imetal, &
             & sim%r%entropy, sim%r%dual_energy, sim%r%gamma, sim%r%ientropy, &
             & d_skip, &
-            & dx, vol, ilevel, int(sim%r%nstarmax, 8), msn_loc_d)
+            & dx, vol, ilevel, int(sim%r%nstarmax, 8), &
+#ifdef DO_CR
+            & sim%r%cr, int(sim%r%iecr,4), d_fecr, &
+#endif
+            & msn_loc_d)
        call GPU_Error_Check(__FILE__, __LINE__)
        call nvtxEndRange()
 
@@ -2823,6 +2832,10 @@ contains
 
     real(kind=8) :: scale_nH, scale_T2, scale_l, scale_d, scale_t, scale_v
     real(kind=8) :: dx, vol, t_SN, e_SN, m_SN
+#ifdef DO_CR
+    real(kind=8) :: fecrtot, e_SN_crs(1:ncrgrp)
+    integer :: igrp
+#endif
     real(kind=dp), device :: msn_loc_d
     real(kind=dp) :: msn_loc_dp
     integer(kind=4) :: head_idx, num_stars, num_selected
@@ -2852,6 +2865,20 @@ contains
 
     ! Supernovae progenitor mass in code units
     m_SN=sim%r%M_SNII*2d33/(scale_d*scale_l**3)
+
+#ifdef DO_CR
+    if (sim%r%cr) then
+       ! Reserve part of the SN energy for cosmic rays, as in mechanical_feedback
+       fecrtot = 0.0
+       e_SN_crs(:) = 0.0
+       do igrp = 1, ncrgrp
+          e_SN_crs(igrp) = e_SN * sim%r%fecr(igrp)
+          fecrtot = fecrtot + sim%r%fecr(igrp)
+       end do
+       e_SN = e_SN * (1.0-fecrtot)
+       d_e_sn_crs = real(e_SN_crs, kind=dp)
+    endif
+#endif
 
     num_threads = 256
     num_blocks = (num_stars + num_threads - 1) / num_threads
@@ -2891,7 +2918,11 @@ contains
             & real(sim%r%z_ave,kind=dp), real(scale_nH,kind=dp), &
             & sim%r%metal, sim%r%imetal, real(sim%r%gamma,kind=dp), &
             & real(sim%m%skip(1),kind=dp), real(sim%m%skip(2),kind=dp), real(sim%m%skip(3),kind=dp), &
-            & real(dx,kind=dp), real(vol,kind=dp), ilevel, int(sim%r%nstarmax, 8), msn_loc_d, real(sim%r%smallr,kind=dp))
+            & real(dx,kind=dp), real(vol,kind=dp), ilevel, int(sim%r%nstarmax, 8), msn_loc_d, &
+#ifdef DO_CR
+            & sim%r%cr, int(sim%r%iecr,4), d_e_sn_crs, &
+#endif
+            & real(sim%r%smallr,kind=dp))
        call GPU_Error_Check(__FILE__, __LINE__)
        call nvtxEndRange()
 

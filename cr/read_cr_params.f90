@@ -113,11 +113,7 @@ subroutine m_read_cr_params(pst)
      call mdl_abort(s%mdl)
   endif
 #ifdef _CUDA
-  ! The GPU CR step runs without CR feedback, in 3D
-  if(s%r%cr .and. any(fecr/=0d0))then
-     write(*,*)'Error: fecr is not supported on GPU'
-     call mdl_abort(s%mdl)
-  endif
+  ! The GPU CR step runs in 3D
   if(s%r%cr .and. ndim/=3)then
      write(*,*)'Error: cr is supported in 3D only on GPU'
      call mdl_abort(s%mdl)

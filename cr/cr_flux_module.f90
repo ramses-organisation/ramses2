@@ -493,9 +493,9 @@ SUBROUTINE rotatevec(sint, cost, sinp, cosp, v1, v2, v3)
   !  with the theta,phi vector.
   !------------------------------------------------------------------------
     implicit none
-    real(dp),intent(in):: sint, cost, sinp, cosp
-    real(dp),intent(inout)::v1,v2,v3
-    real(dp)::newv1, newv3
+    real(kind=8),intent(in):: sint, cost, sinp, cosp
+    real(kind=8),intent(inout)::v1,v2,v3
+    real(kind=8)::newv1, newv3
   !------------------------------------------------------------------------
     ! First apply R1, then apply R2
     newv1 =  cosp * v1 + sinp * v2
@@ -514,9 +514,9 @@ SUBROUTINE invrotatevec(sint, cost, sinp, cosp, v1, v2, v3)
   !
   !------------------------------------------------------------------------
     implicit none
-    real(dp),intent(in):: sint, cost, sinp, cosp
-    real(dp),intent(inout)::v1,v2,v3
-    real(dp)::newv1, newv2
+    real(kind=8),intent(in):: sint, cost, sinp, cosp
+    real(kind=8),intent(inout)::v1,v2,v3
+    real(kind=8)::newv1, newv2
   !------------------------------------------------------------------------
     ! First apply R2^-1, then apply R1^-1
     newv1 = sint * v1 - cost * v3
