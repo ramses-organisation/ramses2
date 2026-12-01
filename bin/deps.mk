@@ -231,6 +231,8 @@ gpu_turb.o: amr_parameters.o hydro_parameters.o oct_commons.o turb_commons.o
 gpu_utils.o: amr_parameters.o oct_commons.o
 init_amr.o: gpu_clump.o gpu_manager.o gpu_runner.o
 init_part.o: gpu_manager.o gpu_phew.o
+init_refine_ramses.o: gpu_mpi.o
+init_refine_restart.o: gpu_mpi.o
 interpol_phi.o: gpu_runner.o
 move_fine.o: gpu_part.o
 multigrid_fine_coarse.o: gpu_runner.o

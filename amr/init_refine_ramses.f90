@@ -236,7 +236,10 @@ subroutine init_refine_ramses(s,ilevel,ncpu_file,levelmin_file,nlevelmax_file,no
   use ramses_commons, only: ramses_t
   use hash
   use hilbert
-  use init_refine_basegrid_module, only: check_subgrid, noct_below
+  use init_refine_basegrid_module, only: check_subgrid
+#ifdef _CUDA
+  use gpu_mpi, only: gpu_halo_check
+#endif
   implicit none
   type(ramses_t)::s
   integer::ilevel,ncpu_file
@@ -247,6 +250,10 @@ subroutine init_refine_ramses(s,ilevel,ncpu_file,levelmin_file,nlevelmax_file,no
 
   ! Local variables
   integer::icpu,ilun
+#ifdef _CUDA
+  integer::nout
+  character(LEN=64)::what
+#endif
   integer(kind=8)::iskip_amr=0_8,iskip_hydro=0_8,iskip_grav=0_8
   integer::i,n,ind,istart,iend,noct_tmp,idim,i1,j1,k1
   integer::igrid,igrid_start,ileft,iright
@@ -315,18 +322,6 @@ subroutine init_refine_ramses(s,ilevel,ncpu_file,levelmin_file,nlevelmax_file,no
      noct_cum(icpu)=noct_cum(icpu-1)+noct_file(icpu)
   end do
 
-#ifdef _CUDA
-  !------------------------------------------
-  ! On GPU, read the octs within the domain
-  ! bounds of this level set by init_amr
-  !------------------------------------------
-  nleft=0
-  nright=noct_cum(ncpu_file)
-  if(g%myid>1)nleft=noct_below(TRIM(r%initfile(r%levelmin)),ilevel,ncpu_file, &
-       & levelmin_file,nlevelmax_file,noct_file,nskip_file,m%domain(ilevel)%b(1:nhilbert,g%myid-1))
-  if(g%myid<g%ncpu)nright=noct_below(TRIM(r%initfile(r%levelmin)),ilevel,ncpu_file, &
-       & levelmin_file,nlevelmax_file,noct_file,nskip_file,m%domain(ilevel)%b(1:nhilbert,g%myid))
-#else
   !------------------------------------------
   ! New cumulative numbers of octs per cpu,
   ! in whole blocks of nsubgrid**ndim octs
@@ -335,6 +330,10 @@ subroutine init_refine_ramses(s,ilevel,ncpu_file,levelmin_file,nlevelmax_file,no
   do icpu=1,g%ncpu
      ntarget_cum(icpu)=int(dble(icpu)*dble(noct_cum(ncpu_file)/nblock)/dble(g%ncpu),kind=8)*nblock
   end do
+#ifdef _CUDA
+  ! On several ranks, each rank reads its own file
+  if(g%ncpu>1)ntarget_cum=noct_cum
+#endif
 
   if(g%myid>1)then
      nleft=ntarget_cum(g%myid-1)
@@ -342,7 +341,6 @@ subroutine init_refine_ramses(s,ilevel,ncpu_file,levelmin_file,nlevelmax_file,no
      nleft=0
   endif
   nright=ntarget_cum(g%myid)
-#endif
 
   !-----------------------------------------------------
   ! Compute interval of file to open for current process
@@ -473,8 +471,17 @@ subroutine init_refine_ramses(s,ilevel,ncpu_file,levelmin_file,nlevelmax_file,no
      endif
   end do
 #ifdef _CUDA
-  ! Keep the domain bounds of this level
-  bound_key_target(1:nhilbert,g%myid)=m%domain(ilevel)%b(1:nhilbert,g%myid)
+  if(g%ncpu>1)then
+     ! Stop if octs of the file lie outside the domain, and keep its bounds
+     nout=0
+     do igrid=m%head(ilevel),m%tail(ilevel)
+        if(gt_keys(m%domain(ilevel)%b(1:nhilbert,g%myid-1),m%grid(igrid)%hkey).or. &
+             & ge_keys(m%grid(igrid)%hkey,m%domain(ilevel)%b(1:nhilbert,g%myid)))nout=nout+1
+     end do
+     write(what,'(a,i0)')'octs of its file outside its domain at level ',ilevel
+     call gpu_halo_check(s,nout,trim(what))
+     bound_key_target(1:nhilbert,g%myid)=m%domain(ilevel)%b(1:nhilbert,g%myid)
+  endif
 #endif
   m%ifree=m%noct_used+1
 
