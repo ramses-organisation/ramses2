@@ -72,10 +72,10 @@ contains
     !==================================================================
     ! Local variables
     real(kind=8)::scale_nH,scale_T2,scale_l,scale_d,scale_t,scale_v,factG,unit_yr ! Units
-    real(kind=8)::dx_loc,vol_loc,current_time
+    real(kind=8)::dx_loc,vol_loc,current_time,previous_time
     integer::nBHnei,nBH_fb_nei
     real(kind=8)::jet_angle,tan_theta,lambda_sonic
-    integer::kk,jj,ii,ipart,istep,istep_old,idim
+    integer::kk,jj,ii,ipart,istep,istep_previous,idim
     real(kind=8),dimension(1:ndim)::x_rel
     real(kind=8)::r_rel,dmacc_loc
     type(msg_large_realdp)::dummy_large_realdp
@@ -130,10 +130,10 @@ contains
        unit_yr = 3600*24*365.25
        ! proper time in Myr (careful in cosmology it is negative)
        current_time = g%texp * scale_t / g%aexp**2 / unit_yr / 1e6
+       previous_time = texp_old * scale_t / g%aexp**2 / unit_yr / 1e6
        istep = floor(current_time / r%sink_delta_tout)
-       current_time = texp_old * scale_t / g%aexp**2 / unit_yr / 1e6
-       istep_old = floor(current_time / r%sink_delta_tout)
-       if(istep > istep_old)then
+       istep_previous = floor(previous_time / r%sink_delta_tout)
+       if(istep > istep_previous)then
           p%step_counter = istep
           output_file = .true.
        endif
