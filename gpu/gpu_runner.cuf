@@ -3423,7 +3423,6 @@ contains
     integer :: interpol_var, interpol_type, cache_overflow
     integer(kind=4), device :: ifree_cache_d, cache_overflow_d, new_noct_d
     integer(kind=1) :: source
-    integer, allocatable :: miss(:)
     integer, device, allocatable :: miss_d(:)
     real(dp) :: smallr_d
     character(len=64) :: descr
@@ -3527,11 +3526,9 @@ contains
 
     ! Every rank takes part, also one without octs
     if (source == cache_remote) then
-       call gpu_halo_build(sim, ilevel, grid, hash_key, hash_val, ckey_max, key_off, ghosts, miss)
-       nmiss = size(miss)
-       if (nmiss > 0) then
-          allocate(miss_d(1:nmiss))
-          miss_d = miss
+       call gpu_halo_build(sim, ilevel, grid, hash_key, hash_val, ckey_max, key_off, ghosts, miss_d)
+       if (allocated(miss_d)) then
+          nmiss = size(miss_d)
           num_blocks = (nmiss + num_threads - 1) / num_threads
           if (ghosts) then
              ! The octs found on no rank are interpolated from their parents

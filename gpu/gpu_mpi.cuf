@@ -48,12 +48,13 @@ contains
     oct_key = key_off(ilevel) + int(ckey(1),8) + int(ckey(2),8)*nx + int(ckey(3),8)*nx*nx
   end function oct_key
 
-  ! Owner rank of each remote oct, from its Hilbert key and the cuts of the level, and its Cartesian key.
-  attributes(global) subroutine owner_kernel(grid, first, n, cuts, ncuts, owner, keys)
+  ! Owner rank of each remote oct, from its Hilbert key and the cuts of the level, or zero for the
+  ! rank drop; sel is one for the octs whose keys are sent.
+  attributes(global) subroutine owner_kernel(grid, first, n, cuts, ncuts, drop, owner, sel)
     type(oct), device :: grid(*)
     integer(kind=8), device :: cuts(0:*)
-    integer, device :: owner(*), keys(1:ndim,*)
-    integer, value :: first, n, ncuts
+    integer, device :: owner(*), sel(*)
+    integer, value :: first, n, ncuts, drop
     integer :: k, lo, hi, mid
     integer(kind=8) :: hkey
 
@@ -70,9 +71,26 @@ contains
           lo = mid + 1
        endif
     end do
+    if (lo == drop) lo = 0
     owner(k) = lo
-    keys(:,k) = grid(first+k-1)%ckey
+    sel(k) = min(lo, 1)
   end subroutine owner_kernel
+
+  ! Slot, owner and key of each remote oct whose key is sent, in cache order (sel holds the scan of
+  ! the keys sent).
+  attributes(global) subroutine request_kernel(grid, first, n, owner, sel, req)
+    type(oct), device :: grid(*)
+    integer, device :: owner(*), sel(*), req(1:ndim+2,*)
+    integer, value :: first, n
+    integer :: k
+
+    k = (blockIdx%x-1)*blockDim%x + threadIdx%x
+    if (k > n) return
+    if (owner(k) == 0) return
+    req(1,sel(k)) = first+k-1
+    req(2,sel(k)) = owner(k)
+    req(3:ndim+2,sel(k)) = grid(first+k-1)%ckey
+  end subroutine request_kernel
 
   ! Index of each requested oct among the owned octs, or zero if this rank does not own it.
   attributes(global) subroutine probe_kernel(grid, hash_key, hash_val, hash_size, ckey_max, key_off, &
@@ -135,6 +153,30 @@ contains
     end do
   end subroutine mixed_kernel
 
+  ! Mark the remote octs found on other ranks: found is one and sel zero for each copy.
+  attributes(global) subroutine found_kernel(first, slots, n, found, sel)
+    integer, device :: slots(*), found(*), sel(*)
+    integer, value :: first, n
+    integer :: k
+
+    k = (blockIdx%x-1)*blockDim%x + threadIdx%x
+    if (k > n) return
+    found(slots(k)-first+1) = 1
+    sel(slots(k)-first+1) = 0
+  end subroutine found_kernel
+
+  ! Slots of the remote octs found on no rank, in cache order (sel holds the scan of the misses).
+  attributes(global) subroutine miss_kernel(first, n, found, sel, miss)
+    integer, device :: found(*), sel(*), miss(*)
+    integer, value :: first, n
+    integer :: k
+
+    k = (blockIdx%x-1)*blockDim%x + threadIdx%x
+    if (k > n) return
+    if (found(k) /= 0) return
+    miss(sel(k)) = first+k-1
+  end subroutine miss_kernel
+
   ! Count the octs that are not in the block of the first oct of their group of nsubgrid**ndim.
   attributes(global) subroutine split_kernel(grid, head, n, nsplit)
     type(oct), device :: grid(*)
@@ -173,26 +215,29 @@ contains
   ! them by owner and sends their keys to the owners, which look them up: this gives the octs to
   ! receive from and to send to each rank at every gpu_halo_update. Above levelmin an oct can exist
   ! on no rank: the keys this rank owns are not sent, the owners answer the others, and miss returns
-  ! the cache slots of the octs found nowhere. With ghosts, these become interpolated octs, whose
-  ! parents are checked first.
+  ! on the device the cache slots of the octs found nowhere (unallocated if there are none). With
+  ! ghosts, these become interpolated octs, whose parents are checked first.
   subroutine gpu_halo_build(sim, ilevel, grid, hash_key, hash_val, ckey_max, key_off, ghosts, miss)
+    use cub_inclusive_scan_mod, only: cub_inclusive_sum
+    use iso_c_binding, only: c_loc
     type(ramses_t), intent(in) :: sim
     integer, intent(in) :: ilevel
     type(oct), device :: grid(*)
     integer(kind=8), device :: hash_key(*), key_off(*)
     integer, device :: hash_val(*), ckey_max(*)
     logical, intent(in) :: ghosts
-    integer, allocatable, intent(out) :: miss(:)
+    integer, device, allocatable, intent(out) :: miss(:)
 #ifndef WITHOUTMPI
     integer(kind=8) :: cuts(0:sim%g%ncpu)
     integer(kind=8), device, allocatable :: cuts_d(:)
-    integer, device, allocatable :: owner_d(:), keys_d(:,:), idx_d(:), found_d(:), miss_d(:)
+    integer, device, allocatable :: owner_d(:), req_d(:,:), keys_d(:,:), idx_d(:), found_d(:), lrecv_d(:)
+    integer, device, allocatable, target :: sel_d(:)
     integer, device :: ndefect_d
-    integer, allocatable :: owner(:), keys(:,:), keys_out(:,:), keys_in(:,:), list(:), idx(:), reply(:), found(:)
+    integer, allocatable :: req(:,:), keys_out(:,:), keys_in(:,:), list(:), idx(:), reply(:)
     integer, allocatable :: lsend(:), lrecv(:)
     integer :: nreq(sim%g%ncpu), nin(sim%g%ncpu), next(sim%g%ncpu), nsend(sim%g%ncpu), nrecv(sim%g%ncpu)
     integer :: qoff(0:sim%g%ncpu), ioff(0:sim%g%ncpu)
-    integer :: first, n, nkeys, nmiss, ndefect, ns, nr, k, r, info
+    integer :: first, n, nout, drop, nkeys, nmiss, ndefect, ns, nr, k, r, info
     character(len=64) :: what
 
     ncpu = sim%g%ncpu
@@ -210,41 +255,46 @@ contains
     first = sim%m%ngridmax + sim%m%head_cache(ilevel)
     n = sim%m%ifree_cache - sim%m%head_cache(ilevel)
 
-    allocate(owner(1:max(n,1)), keys(1:ndim,1:max(n,1)), list(1:max(n,1)), keys_out(1:ndim,1:max(n,1)))
+    ! Keys this rank owns exist nowhere above levelmin and are not sent
+    drop = 0
+    if (ilevel > levelmin) drop = sim%g%myid
+    nout = 0
     if (n > 0) then
        cuts = sim%m%domain(ilevel)%b(1,0:ncpu)
-       allocate(cuts_d(0:ncpu), owner_d(1:n), keys_d(1:ndim,1:n))
+       allocate(cuts_d(0:ncpu), owner_d(1:n), sel_d(1:n))
        cuts_d = cuts
-       call owner_kernel<<<(n+127)/128,128>>>(grid, first, n, cuts_d, ncpu, owner_d, keys_d)
+       call owner_kernel<<<(n+127)/128,128>>>(grid, first, n, cuts_d, ncpu, drop, owner_d, sel_d)
        call check_cuda(cudaGetLastError())
-       owner(1:n) = owner_d
-       keys(:,1:n) = keys_d
-       deallocate(cuts_d, owner_d, keys_d)
+       call cub_inclusive_sum(c_loc(sel_d), 1, n)
+       nout = sel_d(n)
     endif
 
-    ! Keys this rank owns exist nowhere above levelmin
-    if (ilevel > levelmin) then
-       do k = 1, n
-          if (owner(k) == sim%g%myid) owner(k) = 0
-       end do
+    ! Only the keys sent reach the host, in cache order
+    allocate(req(1:ndim+2,1:max(nout,1)), list(1:max(nout,1)), keys_out(1:ndim,1:max(nout,1)))
+    if (nout > 0) then
+       allocate(req_d(1:ndim+2,1:nout))
+       call request_kernel<<<(n+127)/128,128>>>(grid, first, n, owner_d, sel_d, req_d)
+       call check_cuda(cudaGetLastError())
+       req(:,1:nout) = req_d
+       deallocate(req_d)
     endif
+    if (n > 0) deallocate(cuts_d, owner_d)
 
-    ! Sort the remote octs by owner, keeping their order in the cache
+    ! Sort the keys sent by owner, keeping their order in the cache
     nreq = 0
-    do k = 1, n
-       if (owner(k) > 0) nreq(owner(k)) = nreq(owner(k)) + 1
+    do k = 1, nout
+       nreq(req(2,k)) = nreq(req(2,k)) + 1
     end do
     qoff(0) = 0
     do r = 1, ncpu
        qoff(r) = qoff(r-1) + nreq(r)
     end do
     next = qoff(0:ncpu-1)
-    do k = 1, n
-       r = owner(k)
-       if (r == 0) cycle
+    do k = 1, nout
+       r = req(2,k)
        next(r) = next(r) + 1
-       list(next(r)) = k
-       keys_out(:,next(r)) = keys(:,k)
+       list(next(r)) = req(1,k)
+       keys_out(:,next(r)) = req(3:ndim+2,k)
     end do
 
     call MPI_ALLTOALL(nreq, 1, MPI_INTEGER, nin, 1, MPI_INTEGER, MPI_COMM_WORLD, info)
@@ -290,34 +340,43 @@ contains
     endif
 
     ! The octs found on other ranks become copies; the others exist nowhere
-    allocate(found(1:max(n,1)), lrecv(1:max(n,1)))
-    found = 0
+    allocate(lrecv(1:max(qoff(ncpu),1)))
     nr = 0
     do r = 1, ncpu
        nrecv(r) = 0
        do k = qoff(r-1)+1, qoff(r)
           if (reply(k) == 0) cycle
-          found(list(k)) = 1
           nr = nr + 1
-          lrecv(nr) = first + list(k) - 1
+          lrecv(nr) = list(k)
           nrecv(r) = nrecv(r) + 1
        end do
     end do
+
+    ! The slots of the octs found nowhere, in cache order
     nmiss = n - nr
-    allocate(miss(1:nmiss))
-    if (nmiss > 0) miss = pack([(first+k-1, k=1,n)], found(1:n) == 0)
+    if (nmiss > 0) then
+       allocate(miss(1:nmiss), found_d(1:n))
+       found_d = 0
+       sel_d = 1
+       if (nr > 0) then
+          allocate(lrecv_d(1:nr))
+          lrecv_d = lrecv(1:nr)
+          call found_kernel<<<(nr+127)/128,128>>>(first, lrecv_d, nr, found_d, sel_d)
+          call check_cuda(cudaGetLastError())
+          deallocate(lrecv_d)
+       endif
+       call cub_inclusive_sum(c_loc(sel_d), 1, n)
+       call miss_kernel<<<(n+127)/128,128>>>(first, n, found_d, sel_d, miss)
+       call check_cuda(cudaGetLastError())
+    endif
 
     if (ilevel > levelmin .and. ghosts) then
-       if (nmiss > 0) then
-          allocate(miss_d(1:nmiss))
-          miss_d = miss
-       endif
        ! Every interpolated oct reads its parent
        ndefect = 0
        if (nmiss > 0) then
           ndefect_d = 0
           call parent_kernel<<<(nmiss+127)/128,128>>>(grid, hash_key, hash_val, sim%m%hash_size, ckey_max, key_off, &
-               & ilevel, miss_d, nmiss, ndefect_d)
+               & ilevel, miss, nmiss, ndefect_d)
           call check_cuda(cudaGetLastError())
           ndefect = ndefect_d
        endif
@@ -328,20 +387,18 @@ contains
        if (nsubgrid > 1) then
           ndefect = 0
           if (nmiss > 0 .and. nr > 0) then
-             allocate(found_d(1:n))
-             found_d = found(1:n)
              ndefect_d = 0
              call mixed_kernel<<<(nmiss+127)/128,128>>>(grid, hash_key, hash_val, sim%m%hash_size, ckey_max, key_off, &
-                  & ilevel, first, n, found_d, miss_d, nmiss, ndefect_d)
+                  & ilevel, first, n, found_d, miss, nmiss, ndefect_d)
              call check_cuda(cudaGetLastError())
              ndefect = ndefect_d
-             deallocate(found_d)
           endif
           write(what,'(a,i0)') 'mixed block replies at level ', ilevel
           call gpu_halo_check(sim, ndefect, trim(what))
        endif
-       if (allocated(miss_d)) deallocate(miss_d)
     endif
+    if (allocated(found_d)) deallocate(found_d)
+    if (allocated(sel_d)) deallocate(sel_d)
 
     ! The owner sends the octs it found, in the order of the requests
     allocate(lsend(1:max(nkeys,1)))
@@ -376,8 +433,6 @@ contains
     if (roff(ncpu,ilevel) > 0) irecv(1:roff(ncpu,ilevel)) = hrecv(1:roff(ncpu,ilevel))
     npeer(ilevel) = count(nsend+nrecv > 0)
     peers(1:npeer(ilevel),ilevel) = pack([(r, r=1,ncpu)], nsend+nrecv > 0)
-#else
-    allocate(miss(0))
 #endif
   end subroutine gpu_halo_build
 
