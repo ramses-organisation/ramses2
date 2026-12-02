@@ -153,7 +153,7 @@ subroutine close_cache(mdl)
   endif
 
   ! Wait for all ranks to complete their flush, serving their requests meanwhile
-  call MPI_IBARRIER(MPI_COMM_WORLD,close_id,info)
+  call MPI_IBARRIER(mdl%close_comm,close_id,info)
   call check_mail(mdl,close_id)
   call check_mail(mdl,MPI_REQUEST_NULL)
 

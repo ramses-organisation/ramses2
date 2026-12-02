@@ -463,15 +463,24 @@ end subroutine mdl_wait
 subroutine init_cache(mdl)
   use mdl_module
   use cache_commons
+#ifndef WITHOUTMPI
+  use mpi
+#endif
   implicit none
   type(mdl_t)::mdl
 
   integer::ncpu,ibuf
   type(msg_large_realdp)::dummy_large_realdp
+#ifndef WITHOUTMPI
+  integer::info
+#endif
 
   ncpu=mdl_threads(mdl)
 
 #ifndef WITHOUTMPI
+
+  ! Separate communicator for the barrier closing each cache
+  call MPI_COMM_DUP(MPI_COMM_WORLD,mdl%close_comm,info)
 
   ! Allocate all communication and cache-related variables
   allocate(mdl%reply_id(1:ncpu))
