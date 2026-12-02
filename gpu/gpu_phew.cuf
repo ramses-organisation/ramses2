@@ -1,7 +1,7 @@
 !> GPU core clump finder and core formation.
 module phew_device
   use amr_parameters, only: dp, ndim, twotondim, i8b
-  use hydro_parameters, only: nvar
+  use hydro_parameters, only: nvar, nener
   use oct_commons, only: oct
   use gpu_utils
   use cudafor
@@ -9,6 +9,9 @@ module phew_device
        & box_ckey_min, box_ckey_max, ckey_max, key_off, d_skip, prefix_sum, swap_local, gpu_scan, &
        & core_xp, core_vp, core_fp, core_jp, core_mp, core_zp, core_tp, core_up, &
        & core_levelp, core_nacc, core_idp
+#ifdef MHD
+  use gpu_runner, only: bold
+#endif
   use clump_device, only: xnbor_const, gpu_smooth_rho, flag_test_cells_kernel, &
        & scatter_test_cells_kernel, pointer_jump_kernel, &
        & launch_particle_id, compute_sink_swap_table
@@ -813,8 +816,14 @@ contains
     integer, parameter :: nfield = 17
     real(kind=dp), shared :: s_sum(nprop, nfield)
     integer :: ipeak, tid, k, itest, igrid, ind, idim, jdim, ifield, offset
-    real(kind=dp) :: dx_loc, vol, d, etot, ekin, pres
+    real(kind=dp) :: dx_loc, vol, d, etot, ekin, pres, emag, erad
     real(kind=dp) :: xcell(3), vel(3), rrel(3), vrel(3), acc(nfield)
+#ifdef MHD
+    real(kind=dp) :: bx, by, bz
+#endif
+#if NENER>0
+    integer :: irad
+#endif
 
     ipeak = blockIdx%x
     tid = threadIdx%x
@@ -833,7 +842,21 @@ contains
        do idim = 1, 3
           ekin = ekin + 0.5d0*d*vel(idim)**2
        end do
-       pres = (etot - ekin) * (gamma - 1.0d0)
+       ! Thermal pressure, and the non-thermal pressures at gamma 4/3
+       emag = 0.0d0
+#ifdef MHD
+       bx = 0.5d0*(bold(ind, 1, igrid) + bold(ind, 4, igrid))
+       by = 0.5d0*(bold(ind, 2, igrid) + bold(ind, 5, igrid))
+       bz = 0.5d0*(bold(ind, 3, igrid) + bold(ind, 6, igrid))
+       emag = 0.5d0*(bx*bx + by*by + bz*bz)
+#endif
+       erad = 0.0d0
+#if NENER>0
+       do irad = 1, nener
+          erad = erad + uold(ind, 5+irad, igrid)
+       end do
+#endif
+       pres = (etot - ekin - emag - erad) * (gamma - 1.0d0) + erad/3.0d0
        rrel(1:3) = xcell(1:3) - phew_gas_com(1:3, ipeak)
        vrel(1:3) = vel(1:3) - phew_gas_vel(1:3, ipeak)
        if (sum((xcell(1:3) - phew_peak_pos(1:3, ipeak))**2) <= (4.0d0*dx_min)**2) then
@@ -1127,6 +1150,12 @@ contains
     integer :: ipeak, itest, igrid, ind
     real(kind=dp) :: dx, dens, mgas, vv(3), e, ekin, ethermal, c_s2, d_core_LP
     logical :: ok
+#ifdef MHD
+    real(kind=dp) :: bx, by, bz, emag
+#endif
+#if NENER>0
+    integer :: irad
+#endif
 
     ipeak = threadIdx%x + (blockIdx%x - 1) * blockDim%x
     if (ipeak > npeak) return
@@ -1145,6 +1174,18 @@ contains
        ! Larson-Penston density for this cell size and sound speed
        vv(1:3) = uold(ind, 2:4, igrid) / max(dens, smallr)
        e = uold(ind, 5, igrid) / max(dens, smallr)
+#ifdef MHD
+       bx = 0.5d0*(bold(ind, 1, igrid) + bold(ind, 4, igrid))
+       by = 0.5d0*(bold(ind, 2, igrid) + bold(ind, 5, igrid))
+       bz = 0.5d0*(bold(ind, 3, igrid) + bold(ind, 6, igrid))
+       emag = 0.5d0*(bx**2 + by**2 + bz**2)
+       e = e - emag/max(dens, smallr)
+#endif
+#if NENER>0
+       do irad = 1, nener
+          e = e - uold(ind, 5+irad, igrid)/max(dens, smallr)
+       end do
+#endif
        ekin = 0.5d0*sum(vv(1:3)**2)
        ethermal = max(e - ekin, u_floor)
        c_s2 = gamma*(gamma - 1.0d0)*ethermal
@@ -1190,6 +1231,12 @@ contains
     integer :: inew, icore, ipeak, itest, igrid, ind, ilevel, ivar
     real(kind=dp) :: dx, vol, d, dnew, vv(3), e, ekin, ethermal
     real(kind=dp) :: qpass(1:nvar)
+#ifdef MHD
+    real(kind=dp) :: bx, by, bz, emag
+#endif
+#if NENER>0
+    integer :: irad
+#endif
 
     inew = threadIdx%x + (blockIdx%x - 1) * blockDim%x
     if (inew > nnew) return
@@ -1215,18 +1262,39 @@ contains
     dnew = d - mseed/vol
     vv(1:3) = uold(ind, 2:4, igrid) / d
     e = uold(ind, 5, igrid) / d
+#ifdef MHD
+    bx = 0.5d0*(bold(ind, 1, igrid) + bold(ind, 4, igrid))
+    by = 0.5d0*(bold(ind, 2, igrid) + bold(ind, 5, igrid))
+    bz = 0.5d0*(bold(ind, 3, igrid) + bold(ind, 6, igrid))
+    emag = 0.5d0*(bx**2 + by**2 + bz**2)
+    e = e - emag/d
+#endif
+#if NENER>0
+    do irad = 1, nener
+       e = e - uold(ind, 5+irad, igrid)/d
+    end do
+#endif
     ekin = 0.5d0*sum(vv(1:3)**2)
     ethermal = max(e - ekin, u_floor)
     core_up(icore) = ethermal
     core_zp(icore) = 0.0d0
     if (metal) core_zp(icore) = uold(ind, imetal, igrid) / d
-    do ivar = 6, nvar
+    do ivar = 6+nener, nvar
        qpass(ivar) = uold(ind, ivar, igrid) / d
     end do
+    ! Magnetic and non-thermal energies stay on the mesh
     uold(ind, 1, igrid) = dnew
     uold(ind, 2:4, igrid) = dnew*vv(1:3)
     uold(ind, 5, igrid) = dnew*(ethermal + ekin)
-    do ivar = 6, nvar
+#ifdef MHD
+    uold(ind, 5, igrid) = uold(ind, 5, igrid) + emag
+#endif
+#if NENER>0
+    do irad = 1, nener
+       uold(ind, 5, igrid) = uold(ind, 5, igrid) + uold(ind, 5+irad, igrid)
+    end do
+#endif
+    do ivar = 6+nener, nvar
        uold(ind, ivar, igrid) = dnew*qpass(ivar)
     end do
 
