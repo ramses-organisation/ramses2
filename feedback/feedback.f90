@@ -250,7 +250,7 @@ recursive subroutine r_mechanical_feedback(pst,input,input_size,output,output_si
   use ramses_commons, only: pst_t
   use mdl_parameters
 #ifdef _CUDA
-  use gpu_runner, only: gpu_mechanical_feedback
+  use gpu_runner, only: gpu_mechanical_feedback, gpu_mechanical_feedback_kimm
 #else
   use feedback_kimm_module, only: mechanical_feedback_kimm
 #endif
@@ -270,7 +270,11 @@ recursive subroutine r_mechanical_feedback(pst,input,input_size,output,output_si
      output%mass=output%mass+next_output%mass
   else
 #ifdef _CUDA
-     call gpu_mechanical_feedback(pst%s,input%ilevel,input%texp_old,output%mass)
+     if(pst%s%r%mechanical_feedback_kimm)then
+        call gpu_mechanical_feedback_kimm(pst%s,input%ilevel,input%texp_old,output%mass)
+     else
+        call gpu_mechanical_feedback(pst%s,input%ilevel,input%texp_old,output%mass)
+     endif
 #else
      if(pst%s%r%mechanical_feedback_kimm)then
         call mechanical_feedback_kimm(pst%s,pst%s%star,input%ilevel,input%texp_old,output%mass)
