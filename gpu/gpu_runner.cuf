@@ -72,6 +72,21 @@ module gpu_runner
   integer(kind=4), device, allocatable, target, dimension(:) :: kimm_idx, kimm_idx_s
   integer(kind=4), device, allocatable, dimension(:) :: kimm_first, kimm_rig, kimm_ric
   real(kind=dp), device, allocatable, dimension(:,:) :: kimm_q, kimm_rq
+  !> Stencil of each record: cell, level, first point of its host-level and actual cell, points per actual
+  !> and host-level cell, table slot, mean direction and table key of each point
+  integer(kind=4), device, allocatable, dimension(:,:) :: kimm_sig, kimm_sic, kimm_slv, kimm_srep, kimm_sar
+  integer(kind=4), device, allocatable, dimension(:,:) :: kimm_sns, kimm_sw, kimm_sslot
+  real(kind=dp), device, allocatable, dimension(:,:,:) :: kimm_svamr
+  integer(kind=4), device, allocatable, dimension(:,:,:) :: kimm_stk
+  !> Cells written by each record and slot index, both sorted by cell, the record before each slot in its cell,
+  !> table cell numbers, the records wave by wave, and the table slot and an occurrence of each table cell
+  integer(kind=8), device, allocatable, target, dimension(:) :: kimm_fkey, kimm_fkey_s
+  integer(kind=4), device, allocatable, target, dimension(:) :: kimm_fidx, kimm_fidx_s
+  integer(kind=4), device, allocatable, dimension(:) :: kimm_pred, kimm_tfirst, kimm_list
+  integer(kind=4), device, allocatable, dimension(:) :: kimm_tslot, kimm_tocc
+  !> Ejected mass, error code and counts of a call of the cell-grouped mechanical feedback
+  real(kind=dp), device :: kimm_msn_d
+  integer(kind=4), device :: kimm_err_d, kimm_count_d
   !> Neighbor table of the coarse step: level and cell key, uold plus deposits, uold at entry, last energy and entropy
   integer(kind=4), device, allocatable, dimension(:,:) :: kimm_nbk
   real(kind=dp), device, allocatable, dimension(:,:) :: kimm_nbu, kimm_nbo
@@ -2953,7 +2968,8 @@ contains
   !>
   !> @detail
   !> The supernovae of the level window are merged into one record per host cell, in window order,
-  !> and the records are deposited into their stencils one after the other.
+  !> and the records are deposited into their stencils in waves: the records of a wave write disjoint
+  !> cells, and every cell receives the records that write it in record order.
   !>
   !> @param[in] sim : The simulation object
   !> @param[in] ilevel : The refinement level to update
@@ -2967,7 +2983,9 @@ contains
     use cub_module, only: radix_sort
     use feedback_device, only: select_feedback_stars_kernel, compute_feedback_swap_table
     use feedback_kimm_device, only: kimm_collect_kernel, kimm_first_kernel, kimm_merge_kernel, &
-         & kimm_table_clear_kernel, kimm_deposit_kernel, KIMM_THREADS
+         & kimm_stencil_kernel, kimm_footprint_kernel, kimm_pred_kernel, kimm_table_first_kernel, &
+         & kimm_table_clear_kernel, kimm_table_insert_kernel, &
+         & kimm_table_scatter_kernel, kimm_deposit_kernel, KIMM_THREADS, KIMM_STENCIL_THREADS, nSNnei
 #endif
     use ramses_commons, only: ramses_t
     type(ramses_t), intent(inout) :: sim
@@ -2982,12 +3000,12 @@ contains
     real(kind=8) :: fecrtot, e_SN_crs(1:ncrgrp)
     integer :: igrp
 #endif
-    real(kind=dp), device :: msn_loc_d
     real(kind=dp) :: msn_loc_dp
-    integer(kind=4) :: head_idx, num_stars, num_selected, num_records, err, r0, nchunk
-    integer(kind=4), device :: num_selected_d, num_records_d, err_d, nb_n_d
+    integer(kind=4) :: head_idx, num_stars, num_selected, num_records, err
+    integer(kind=4) :: num_pairs, num_cells, num_missing, num_waves, ir, iw, j, q
     integer(kind=4) :: num_threads, num_blocks, end_bit
-    integer(kind=8) :: key_none, cap_new, nfit
+    integer(kind=8) :: key_none, cap_new
+    integer(kind=4), allocatable, dimension(:) :: pred_h, wave_h, list_h, woff, wfill
     logical :: entropy_on
 #endif
 
@@ -3039,9 +3057,9 @@ contains
     call nvtxEndRange()
 
     ! Scan to compute cumulative selected star count
-    num_selected_d = 0
-    call gpu_scan(prefix_sum, 1, num_stars, num_selected_d)
-    num_selected = num_selected_d
+    kimm_count_d = 0
+    call gpu_scan(prefix_sum, 1, num_stars, kimm_count_d)
+    num_selected = kimm_count_d
     if (num_selected <= 0) return
 
     ! Compute swap table in isp_swap
@@ -3069,19 +3087,19 @@ contains
 
     ! Ejecta of each selected star and the key of its host cell
     num_blocks = (num_selected + num_threads - 1) / num_threads
-    err_d = 0
-    msn_loc_d = 0.0_dp
+    kimm_err_d = 0
+    kimm_msn_d = 0.0_dp
     call nvtxStartRange("GPU Kimm Feedback Collect", color=3)!blue
     call kimm_collect_kernel<<<num_blocks, num_threads>>>(grid, star_xp, star_vp, star_mp, star_zp, &
          & int(sim%r%nstarmax, kind=8), isp_swap, num_selected, hash_key, hash_val, sim%m%hash_size, ckey_max, &
          & key_off, d_skip, sim%m%ngridmax, ilevel, sim%r%levelmin, dx_loc, &
          & real(sim%r%eta_SNII,kind=dp), real(sim%r%yield_SNII,kind=dp), key_none, &
-         & kimm_key, kimm_idx, kimm_q, msn_loc_d, err_d)
+         & kimm_key, kimm_idx, kimm_q, kimm_msn_d, kimm_err_d)
     call GPU_Error_Check(__FILE__, __LINE__)
     call nvtxEndRange()
 
     ! Host cell errors are flagged on the device, report them here
-    err = err_d
+    err = kimm_err_d
     if (err == 1) then
        write(*,*)'Error: mechanical_feedback_kimm found no host cell at this level or the coarser one'
        error stop
@@ -3099,9 +3117,9 @@ contains
     ! Number the host cells in the order of their first event
     call kimm_first_kernel<<<num_blocks, num_threads>>>(num_selected, kimm_key_s, kimm_idx_s, key_none, kimm_first)
     call GPU_Error_Check(__FILE__, __LINE__)
-    num_records_d = 0
-    call gpu_scan(kimm_first, 1, num_selected, num_records_d)
-    num_records = num_records_d
+    kimm_count_d = 0
+    call gpu_scan(kimm_first, 1, num_selected, kimm_count_d)
+    num_records = kimm_count_d
 
     if (num_records > 0) then
 
@@ -3109,6 +3127,92 @@ contains
        call kimm_merge_kernel<<<num_blocks, num_threads>>>(num_selected, kimm_key_s, kimm_idx_s, kimm_first, &
             & kimm_q, key_none, kimm_rq, kimm_rig, kimm_ric)
        call GPU_Error_Check(__FILE__, __LINE__)
+
+       ! Record scratch of the size of the record count
+       num_pairs = (nSNnei + 1) * num_records
+       if (allocated(kimm_sig)) then
+          if (size(kimm_sig, 2) < num_records) deallocate(kimm_sig, kimm_sic, kimm_slv, kimm_srep, kimm_sar, &
+               & kimm_sns, kimm_sw, kimm_sslot, kimm_svamr, kimm_stk, kimm_fkey, kimm_fkey_s, kimm_fidx, &
+               & kimm_fidx_s, kimm_pred, kimm_tfirst, kimm_list)
+       endif
+       if (.not. allocated(kimm_sig)) then
+          allocate(kimm_sig(1:nSNnei,1:num_records), kimm_sic(1:nSNnei,1:num_records))
+          allocate(kimm_slv(1:nSNnei,1:num_records), kimm_srep(1:nSNnei,1:num_records))
+          allocate(kimm_sar(1:nSNnei,1:num_records), kimm_sns(1:nSNnei,1:num_records))
+          allocate(kimm_sw(1:nSNnei,1:num_records), kimm_sslot(1:nSNnei,1:num_records))
+          allocate(kimm_svamr(1:3,1:nSNnei,1:num_records), kimm_stk(1:4,1:nSNnei,1:num_records))
+          allocate(kimm_fkey(1:num_pairs), kimm_fkey_s(1:num_pairs))
+          allocate(kimm_fidx(1:num_pairs), kimm_fidx_s(1:num_pairs))
+          allocate(kimm_pred(1:num_pairs), kimm_tfirst(1:num_pairs), kimm_list(1:num_records))
+       endif
+       call ensure_scan_capacity(num_pairs, 0)
+
+       ! Stencil cells of each record
+       kimm_err_d = 0
+       call nvtxStartRange("GPU Kimm Feedback Stencil", color=3)!blue
+       call kimm_stencil_kernel<<<num_records, KIMM_STENCIL_THREADS>>>(num_records, kimm_rig, kimm_ric, grid, &
+            & hash_key, hash_val, sim%m%hash_size, ckey_max, key_off, sim%m%ngridmax, &
+            & box_ckey_min, box_ckey_max, periodic, kimm_sig, kimm_sic, kimm_slv, kimm_srep, kimm_sar, &
+            & kimm_sns, kimm_sw, kimm_svamr, kimm_stk, kimm_err_d)
+       call GPU_Error_Check(__FILE__, __LINE__)
+       call nvtxEndRange()
+
+       ! Stencil errors are flagged on the device, report them here
+       err = kimm_err_d
+       if (err == 3) then
+          write(*,*)'Error: mechanical_feedback_kimm found no stencil cell at any level'
+          error stop
+       endif
+
+       ! Cells written by each record, sorted by cell, each cell keeping its records in order,
+       ! and the cells that need a neighbor table entry, numbered
+       num_blocks = (num_pairs + num_threads - 1) / num_threads
+       call nvtxStartRange("GPU Kimm Feedback Schedule", color=3)!blue
+       call kimm_footprint_kernel<<<num_blocks, num_threads>>>(num_records, kimm_rig, kimm_ric, &
+            & kimm_sig, kimm_sic, kimm_sar, key_none, kimm_fkey, kimm_fidx)
+       call GPU_Error_Check(__FILE__, __LINE__)
+       call radix_sort(c_loc(kimm_fkey(1)), c_loc(kimm_fkey_s(1)), c_loc(kimm_fidx(1)), c_loc(kimm_fidx_s(1)), &
+            & 1, num_pairs, 0, end_bit)
+       call kimm_pred_kernel<<<num_blocks, num_threads>>>(num_pairs, kimm_fkey_s, kimm_fidx_s, key_none, kimm_pred)
+       call GPU_Error_Check(__FILE__, __LINE__)
+       call kimm_table_first_kernel<<<num_blocks, num_threads>>>(num_pairs, kimm_fkey_s, kimm_fidx_s, key_none, &
+            & kimm_tfirst)
+       call GPU_Error_Check(__FILE__, __LINE__)
+       kimm_count_d = 0
+       call gpu_scan(kimm_tfirst, 1, num_pairs, kimm_count_d)
+       num_cells = kimm_count_d
+
+       ! Wave of each record: one after the wave of every earlier record that writes one of its cells
+       allocate(pred_h(1:num_pairs), wave_h(1:num_records), list_h(1:num_records))
+       pred_h = kimm_pred(1:num_pairs)
+       num_waves = 0
+       do ir = 1, num_records
+          iw = 1
+          do j = 1, nSNnei + 1
+             q = pred_h((ir-1)*(nSNnei+1)+j)
+             if (q > 0 .and. q < ir) iw = max(iw, wave_h(q) + 1)
+          end do
+          wave_h(ir) = iw
+          num_waves = max(num_waves, iw)
+       end do
+
+       ! Records wave by wave, in record order within a wave
+       allocate(woff(1:num_waves+1), wfill(1:num_waves))
+       woff = 0
+       do ir = 1, num_records
+          woff(wave_h(ir)+1) = woff(wave_h(ir)+1) + 1
+       end do
+       do iw = 2, num_waves + 1
+          woff(iw) = woff(iw) + woff(iw-1)
+       end do
+       wfill(1:num_waves) = woff(1:num_waves)
+       do ir = 1, num_records
+          iw = wave_h(ir)
+          wfill(iw) = wfill(iw) + 1
+          list_h(wfill(iw)) = ir
+       end do
+       kimm_list(1:num_records) = list_h(1:num_records)
+       call nvtxEndRange()
 
        ! Neighbor table, emptied at the first call of a coarse step
        if (.not. allocated(kimm_nbk)) then
@@ -3125,39 +3229,54 @@ contains
           kimm_nb_step = sim%g%nstep_coarse
        endif
 
-       ! Deposit the records in chunks whose stencil cells fit in the first half of the table
-       entropy_on = sim%r%entropy .and. sim%r%dual_energy >= 0
-       r0 = 1
-       do while (r0 <= num_records)
-          nchunk = num_records - r0 + 1
+       ! Table scratch of the size of the cell count
+       if (allocated(kimm_tslot)) then
+          if (size(kimm_tslot) < num_cells) deallocate(kimm_tslot, kimm_tocc)
+       endif
+       if (.not. allocated(kimm_tslot)) allocate(kimm_tslot(1:num_cells), kimm_tocc(1:num_cells))
 
-          ! A half-full table first drops the entries no deposit can use again, then doubles
-          if (2 * (int(kimm_nb_n, kind=8) + 48 * int(nchunk, kind=8)) > kimm_nb_cap .and. kimm_nb_n > 0) then
-             call kimm_table_rebuild(sim, kimm_nb_cap, .true.)
-          endif
-          nfit = (int(KIMM_NB_CAP_MAX, kind=8) / 2 - int(kimm_nb_n, kind=8)) / 48
-          if (nfit < 1) then
+       ! Table entry of each stencil cell, made from uold when out of date, and the count of missing cells
+       entropy_on = sim%r%entropy .and. sim%r%dual_energy >= 0
+       call nvtxStartRange("GPU Kimm Feedback Table", color=3)!blue
+       call kimm_table_lookup(sim, num_pairs, entropy_on, num_missing)
+
+       ! While the table and the missing cells fill more than half of it: drop the entries no deposit
+       ! can use again, double the table until they fit, and look the cells up again
+       do while (2 * (int(kimm_nb_n, kind=8) + int(num_missing, kind=8)) > kimm_nb_cap)
+          if (kimm_nb_n > 0) call kimm_table_rebuild(sim, kimm_nb_cap, .true.)
+          cap_new = kimm_nb_cap
+          do while (2 * (int(kimm_nb_n, kind=8) + int(num_missing, kind=8)) > cap_new)
+             cap_new = 2 * cap_new
+          end do
+          if (cap_new > KIMM_NB_CAP_MAX) then
              write(*,*)'Error: mechanical_feedback_kimm neighbor table is full'
              error stop
           endif
-          nchunk = int(min(int(nchunk, kind=8), nfit), kind=4)
-          cap_new = kimm_nb_cap
-          do while (2 * (int(kimm_nb_n, kind=8) + 48 * int(nchunk, kind=8)) > cap_new)
-             cap_new = 2 * cap_new
-          end do
           if (cap_new > kimm_nb_cap) call kimm_table_rebuild(sim, int(cap_new, kind=4), .false.)
+          call kimm_table_lookup(sim, num_pairs, entropy_on, num_missing)
+       end do
 
-          ! Deposit the records of the chunk into their stencils, one after the other
-          err_d = 0
-          nb_n_d = kimm_nb_n
-          call nvtxStartRange("GPU Kimm Feedback Deposit", color=3)!blue
-          call kimm_deposit_kernel<<<1, KIMM_THREADS>>>(nchunk, kimm_rq(1,r0), kimm_rig(r0), kimm_ric(r0), &
-               & grid, uold, unew, &
+       ! Entries of the missing cells, then the entry of each stencil cell of each record
+       kimm_count_d = kimm_nb_n
+       call kimm_table_insert_kernel<<<(num_cells + num_threads - 1) / num_threads, num_threads>>>(num_cells, &
+            & kimm_sig, kimm_sic, kimm_stk, uold, entropy_on, sim%r%ientropy, &
+            & kimm_nbk, kimm_nbu, kimm_nbo, kimm_nbe, kimm_nbs, kimm_nb_cap, kimm_count_d, kimm_tslot, kimm_tocc)
+       call GPU_Error_Check(__FILE__, __LINE__)
+       kimm_nb_n = kimm_count_d
+       call kimm_table_scatter_kernel<<<num_blocks, num_threads>>>(num_pairs, kimm_fkey_s, kimm_fidx_s, &
+            & kimm_tfirst, key_none, kimm_tslot, kimm_sslot)
+       call GPU_Error_Check(__FILE__, __LINE__)
+       call nvtxEndRange()
+
+       ! Deposit the records into their stencils wave by wave, the records of a wave together
+       call nvtxStartRange("GPU Kimm Feedback Deposit", color=3)!blue
+       do iw = 1, num_waves
+          call kimm_deposit_kernel<<<woff(iw+1) - woff(iw), KIMM_THREADS>>>(kimm_list, woff(iw), &
+               & kimm_rq, kimm_rig, kimm_ric, grid, uold, unew, &
 #ifdef MHD
                & bold, &
 #endif
-               & hash_key, hash_val, sim%m%hash_size, ckey_max, key_off, sim%m%ngridmax, &
-               & box_ckey_min, box_ckey_max, periodic, real(sim%r%boxlen,kind=dp), real(sim%r%smallr,kind=dp), &
+               & real(sim%r%boxlen,kind=dp), real(sim%r%smallr,kind=dp), &
                & real(sim%r%gamma,kind=dp), real(scale_nH,kind=dp), real(e_SN,kind=dp), real(m_SN,kind=dp), &
                & real(sim%r%M_SNII,kind=dp), real(sim%r%E_SNII/1d51,kind=dp), real(sim%r%z_ave,kind=dp), &
                & real(sim%r%mechanical_r_thermal_dump,kind=dp), sim%r%metal, sim%r%imetal, &
@@ -3165,24 +3284,17 @@ contains
 #ifdef DO_CR
                & sim%r%cr, int(sim%r%iecr,4), d_e_sn_crs, &
 #endif
-               & kimm_nbk, kimm_nbu, kimm_nbo, kimm_nbe, kimm_nbs, kimm_nb_cap, nb_n_d, err_d)
+               & kimm_sig, kimm_sic, kimm_slv, kimm_srep, kimm_sar, kimm_sns, kimm_sw, kimm_svamr, kimm_sslot, &
+               & kimm_nbu, kimm_nbe, kimm_nbs)
           call GPU_Error_Check(__FILE__, __LINE__)
-          call nvtxEndRange()
-
-          ! Stencil errors are flagged on the device, report them here
-          err = err_d
-          if (err == 3) then
-             write(*,*)'Error: mechanical_feedback_kimm found no stencil cell at any level'
-             error stop
-          endif
-          kimm_nb_n = nb_n_d
-          r0 = r0 + nchunk
        end do
+       call nvtxEndRange()
+       deallocate(pred_h, wave_h, list_h, woff, wfill)
 
     endif
 
     ! Copy back the total mass of ejecta from device to host
-    msn_loc_dp = msn_loc_d
+    msn_loc_dp = kimm_msn_d
     msn_loc = real(msn_loc_dp, kind=8)
 #endif
 
@@ -3234,8 +3346,9 @@ contains
 
     ! The entries of the old table into the new one
     nb_n_d = 0
-    call kimm_table_rebuild_kernel<<<1, 1>>>(ocap, nbk_old, nbu_old, nbo_old, nbe_old, nbs_old, &
-         & cap, kimm_nbk, kimm_nbu, kimm_nbo, kimm_nbe, kimm_nbs, nb_n_d, purge, uold, &
+    call kimm_table_rebuild_kernel<<<(ocap + num_threads - 1) / num_threads, num_threads>>>(ocap, &
+         & nbk_old, nbu_old, nbo_old, nbe_old, nbs_old, cap, kimm_nbk, kimm_nbu, kimm_nbo, kimm_nbe, kimm_nbs, &
+         & nb_n_d, purge, uold, &
          & hash_key, hash_val, sim%m%hash_size, ckey_max, key_off, sim%m%ngridmax)
     call GPU_Error_Check(__FILE__, __LINE__)
     kimm_nb_n = nb_n_d
@@ -3243,6 +3356,40 @@ contains
 #endif
 
   end subroutine kimm_table_rebuild
+
+  !> @brief
+  !> Look up the neighbor table entry of each stencil cell of a call of the cell-grouped mechanical feedback
+  !>
+  !> @detail
+  !> An entry is kept if it was made from the current uold, refilled from uold if it is out of date,
+  !> and the cell is marked missing if it has none.
+  !>
+  !> @param[in] sim : The simulation object
+  !> @param[in] num_pairs : The number of (record, cell) pairs of the call
+  !> @param[in] entropy_on : Whether the entropy is evolved
+  !> @param[out] num_missing : The number of cells without an entry
+  !>
+  subroutine kimm_table_lookup(sim, num_pairs, entropy_on, num_missing)
+#if NDIM==3
+    use feedback_kimm_device, only: kimm_table_lookup_kernel
+#endif
+    use ramses_commons, only: ramses_t
+    type(ramses_t), intent(inout) :: sim
+    integer(kind=4), intent(in) :: num_pairs
+    logical, intent(in) :: entropy_on
+    integer(kind=4), intent(out) :: num_missing
+
+    num_missing = 0
+#if NDIM==3
+    kimm_count_d = 0
+    call kimm_table_lookup_kernel<<<(num_pairs + 255) / 256, 256>>>(num_pairs, kimm_fidx_s, kimm_tfirst, &
+         & kimm_sig, kimm_sic, kimm_stk, uold, entropy_on, sim%r%ientropy, &
+         & kimm_nbk, kimm_nbu, kimm_nbo, kimm_nbe, kimm_nbs, kimm_nb_cap, kimm_tslot, kimm_tocc, kimm_count_d)
+    call GPU_Error_Check(__FILE__, __LINE__)
+    num_missing = kimm_count_d
+#endif
+
+  end subroutine kimm_table_lookup
 
 !#define FUSE_LEVEL
 !#define FUSE_HILBERT

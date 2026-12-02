@@ -11,8 +11,9 @@ module feedback_kimm_device
 
   implicit none
 
-  !> Threads of the deposit block
+  !> Threads of the deposit block and of the stencil block
   integer, parameter :: KIMM_THREADS = 128
+  integer, parameter :: KIMM_STENCIL_THREADS = 64
 
   !> Stencil points around a host cell and points of the host cell
   integer, parameter :: nSNnei = 48
@@ -31,10 +32,9 @@ contains
 
   include 'gpu_hash.cuf'
 
-  !> Slot of key (cell level and cell keys) in the neighbor table, or the empty slot for it
-  attributes(device) function kimm_probe(nbk, cap, key) result(i)
+  !> First slot of the probe sequence of key (cell level and cell keys) in the neighbor table
+  attributes(device) function kimm_hash(cap, key) result(i)
     implicit none
-    integer(kind=4), device :: nbk(1:4,0:*)
     integer(kind=4), intent(in), value :: cap
     integer(kind=4), intent(in) :: key(1:4)
     integer :: i
@@ -51,6 +51,18 @@ contains
     h = ieor(h, int(key(3), kind=8) * mult2)
     h = ieor(h, int(key(4), kind=8) * mult3)
     i = int(iand(h, int(cap - 1, kind=8)))
+
+  end function kimm_hash
+
+  !> Slot of key (cell level and cell keys) in the neighbor table, or the empty slot for it
+  attributes(device) function kimm_probe(nbk, cap, key) result(i)
+    implicit none
+    integer(kind=4), device :: nbk(1:4,0:*)
+    integer(kind=4), intent(in), value :: cap
+    integer(kind=4), intent(in) :: key(1:4)
+    integer :: i
+
+    i = kimm_hash(cap, key)
     do
        if (nbk(1,i) < 0) exit
        if (nbk(1,i) == key(1) .and. nbk(2,i) == key(2) .and. nbk(3,i) == key(3) .and. nbk(4,i) == key(4)) exit
@@ -58,6 +70,46 @@ contains
     end do
 
   end function kimm_probe
+
+  !> Claim an empty slot for key, absent from the neighbor table, along its probe sequence
+  attributes(device) function kimm_claim(nbk, cap, key) result(i)
+    implicit none
+    integer(kind=4), device :: nbk(1:4,0:*)
+    integer(kind=4), intent(in), value :: cap
+    integer(kind=4), intent(in) :: key(1:4)
+    integer :: i
+
+    integer(kind=4) :: old
+
+    i = kimm_hash(cap, key)
+    do
+       old = atomiccas(nbk(1,i), -1, key(1))
+       if (old == -1) exit
+       i = iand(i + 1, cap - 1)
+    end do
+
+  end function kimm_claim
+
+  !> Record ir and stencil point j of slot p of the record footprints (point 0 is the central cell)
+  attributes(device) subroutine kimm_slot_point(p, ir, j)
+    implicit none
+    integer, intent(in) :: p
+    integer, intent(out) :: ir, j
+
+    ir = (p - 1) / (nSNnei+1) + 1
+    j = p - (ir - 1) * (nSNnei+1) - 1
+
+  end subroutine kimm_slot_point
+
+  !> Key of cell icell of oct igrid
+  attributes(device) function kimm_cell_key(igrid, icell) result(key)
+    implicit none
+    integer, intent(in) :: igrid, icell
+    integer(kind=8) :: key
+
+    key = int(igrid - 1, kind=8) * twotondim + (icell - 1)
+
+  end function kimm_cell_key
 
   !> Host cell, ejecta and record key of each selected star: one thread per star
   attributes(global) subroutine kimm_collect_kernel(grid, star_xp, star_vp, star_mp, star_zp, leading, &
@@ -130,7 +182,7 @@ contains
     end do
     kq(5,e) = yield_SNII + (1.0_dp - yield_SNII) * star_zp(ipart)
     if (mejecta > 0.0_dp) then
-       kkey(e) = int(igrid - 1, kind=8) * twotondim + (icell - 1)
+       kkey(e) = kimm_cell_key(igrid, icell)
     else
        kkey(e) = key_none
     end if
@@ -237,8 +289,8 @@ contains
   end subroutine kimm_table_clear_kernel
 
   !> Insert the entries of the old neighbor table, with their payload, into the new empty table
-  !> and count them: one thread. With purge, drop the entries of cells whose uold has changed
-  !> or that no longer exist
+  !> and count them: one thread per old slot. With purge, drop the entries of cells whose uold
+  !> has changed or that no longer exist
   attributes(global) subroutine kimm_table_rebuild_kernel(ocap, onbk, onbu, onbo, onbe, onbs, &
        & cap, nbk, nbu, nbo, nbe, nbs, nb_n, purge, uold, hash_key, hash_val, hash_size, ckey_max, key_off, &
        & ngridmax)
@@ -259,70 +311,54 @@ contains
     integer(kind=8), device :: key_off(*)
     integer(kind=4), intent(in), value :: ngridmax
 
-    integer :: i, it, iv, n, igrid, icell
+    integer :: i, it, iv, igrid, icell, old
     integer(kind=4) :: key(1:4), ck(1:3)
     logical :: keep
 
-    if (blockIdx%x /= 1 .or. threadIdx%x /= 1) return
-
-    n = 0
-    do i = 0, ocap - 1
-       if (onbk(1,i) < 0) cycle
-       do iv = 1, 4
-          key(iv) = onbk(iv,i)
-       end do
-       if (purge) then
-          do iv = 1, 3
-             ck(iv) = key(1+iv)
-          end do
-          call get_cell_by_key(hash_key, hash_val, hash_size, ckey_max, key_off, key(1)-1, ck, igrid, icell)
-          keep = igrid > 0 .and. igrid <= ngridmax
-          if (keep) then
-             do iv = 1, 5
-                if (onbo(iv,i) /= uold(icell,iv,igrid)) keep = .false.
-             end do
-          end if
-          if (.not. keep) cycle
-       end if
-       it = kimm_probe(nbk, cap, key)
-       do iv = 1, 4
-          nbk(iv,it) = key(iv)
-          nbu(iv,it) = onbu(iv,i)
-       end do
-       do iv = 1, 5
-          nbo(iv,it) = onbo(iv,i)
-       end do
-       nbe(it) = onbe(i)
-       nbs(it) = onbs(i)
-       n = n + 1
+    i = (blockIdx%x - 1) * blockDim%x + threadIdx%x - 1
+    if (i >= ocap) return
+    if (onbk(1,i) < 0) return
+    do iv = 1, 4
+       key(iv) = onbk(iv,i)
     end do
-    nb_n = n
+    if (purge) then
+       do iv = 1, 3
+          ck(iv) = key(1+iv)
+       end do
+       call get_cell_by_key(hash_key, hash_val, hash_size, ckey_max, key_off, key(1)-1, ck, igrid, icell)
+       keep = igrid > 0 .and. igrid <= ngridmax
+       if (keep) then
+          do iv = 1, 5
+             if (onbo(iv,i) /= uold(icell,iv,igrid)) keep = .false.
+          end do
+       end if
+       if (.not. keep) return
+    end if
+    it = kimm_claim(nbk, cap, key)
+    do iv = 2, 4
+       nbk(iv,it) = key(iv)
+    end do
+    do iv = 1, 4
+       nbu(iv,it) = onbu(iv,i)
+    end do
+    do iv = 1, 5
+       nbo(iv,it) = onbo(iv,i)
+    end do
+    nbe(it) = onbe(i)
+    nbs(it) = onbs(i)
+    old = atomicadd(nb_n, 1)
 
   end subroutine kimm_table_rebuild_kernel
 
-  !> Deposit the records 1..nrec one after another into their central cells and stencils:
-  !> one block of KIMM_THREADS threads
-  attributes(global) subroutine kimm_deposit_kernel(nrec, rq, rig, ric, grid, uold, unew, &
-#ifdef MHD
-       & bold, &
-#endif
-       & hash_key, hash_val, hash_size, ckey_max, key_off, ngridmax, box_ckey_min, box_ckey_max, periodic, &
-       & boxlen, smallr, gamma, scale_nH, e_SN, m_SN, M_SNII, E_SNII_51, z_ave, r_dump, &
-       & metal, imetal, entropy_on, ientropy, &
-#ifdef DO_CR
-       & cr, iecr, e_sn_crs, &
-#endif
-       & nbk, nbu, nbo, nbe, nbs, nb_cap, nb_n, kerr)
+  !> Stencil of each record: cell, level, first point of its host-level and actual cell, points per cell,
+  !> mean direction and table key of each point: one block per record
+  attributes(global) subroutine kimm_stencil_kernel(nrec, rig, ric, grid, hash_key, hash_val, hash_size, &
+       & ckey_max, key_off, ngridmax, box_ckey_min, box_ckey_max, periodic, sig, sic, slv, srep, sar, sns, sw, &
+       & svamr, stk, kerr)
     implicit none
     integer(kind=4), intent(in), value :: nrec
-    real(kind=dp), device :: rq(1:5,*)
     integer(kind=4), device :: rig(*), ric(*)
     type(oct), device :: grid(*)
-    real(kind=dp), device :: uold(1:twotondim,1:nvar,*)
-    real(kind=dp), device :: unew(1:twotondim,1:nvar,*)
-#ifdef MHD
-    real(kind=dp), device :: bold(1:twotondim,1:6,*)
-#endif
     integer(kind=8), device :: hash_key(*)
     integer(kind=4), device :: hash_val(*)
     integer(kind=4), intent(in), value :: hash_size
@@ -331,53 +367,29 @@ contains
     integer(kind=4), intent(in), value :: ngridmax
     integer(kind=4), device :: box_ckey_min(3,*), box_ckey_max(3,*)
     logical, device :: periodic(3)
-    real(kind=dp), intent(in), value :: boxlen, smallr, gamma, scale_nH, e_SN, m_SN, M_SNII, E_SNII_51
-    real(kind=dp), intent(in), value :: z_ave, r_dump
-    logical, intent(in), value :: metal, entropy_on
-    integer(kind=4), intent(in), value :: imetal, ientropy
-#ifdef DO_CR
-    logical, intent(in), value :: cr
-    integer(kind=4), intent(in), value :: iecr
-    real(kind=dp), device :: e_sn_crs(1:ncrgrp)
-#endif
-    integer(kind=4), device :: nbk(1:4,0:*)
-    real(kind=dp), device :: nbu(1:4,0:*), nbo(1:5,0:*), nbe(0:*), nbs(0:*)
-    integer(kind=4), intent(in), value :: nb_cap
-    integer(kind=4), device :: nb_n, kerr
+    integer(kind=4), device :: sig(nSNnei,*), sic(nSNnei,*), slv(nSNnei,*), srep(nSNnei,*), sar(nSNnei,*)
+    integer(kind=4), device :: sns(nSNnei,*), sw(nSNnei,*)
+    real(kind=dp), device :: svamr(3,nSNnei,*)
+    integer(kind=4), device :: stk(4,nSNnei,*)
+    integer(kind=4), device :: kerr
 
-    ! Thread that writes the central cell
-    integer, parameter :: tid_cen = 65
-
-    ! Stencil offsets and directions, and per point: cell, level, host-level key, table key,
-    ! first point of its host-level cell (rep) and of its actual cell (ar)
+    ! Stencil offsets and directions, and per point: cell, level, host-level key, first point of
+    ! its host-level cell (rep) and of its actual cell (ar)
     real(kind=dp), shared :: sh_xsn(3,nSNnei), sh_vsn(3,nSNnei)
-    integer, shared :: sh_ig(nSNnei), sh_ic(nSNnei), sh_lv(nSNnei), sh_vk(3,nSNnei), sh_tk(4,nSNnei)
+    integer, shared :: sh_ig(nSNnei), sh_ic(nSNnei), sh_lv(nSNnei), sh_vk(3,nSNnei)
     integer, shared :: sh_rep(nSNnei), sh_ar(nSNnei)
-    ! Per host-level cell (at its rep): points, mean direction, density, mass ratios, chi term,
-    ! shell momentum; per actual cell: points (at its first point of each rep) and table slot
-    integer, shared :: sh_w(nSNnei), sh_ns(nSNnei), sh_slot(nSNnei)
-    real(kind=dp), shared :: sh_vamr(3,nSNnei), sh_dnei(nSNnei), sh_fwcell(nSNnei), sh_fwcrit(nSNnei)
-    real(kind=dp), shared :: sh_chi(nSNnei), sh_ps(nSNnei)
     integer, shared :: sh_stop
-    logical, shared :: sh_dump
 
-    integer :: tid, ir, j, jj, k, idim, ivar, igrid, icell, lev, hl, ign, icn, lv, it, nw, ns, ind
+    integer :: tid, ir, j, k, idim, igrid, icell, lev, hl, ign, icn, lv, nw, ns, ind, old
     integer :: i3, j3, k3
-#ifdef DO_CR
-    integer :: igrp
-#endif
-    integer(kind=4) :: ck(1:3), tkey(1:4)
-    logical :: ok, undef, dump, fresh
-    real(kind=dp) :: xcen(1:3), xnei(1:3), v(1:3), dmom_load(1:3), dmom_shell(1:3)
+    integer(kind=4) :: ck(1:3)
+    logical :: ok
+    real(kind=dp) :: xcen(1:3), xnei(1:3), v(1:3)
     real(kind=dp) :: x, y, zz, rr, vnorm
-    real(kind=dp) :: dx_loc, vol_cell, mejecta, up, vp, wp, zloss, num_sn, dloss, ekloss, dzloss
-    real(kind=dp) :: dm_ejecta, dm_load, qv
-    real(kind=dp) :: w_nei, w_sub, vol_act, d_act, zsum, d_nei, Z_nei, nH_nei, Zdepen, f_w_cell, f_w_crit
-    real(kind=dp) :: chi_sum, w_sum, chi, f_esn2, fsolid, vload, vload_rad, p_solid
-    real(kind=dp) :: ekk_nei, eth_nei, emag_nei, d_new, u_new, v_new, w_new, ekk_new, eth_new, emag_new
-    real(kind=dp) :: e_new, s_new, drho_load, eth_add, dold
 
     tid = threadIdx%x
+    ir = blockIdx%x
+    if (ir > nrec) return
 
     ! Stencil offsets (center 0) and unit directions of the 48 points
     if (tid == 1) then
@@ -408,405 +420,667 @@ contains
     end if
     call syncthreads()
 
-    ! Loop over host cell records
-    do ir = 1, nrec
+    ! Host cell key and position
+    igrid = rig(ir)
+    icell = ric(ir)
+    lev = grid(igrid)%lev
+    hl = lev + 1
+    do idim = 1, ndim
+       ck(idim) = 2*grid(igrid)%ckey(idim) + mod((icell-1)/2**(idim-1), 2)
+       xcen(idim) = ck(idim) + 0.5_dp
+    end do
 
-       ! Host cell key, position and volume, and the supernova properties of the record
-       igrid = rig(ir)
-       icell = ric(ir)
-       lev = grid(igrid)%lev
-       hl = lev + 1
-       do idim = 1, ndim
-          ck(idim) = 2*grid(igrid)%ckey(idim) + mod((icell-1)/2**(idim-1), 2)
-          xcen(idim) = ck(idim) + 0.5_dp
+    ! Stencil cell of each point: host level, else coarser if missing, else finer if refined
+    if (tid <= nSNnei) then
+       j = tid
+       do idim = 1, 3
+          xnei(idim) = xcen(idim) + sh_xsn(idim,j)
        end do
-       dx_loc = boxlen / 2**lev
-       vol_cell = dx_loc**ndim
-       mejecta = rq(1,ir)
-       up = rq(2,ir)
-       vp = rq(3,ir)
-       wp = rq(4,ir)
-       zloss = rq(5,ir)
-       num_sn = mejecta / m_SN
-       dloss = mejecta / vol_cell
-       ekloss = (dloss * 0.5_dp) * (up**2 + vp**2 + wp**2)
-       dzloss = dloss * zloss
-       dm_ejecta = (dloss * f_LOAD) / real(nSNnei, kind=dp)
-       dm_load = dm_ejecta
-
-       ! Stencil cell of each point: host level, else coarser if missing, else finer if refined
-       if (tid <= nSNnei) then
-          j = tid
-          do idim = 1, 3
-             xnei(idim) = xcen(idim) + sh_xsn(idim,j)
-          end do
-          do idim = 1, 3
-             if (periodic(idim)) then
-                if (xnei(idim) < box_ckey_min(idim,hl)) then
-                   xnei(idim) = xnei(idim) - box_ckey_min(idim,hl) + box_ckey_max(idim,hl)
-                end if
-                if (xnei(idim) >= box_ckey_max(idim,hl)) then
-                   xnei(idim) = xnei(idim) + box_ckey_min(idim,hl) - box_ckey_max(idim,hl)
-                end if
+       do idim = 1, 3
+          if (periodic(idim)) then
+             if (xnei(idim) < box_ckey_min(idim,hl)) then
+                xnei(idim) = xnei(idim) - box_ckey_min(idim,hl) + box_ckey_max(idim,hl)
              end if
-          end do
+             if (xnei(idim) >= box_ckey_max(idim,hl)) then
+                xnei(idim) = xnei(idim) + box_ckey_min(idim,hl) - box_ckey_max(idim,hl)
+             end if
+          end if
+       end do
+       do idim = 1, 3
+          ck(idim) = int(xnei(idim))
+          sh_vk(idim,j) = ck(idim)
+       end do
+       lv = lev
+       call get_cell_by_key(hash_key, hash_val, hash_size, ckey_max, key_off, lv, ck, ign, icn)
+       if (ign > ngridmax) ign = 0
+       if (ign == 0) then
           do idim = 1, 3
-             ck(idim) = int(xnei(idim))
-             sh_vk(idim,j) = ck(idim)
+             ck(idim) = int(xnei(idim) / 2.0_dp)
           end do
-          lv = lev
+          lv = lev - 1
           call get_cell_by_key(hash_key, hash_val, hash_size, ckey_max, key_off, lv, ck, ign, icn)
           if (ign > ngridmax) ign = 0
-          if (ign == 0) then
-             do idim = 1, 3
-                ck(idim) = int(xnei(idim) / 2.0_dp)
-             end do
-             lv = lev - 1
-             call get_cell_by_key(hash_key, hash_val, hash_size, ckey_max, key_off, lv, ck, ign, icn)
-             if (ign > ngridmax) ign = 0
-          else if (grid(ign)%refined(icn)) then
-             do idim = 1, 3
-                ck(idim) = int(xnei(idim) * 2.0_dp)
-             end do
-             lv = lev + 1
-             call get_cell_by_key(hash_key, hash_val, hash_size, ckey_max, key_off, lv, ck, ign, icn)
-             if (ign > ngridmax) ign = 0
-          end if
-          sh_ig(j) = ign
-          sh_ic(j) = icn
-          sh_lv(j) = lv
-          sh_tk(1,j) = lv + 1
+       else if (grid(ign)%refined(icn)) then
           do idim = 1, 3
-             sh_tk(1+idim,j) = ck(idim)
+             ck(idim) = int(xnei(idim) * 2.0_dp)
+          end do
+          lv = lev + 1
+          call get_cell_by_key(hash_key, hash_val, hash_size, ckey_max, key_off, lv, ck, ign, icn)
+          if (ign > ngridmax) ign = 0
+       end if
+       sh_ig(j) = ign
+       sh_ic(j) = icn
+       sh_lv(j) = lv
+       sig(j,ir) = ign
+       sic(j,ir) = icn
+       slv(j,ir) = lv
+       stk(1,j,ir) = lv + 1
+       do idim = 1, 3
+          stk(1+idim,j,ir) = ck(idim)
+       end do
+    end if
+    call syncthreads()
+
+    ! Stop every thread when a stencil cell is missing at every level
+    if (tid == 1) then
+       do j = 1, nSNnei
+          if (sh_ig(j) == 0) then
+             sh_stop = 1
+             old = atomicmax(kerr, 3)
+             exit
+          end if
+       end do
+    end if
+    call syncthreads()
+    if (sh_stop /= 0) return
+
+    ! First point in the same host-level cell (rep) and in the same actual cell (ar)
+    if (tid <= nSNnei) then
+       j = tid
+       k = 1
+       do while (sh_vk(1,k) /= sh_vk(1,j) .or. sh_vk(2,k) /= sh_vk(2,j) .or. sh_vk(3,k) /= sh_vk(3,j))
+          k = k + 1
+       end do
+       sh_rep(j) = k
+       k = 1
+       do while (sh_ig(k) /= sh_ig(j) .or. sh_ic(k) /= sh_ic(j) .or. sh_lv(k) /= sh_lv(j))
+          k = k + 1
+       end do
+       sh_ar(j) = k
+    end if
+    call syncthreads()
+
+    ! Points and mean direction of each host-level cell, points of each actual cell within it
+    if (tid <= nSNnei) then
+       j = tid
+       nw = 0
+       v(1:3) = 0.0_dp
+       if (sh_rep(j) == j) then
+          nw = 1
+          v(1:3) = sh_vsn(1:3,j)
+          do k = j + 1, nSNnei
+             if (sh_rep(k) == j) then
+                nw = nw + 1
+                v(1:3) = v(1:3) + sh_vsn(1:3,k)
+             end if
+          end do
+          vnorm = sqrt(v(1)*v(1) + v(2)*v(2) + v(3)*v(3))
+          v(1:3) = v(1:3) / vnorm
+       end if
+       ns = 0
+       k = sh_rep(j)
+       do while (sh_rep(k) /= sh_rep(j) .or. sh_ar(k) /= sh_ar(j))
+          k = k + 1
+       end do
+       if (k == j) then
+          do k = j, nSNnei
+             if (sh_rep(k) == sh_rep(j) .and. sh_ar(k) == sh_ar(j)) ns = ns + 1
           end do
        end if
+       srep(j,ir) = sh_rep(j)
+       sar(j,ir) = sh_ar(j)
+       sw(j,ir) = nw
+       sns(j,ir) = ns
+       svamr(1:3,j,ir) = v(1:3)
+    end if
 
-       ! Central cell: the share of the ejecta it keeps, its passive scalars and the cosmic rays
-       if (tid == tid_cen) then
-          unew(icell,1,igrid) = unew(icell,1,igrid) + dloss - dloss*f_LOAD
-          unew(icell,2,igrid) = unew(icell,2,igrid) + dloss*up - (dloss*up)*f_LOAD
-          unew(icell,3,igrid) = unew(icell,3,igrid) + dloss*vp - (dloss*vp)*f_LOAD
-          unew(icell,4,igrid) = unew(icell,4,igrid) + dloss*wp - (dloss*wp)*f_LOAD
-          unew(icell,5,igrid) = unew(icell,5,igrid) + ekloss - ekloss*f_LOAD
-          if (metal) unew(icell,imetal,igrid) = unew(icell,imetal,igrid) + dzloss - dzloss*f_LOAD
-          do ivar = 6, nvar
-             if (metal .and. ivar == imetal) cycle
-             qv = uold(icell,ivar,igrid) / max(uold(icell,1,igrid), smallr)
-             unew(icell,ivar,igrid) = unew(icell,ivar,igrid) + (dloss - dloss*f_LOAD)*qv
-          end do
-#ifdef DO_CR
-          if (cr) then
-             do igrp = 1, ncrgrp
-                unew(icell,iecr+igrp-1,igrid) = unew(icell,iecr+igrp-1,igrid) + e_sn_crs(igrp)*dloss
-                unew(icell,5,igrid) = unew(icell,5,igrid) + e_sn_crs(igrp)*dloss
-             end do
-          end if
+  end subroutine kimm_stencil_kernel
+
+  !> Cells each record writes, as (igrid,icell) keys in slots (ir-1)*(nSNnei+1)+1..: its central cell,
+  !> then the actual cell of each point that is the first point of that cell, key_none otherwise
+  attributes(global) subroutine kimm_footprint_kernel(nrec, rig, ric, sig, sic, sar, key_none, fkey, fidx)
+    implicit none
+    integer(kind=4), intent(in), value :: nrec
+    integer(kind=4), device :: rig(*), ric(*)
+    integer(kind=4), device :: sig(nSNnei,*), sic(nSNnei,*), sar(nSNnei,*)
+    integer(kind=8), intent(in), value :: key_none
+    integer(kind=8), device :: fkey(*)
+    integer(kind=4), device :: fidx(*)
+
+    integer :: p, ir, j
+
+    p = (blockIdx%x - 1) * blockDim%x + threadIdx%x
+    if (p > nrec*(nSNnei+1)) return
+    call kimm_slot_point(p, ir, j)
+    fidx(p) = p
+    if (j == 0) then
+       fkey(p) = kimm_cell_key(rig(ir), ric(ir))
+    else if (sar(j,ir) == j) then
+       fkey(p) = kimm_cell_key(sig(j,ir), sic(j,ir))
+    else
+       fkey(p) = key_none
+    end if
+
+  end subroutine kimm_footprint_kernel
+
+  !> Record of the slot just before each slot in the stable sort by cell (the last earlier record
+  !> that writes the same cell), else 0
+  attributes(global) subroutine kimm_pred_kernel(npair, fkey_s, fidx_s, key_none, pred)
+    implicit none
+    integer(kind=4), intent(in), value :: npair
+    integer(kind=8), device :: fkey_s(*)
+    integer(kind=4), device :: fidx_s(*)
+    integer(kind=8), intent(in), value :: key_none
+    integer(kind=4), device :: pred(*)
+
+    integer :: k, p, ir, j
+
+    k = (blockIdx%x - 1) * blockDim%x + threadIdx%x
+    if (k > npair) return
+    p = fidx_s(k)
+    pred(p) = 0
+    if (fkey_s(k) == key_none .or. k == 1) return
+    call kimm_slot_point(fidx_s(k-1), ir, j)
+    if (fkey_s(k-1) == fkey_s(k)) pred(p) = ir
+
+  end subroutine kimm_pred_kernel
+
+  !> Flag of the first stencil occurrence of each written cell in the sort by cell
+  attributes(global) subroutine kimm_table_first_kernel(npair, fkey_s, fidx_s, key_none, tfirst)
+    implicit none
+    integer(kind=4), intent(in), value :: npair
+    integer(kind=8), device :: fkey_s(*)
+    integer(kind=4), device :: fidx_s(*)
+    integer(kind=8), intent(in), value :: key_none
+    integer(kind=4), device :: tfirst(*)
+
+    integer :: k, t, ir, j
+    logical :: head
+
+    k = (blockIdx%x - 1) * blockDim%x + threadIdx%x
+    if (k > npair) return
+    call kimm_slot_point(fidx_s(k), ir, j)
+    head = fkey_s(k) /= key_none .and. j > 0
+    t = k - 1
+    do while (head .and. t >= 1)
+       if (fkey_s(t) /= fkey_s(k)) exit
+       call kimm_slot_point(fidx_s(t), ir, j)
+       if (j > 0) head = .false.
+       t = t - 1
+    end do
+    tfirst(k) = 0
+    if (head) tfirst(k) = 1
+
+  end subroutine kimm_table_first_kernel
+
+  !> Neighbor table entry of each stencil cell: kept if present and made from the current uold,
+  !> refilled from uold if present and out of date, else marked missing and counted: one thread per cell
+  attributes(global) subroutine kimm_table_lookup_kernel(npair, fidx_s, tfirst, sig, sic, stk, uold, &
+       & entropy_on, ientropy, nbk, nbu, nbo, nbe, nbs, nb_cap, tslot, tocc, nmiss)
+    implicit none
+    integer(kind=4), intent(in), value :: npair
+    integer(kind=4), device :: fidx_s(*), tfirst(*)
+    integer(kind=4), device :: sig(nSNnei,*), sic(nSNnei,*)
+    integer(kind=4), device :: stk(4,nSNnei,*)
+    real(kind=dp), device :: uold(1:twotondim,1:nvar,*)
+    logical, intent(in), value :: entropy_on
+    integer(kind=4), intent(in), value :: ientropy
+    integer(kind=4), device :: nbk(1:4,0:*)
+    real(kind=dp), device :: nbu(1:4,0:*), nbo(1:5,0:*), nbe(0:*), nbs(0:*)
+    integer(kind=4), intent(in), value :: nb_cap
+    integer(kind=4), device :: tslot(*), tocc(*)
+    integer(kind=4), device :: nmiss
+
+    integer :: k, c, p, ir, j, ign, icn, it, ivar, old
+    integer(kind=4) :: tkey(1:4)
+    logical :: fresh
+
+    k = (blockIdx%x - 1) * blockDim%x + threadIdx%x
+    if (k > npair) return
+    c = tfirst(k)
+    if (c == 0) return
+    if (k > 1) then
+       if (tfirst(k-1) == c) return
+    end if
+
+    p = fidx_s(k)
+    call kimm_slot_point(p, ir, j)
+    tocc(c) = p
+    ign = sig(j,ir)
+    icn = sic(j,ir)
+    do ivar = 1, 4
+       tkey(ivar) = stk(ivar,j,ir)
+    end do
+    it = kimm_probe(nbk, nb_cap, tkey)
+    if (nbk(1,it) < 0) then
+       tslot(c) = -1
+       old = atomicadd(nmiss, 1)
+       return
+    end if
+    fresh = .false.
+    do ivar = 1, 5
+       if (nbo(ivar,it) /= uold(icn,ivar,ign)) fresh = .true.
+    end do
+    if (fresh) then
+       do ivar = 1, 4
+          nbu(ivar,it) = uold(icn,ivar,ign)
+       end do
+       do ivar = 1, 5
+          nbo(ivar,it) = uold(icn,ivar,ign)
+       end do
+       nbe(it) = uold(icn,5,ign)
+       nbs(it) = 0.0_dp
+       if (entropy_on) nbs(it) = uold(icn,ientropy,ign)
+    end if
+    tslot(c) = it
+
+  end subroutine kimm_table_lookup_kernel
+
+  !> New neighbor table entry, made from uold, of each stencil cell marked missing: one thread per cell
+  attributes(global) subroutine kimm_table_insert_kernel(ncell, sig, sic, stk, uold, entropy_on, ientropy, &
+       & nbk, nbu, nbo, nbe, nbs, nb_cap, nb_n, tslot, tocc)
+    implicit none
+    integer(kind=4), intent(in), value :: ncell
+    integer(kind=4), device :: sig(nSNnei,*), sic(nSNnei,*)
+    integer(kind=4), device :: stk(4,nSNnei,*)
+    real(kind=dp), device :: uold(1:twotondim,1:nvar,*)
+    logical, intent(in), value :: entropy_on
+    integer(kind=4), intent(in), value :: ientropy
+    integer(kind=4), device :: nbk(1:4,0:*)
+    real(kind=dp), device :: nbu(1:4,0:*), nbo(1:5,0:*), nbe(0:*), nbs(0:*)
+    integer(kind=4), intent(in), value :: nb_cap
+    integer(kind=4), device :: nb_n
+    integer(kind=4), device :: tslot(*), tocc(*)
+
+    integer :: c, p, ir, j, ign, icn, it, ivar, old
+    integer(kind=4) :: tkey(1:4)
+
+    c = (blockIdx%x - 1) * blockDim%x + threadIdx%x
+    if (c > ncell) return
+    if (tslot(c) >= 0) return
+
+    p = tocc(c)
+    call kimm_slot_point(p, ir, j)
+    ign = sig(j,ir)
+    icn = sic(j,ir)
+    do ivar = 1, 4
+       tkey(ivar) = stk(ivar,j,ir)
+    end do
+    it = kimm_claim(nbk, nb_cap, tkey)
+    do ivar = 2, 4
+       nbk(ivar,it) = tkey(ivar)
+    end do
+    do ivar = 1, 4
+       nbu(ivar,it) = uold(icn,ivar,ign)
+    end do
+    do ivar = 1, 5
+       nbo(ivar,it) = uold(icn,ivar,ign)
+    end do
+    nbe(it) = uold(icn,5,ign)
+    nbs(it) = 0.0_dp
+    if (entropy_on) nbs(it) = uold(icn,ientropy,ign)
+    tslot(c) = it
+    old = atomicadd(nb_n, 1)
+
+  end subroutine kimm_table_insert_kernel
+
+  !> Table slot of each actual cell of each record, at its first point
+  attributes(global) subroutine kimm_table_scatter_kernel(npair, fkey_s, fidx_s, tfirst, key_none, tslot, sslot)
+    implicit none
+    integer(kind=4), intent(in), value :: npair
+    integer(kind=8), device :: fkey_s(*)
+    integer(kind=4), device :: fidx_s(*), tfirst(*)
+    integer(kind=8), intent(in), value :: key_none
+    integer(kind=4), device :: tslot(*)
+    integer(kind=4), device :: sslot(nSNnei,*)
+
+    integer :: k, p, ir, j
+
+    k = (blockIdx%x - 1) * blockDim%x + threadIdx%x
+    if (k > npair) return
+    if (fkey_s(k) == key_none) return
+    p = fidx_s(k)
+    call kimm_slot_point(p, ir, j)
+    if (j == 0) return
+    sslot(j,ir) = tslot(tfirst(k))
+
+  end subroutine kimm_table_scatter_kernel
+
+  !> Deposit the records list(off+1..) of one wave into their central cells and stencils:
+  !> one block of KIMM_THREADS threads per record
+  attributes(global) subroutine kimm_deposit_kernel(list, off, rq, rig, ric, grid, uold, unew, &
+#ifdef MHD
+       & bold, &
 #endif
-       end if
-       call syncthreads()
+       & boxlen, smallr, gamma, scale_nH, e_SN, m_SN, M_SNII, E_SNII_51, z_ave, r_dump, &
+       & metal, imetal, entropy_on, ientropy, &
+#ifdef DO_CR
+       & cr, iecr, e_sn_crs, &
+#endif
+       & sig, sic, slv, srep, sar, sns, sw, svamr, sslot, nbu, nbe, nbs)
+    implicit none
+    integer(kind=4), device :: list(*)
+    integer(kind=4), intent(in), value :: off
+    real(kind=dp), device :: rq(1:5,*)
+    integer(kind=4), device :: rig(*), ric(*)
+    type(oct), device :: grid(*)
+    real(kind=dp), device :: uold(1:twotondim,1:nvar,*)
+    real(kind=dp), device :: unew(1:twotondim,1:nvar,*)
+#ifdef MHD
+    real(kind=dp), device :: bold(1:twotondim,1:6,*)
+#endif
+    real(kind=dp), intent(in), value :: boxlen, smallr, gamma, scale_nH, e_SN, m_SN, M_SNII, E_SNII_51
+    real(kind=dp), intent(in), value :: z_ave, r_dump
+    logical, intent(in), value :: metal, entropy_on
+    integer(kind=4), intent(in), value :: imetal, ientropy
+#ifdef DO_CR
+    logical, intent(in), value :: cr
+    integer(kind=4), intent(in), value :: iecr
+    real(kind=dp), device :: e_sn_crs(1:ncrgrp)
+#endif
+    integer(kind=4), device :: sig(nSNnei,*), sic(nSNnei,*), slv(nSNnei,*), srep(nSNnei,*), sar(nSNnei,*)
+    integer(kind=4), device :: sns(nSNnei,*), sw(nSNnei,*)
+    real(kind=dp), device :: svamr(3,nSNnei,*)
+    integer(kind=4), device :: sslot(nSNnei,*)
+    real(kind=dp), device :: nbu(1:4,0:*), nbe(0:*), nbs(0:*)
 
-       ! Stop every thread when a stencil cell is missing at every level
-       if (tid == 1) then
-          do j = 1, nSNnei
-             if (sh_ig(j) == 0) then
-                sh_stop = 1
-                kerr = 3
-                exit
-             end if
+    ! Thread that writes the central cell
+    integer, parameter :: tid_cen = 65
+
+    ! Per point: cell, level, first point of its host-level cell (rep) and of its actual cell (ar)
+    integer, shared :: sh_ig(nSNnei), sh_ic(nSNnei), sh_lv(nSNnei)
+    integer, shared :: sh_rep(nSNnei), sh_ar(nSNnei)
+    ! Per host-level cell (at its rep): points, mean direction, density, mass ratios, chi term,
+    ! shell momentum; per actual cell: points (at its first point of each rep) and table slot
+    integer, shared :: sh_w(nSNnei), sh_ns(nSNnei), sh_slot(nSNnei)
+    real(kind=dp), shared :: sh_vamr(3,nSNnei), sh_dnei(nSNnei), sh_fwcell(nSNnei), sh_fwcrit(nSNnei)
+    real(kind=dp), shared :: sh_chi(nSNnei), sh_ps(nSNnei)
+    logical, shared :: sh_dump
+
+    integer :: tid, ir, j, jj, k, idim, ivar, igrid, icell, lev, ign, icn, it, nw, ns
+#ifdef DO_CR
+    integer :: igrp
+#endif
+    logical :: undef, dump
+    real(kind=dp) :: dmom_load(1:3), dmom_shell(1:3)
+    real(kind=dp) :: dx_loc, vol_cell, mejecta, up, vp, wp, zloss, num_sn, dloss, ekloss, dzloss
+    real(kind=dp) :: dm_ejecta, dm_load, qv
+    real(kind=dp) :: w_nei, w_sub, vol_act, d_act, zsum, d_nei, Z_nei, nH_nei, Zdepen, f_w_cell, f_w_crit
+    real(kind=dp) :: chi_sum, w_sum, chi, f_esn2, fsolid, vload, vload_rad, p_solid
+    real(kind=dp) :: ekk_nei, eth_nei, emag_nei, d_new, u_new, v_new, w_new, ekk_new, eth_new, emag_new
+    real(kind=dp) :: e_new, s_new, drho_load, eth_add, dold
+
+    tid = threadIdx%x
+    ir = list(off + blockIdx%x)
+
+    ! Host cell volume, and the supernova properties of the record
+    igrid = rig(ir)
+    icell = ric(ir)
+    lev = grid(igrid)%lev
+    dx_loc = boxlen / 2**lev
+    vol_cell = dx_loc**ndim
+    mejecta = rq(1,ir)
+    up = rq(2,ir)
+    vp = rq(3,ir)
+    wp = rq(4,ir)
+    zloss = rq(5,ir)
+    num_sn = mejecta / m_SN
+    dloss = mejecta / vol_cell
+    ekloss = (dloss * 0.5_dp) * (up**2 + vp**2 + wp**2)
+    dzloss = dloss * zloss
+    dm_ejecta = (dloss * f_LOAD) / real(nSNnei, kind=dp)
+    dm_load = dm_ejecta
+
+    ! Stencil of the record
+    if (tid <= nSNnei) then
+       j = tid
+       sh_ig(j) = sig(j,ir)
+       sh_ic(j) = sic(j,ir)
+       sh_lv(j) = slv(j,ir)
+       sh_rep(j) = srep(j,ir)
+       sh_ar(j) = sar(j,ir)
+       sh_w(j) = sw(j,ir)
+       sh_ns(j) = sns(j,ir)
+       sh_slot(j) = -1
+       if (sh_ar(j) == j) sh_slot(j) = sslot(j,ir)
+       sh_vamr(1:3,j) = svamr(1:3,j,ir)
+    end if
+
+    ! Central cell: the share of the ejecta it keeps, its passive scalars and the cosmic rays
+    if (tid == tid_cen) then
+       unew(icell,1,igrid) = unew(icell,1,igrid) + dloss - dloss*f_LOAD
+       unew(icell,2,igrid) = unew(icell,2,igrid) + dloss*up - (dloss*up)*f_LOAD
+       unew(icell,3,igrid) = unew(icell,3,igrid) + dloss*vp - (dloss*vp)*f_LOAD
+       unew(icell,4,igrid) = unew(icell,4,igrid) + dloss*wp - (dloss*wp)*f_LOAD
+       unew(icell,5,igrid) = unew(icell,5,igrid) + ekloss - ekloss*f_LOAD
+       if (metal) unew(icell,imetal,igrid) = unew(icell,imetal,igrid) + dzloss - dzloss*f_LOAD
+       do ivar = 6, nvar
+          if (metal .and. ivar == imetal) cycle
+          qv = uold(icell,ivar,igrid) / max(uold(icell,1,igrid), smallr)
+          unew(icell,ivar,igrid) = unew(icell,ivar,igrid) + (dloss - dloss*f_LOAD)*qv
+       end do
+#ifdef DO_CR
+       if (cr) then
+          do igrp = 1, ncrgrp
+             unew(icell,iecr+igrp-1,igrid) = unew(icell,iecr+igrp-1,igrid) + e_sn_crs(igrp)*dloss
+             unew(icell,5,igrid) = unew(icell,5,igrid) + e_sn_crs(igrp)*dloss
           end do
        end if
-       call syncthreads()
-       if (sh_stop /= 0) exit
+#endif
+    end if
+    call syncthreads()
 
-       ! First point in the same host-level cell (rep) and in the same actual cell (ar)
-       if (tid <= nSNnei) then
-          j = tid
-          k = 1
-          do while (sh_vk(1,k) /= sh_vk(1,j) .or. sh_vk(2,k) /= sh_vk(2,j) .or. sh_vk(3,k) /= sh_vk(3,j))
-             k = k + 1
-          end do
-          sh_rep(j) = k
-          k = 1
-          do while (sh_ig(k) /= sh_ig(j) .or. sh_ic(k) /= sh_ic(j) .or. sh_lv(k) /= sh_lv(j))
-             k = k + 1
-          end do
-          sh_ar(j) = k
-       end if
-       call syncthreads()
-
-       ! Points and mean direction of each host-level cell, points of each actual cell within it,
-       ! then density, metallicity and mass ratios of the host-level cell
-       if (tid <= nSNnei) then
-          j = tid
-          sh_slot(j) = -1
-          nw = 0
-          v(1:3) = 0.0_dp
-          if (sh_rep(j) == j) then
-             nw = 1
-             v(1:3) = sh_vsn(1:3,j)
-             do k = j + 1, nSNnei
-                if (sh_rep(k) == j) then
-                   nw = nw + 1
-                   v(1:3) = v(1:3) + sh_vsn(1:3,k)
-                end if
+    ! Density, metallicity and mass ratios of each host-level cell
+    if (tid <= nSNnei) then
+       j = tid
+       nw = sh_w(j)
+       ns = sh_ns(j)
+       if (nw > 0) then
+          w_nei = real(nw, kind=dp)
+          Z_nei = z_ave * 0.02_dp
+          if (ns == nw) then
+             d_nei = max(uold(sh_ic(j),1,sh_ig(j)), smallr)
+             if (metal) Z_nei = uold(sh_ic(j),imetal,sh_ig(j)) / d_nei
+          else
+             d_nei = 0.0_dp
+             zsum = 0.0_dp
+             do jj = j, nSNnei
+                if (sh_rep(jj) /= j) cycle
+                d_act = max(uold(sh_ic(jj),1,sh_ig(jj)), smallr)
+                d_nei = d_nei + d_act
+                if (metal) zsum = zsum + uold(sh_ic(jj),imetal,sh_ig(jj)) / d_act
              end do
-             vnorm = sqrt(v(1)*v(1) + v(2)*v(2) + v(3)*v(3))
-             v(1:3) = v(1:3) / vnorm
+             d_nei = d_nei / w_nei
+             if (metal) Z_nei = zsum / w_nei
           end if
-          ns = 0
-          k = sh_rep(j)
-          do while (sh_rep(k) /= sh_rep(j) .or. sh_ar(k) /= sh_ar(j))
-             k = k + 1
-          end do
-          if (k == j) then
-             do k = j, nSNnei
-                if (sh_rep(k) == sh_rep(j) .and. sh_ar(k) == sh_ar(j)) ns = ns + 1
-             end do
-          end if
-          sh_w(j) = nw
-          sh_ns(j) = ns
-          sh_vamr(1:3,j) = v(1:3)
-
-          if (nw > 0) then
-             w_nei = real(nw, kind=dp)
-             Z_nei = z_ave * 0.02_dp
-             if (ns == nw) then
-                d_nei = max(uold(sh_ic(j),1,sh_ig(j)), smallr)
-                if (metal) Z_nei = uold(sh_ic(j),imetal,sh_ig(j)) / d_nei
-             else
-                d_nei = 0.0_dp
-                zsum = 0.0_dp
-                do jj = j, nSNnei
-                   if (sh_rep(jj) /= j) cycle
-                   d_act = max(uold(sh_ic(jj),1,sh_ig(jj)), smallr)
-                   d_nei = d_nei + d_act
-                   if (metal) zsum = zsum + uold(sh_ic(jj),imetal,sh_ig(jj)) / d_act
-                end do
-                d_nei = d_nei / w_nei
-                if (metal) Z_nei = zsum / w_nei
-             end if
-             f_w_cell = (dm_load + d_nei/8.0_dp) / dm_ejecta - 1.0_dp
-             nH_nei = d_nei * scale_nH
-             Zdepen = (max(0.01_dp, Z_nei/0.02_dp))**(expZ_SN*2.0_dp)
-             f_w_crit = (((((A_SN/1.0e4_dp)**2.0_dp / (f_ESN*M_SNII)) * num_sn**((expE_SN-1.0_dp)*2.0_dp)) &
-                  & * E_SNII_51**(2.0_dp*expE_SN-1.0_dp)) * nH_nei**(expN_SN*2.0_dp)) * Zdepen - 1.0_dp
-             f_w_crit = max(0.0_dp, f_w_crit)
-             sh_dnei(j) = d_nei
-             sh_fwcell(j) = f_w_cell
-             sh_fwcrit(j) = f_w_crit
-             if (f_w_crit > 0.0_dp) sh_chi(j) = (f_w_cell / f_w_crit) * w_nei
-          end if
+          f_w_cell = (dm_load + d_nei/8.0_dp) / dm_ejecta - 1.0_dp
+          nH_nei = d_nei * scale_nH
+          Zdepen = (max(0.01_dp, Z_nei/0.02_dp))**(expZ_SN*2.0_dp)
+          f_w_crit = (((((A_SN/1.0e4_dp)**2.0_dp / (f_ESN*M_SNII)) * num_sn**((expE_SN-1.0_dp)*2.0_dp)) &
+               & * E_SNII_51**(2.0_dp*expE_SN-1.0_dp)) * nH_nei**(expN_SN*2.0_dp)) * Zdepen - 1.0_dp
+          f_w_crit = max(0.0_dp, f_w_crit)
+          sh_dnei(j) = d_nei
+          sh_fwcell(j) = f_w_cell
+          sh_fwcrit(j) = f_w_crit
+          if (f_w_crit > 0.0_dp) sh_chi(j) = (f_w_cell / f_w_crit) * w_nei
        end if
-       call syncthreads()
+    end if
+    call syncthreads()
 
-       if (tid == 1) then
-          ! Thermal dump if the mean f_w_cell/f_w_crit is below r_dump
-          chi_sum = 0.0_dp
-          w_sum = 0.0_dp
-          undef = .false.
+    if (tid == 1) then
+       ! Thermal dump if the mean f_w_cell/f_w_crit is below r_dump
+       chi_sum = 0.0_dp
+       w_sum = 0.0_dp
+       undef = .false.
+       do j = 1, nSNnei
+          if (sh_w(j) == 0) cycle
+          w_nei = real(sh_w(j), kind=dp)
+          if (sh_fwcrit(j) > 0.0_dp) then
+             chi_sum = chi_sum + sh_chi(j)
+          else
+             undef = .true.
+          end if
+          w_sum = w_sum + w_nei
+       end do
+       dump = .false.
+       if (w_sum > 0.0_dp .and. .not. undef) dump = chi_sum / w_sum < r_dump
+       if (dump) unew(icell,5,igrid) = unew(icell,5,igrid) + ((1.0_dp - f_LOAD)*dloss)*e_SN
+
+       ! Entropy of the central cell from its new energy
+       if (entropy_on) then
+          d_new = max(unew(icell,1,igrid), smallr)
+          u_new = unew(icell,2,igrid) / d_new
+          v_new = unew(icell,3,igrid) / d_new
+          w_new = unew(icell,4,igrid) / d_new
+          ekk_new = (0.5_dp*d_new) * (u_new**2 + v_new**2 + w_new**2)
+          emag_new = 0.0_dp
+#ifdef MHD
+          do idim = 1, 3
+             emag_new = emag_new + 0.125_dp*(bold(icell,idim,igrid) + bold(icell,idim+3,igrid))**2
+          end do
+#endif
+          eth_new = unew(icell,5,igrid) - ekk_new - emag_new
+          unew(icell,ientropy,igrid) = (eth_new / d_new**(gamma-1.0_dp)) * (gamma-1.0_dp)
+       end if
+       sh_dump = dump
+    end if
+    call syncthreads()
+
+    ! Shell momentum of each host-level cell
+    if (tid <= nSNnei .and. .not. sh_dump) then
+       j = tid
+       if (sh_w(j) > 0) then
+          w_nei = real(sh_w(j), kind=dp)
+          d_nei = sh_dnei(j)
+          f_w_cell = sh_fwcell(j)
+          f_w_crit = sh_fwcrit(j)
+          vload_rad = (sqrt(((2.0_dp*f_ESN)*e_SN)*(1.0_dp+f_w_crit)) / (1.0_dp+f_w_cell)) / f_LOAD
+          if (f_w_cell >= f_w_crit) then
+             vload = vload_rad
+             p_solid = (((1.0_dp+f_w_cell)*dm_ejecta)*vload)*w_nei
+          else
+             chi = f_w_cell / f_w_crit
+             f_esn2 = min(1.0_dp, -2.6495_dp*chi**3 + 6.2807_dp*chi**2 - 5.2005_dp*chi + 1.7882_dp)
+             fsolid = w_nei / real(nSNnei, kind=dp)
+             vload = sqrt((2.0_dp*e_SN)*f_esn2) / sqrt((d_nei*vol_cell)/(mejecta*fsolid) + f_LOAD)
+             if (vload > vload_rad) vload = vload_rad
+             p_solid = ((((f_LOAD*mejecta)*fsolid) + d_nei*vol_cell)*vload) / vol_cell
+          end if
+          sh_ps(j) = p_solid
+       end if
+    end if
+    call syncthreads()
+
+    ! One thread per actual cell: its share of each host-level cell in stencil order
+    if (tid <= nSNnei) then
+       if (sh_ar(tid) == tid) then
+          ign = sh_ig(tid)
+          icn = sh_ic(tid)
+          vol_act = real(twotondim, kind=dp)**(lev - sh_lv(tid))
+          d_act = max(uold(icn,1,ign), smallr)
+          ekk_nei = (0.5_dp*(uold(icn,2,ign)**2 + uold(icn,3,ign)**2 + uold(icn,4,ign)**2)) / d_act
+          emag_nei = 0.0_dp
+#ifdef MHD
+          do idim = 1, 3
+             emag_nei = emag_nei + 0.125_dp*(bold(icn,idim,ign) + bold(icn,idim+3,ign))**2
+          end do
+#endif
+          eth_nei = uold(icn,5,ign) - ekk_nei - emag_nei
+
           do j = 1, nSNnei
              if (sh_w(j) == 0) cycle
-             w_nei = real(sh_w(j), kind=dp)
-             if (sh_fwcrit(j) > 0.0_dp) then
-                chi_sum = chi_sum + sh_chi(j)
-             else
-                undef = .true.
-             end if
-             w_sum = w_sum + w_nei
-          end do
-          dump = .false.
-          if (w_sum > 0.0_dp .and. .not. undef) dump = chi_sum / w_sum < r_dump
-          if (dump) unew(icell,5,igrid) = unew(icell,5,igrid) + ((1.0_dp - f_LOAD)*dloss)*e_SN
-
-          ! Entropy of the central cell from its new energy
-          if (entropy_on) then
-             d_new = max(unew(icell,1,igrid), smallr)
-             u_new = unew(icell,2,igrid) / d_new
-             v_new = unew(icell,3,igrid) / d_new
-             w_new = unew(icell,4,igrid) / d_new
-             ekk_new = (0.5_dp*d_new) * (u_new**2 + v_new**2 + w_new**2)
-             emag_new = 0.0_dp
-#ifdef MHD
-             do idim = 1, 3
-                emag_new = emag_new + 0.125_dp*(bold(icell,idim,igrid) + bold(icell,idim+3,igrid))**2
-             end do
-#endif
-             eth_new = unew(icell,5,igrid) - ekk_new - emag_new
-             unew(icell,ientropy,igrid) = (eth_new / d_new**(gamma-1.0_dp)) * (gamma-1.0_dp)
-          end if
-
-          ! Table entry of each actual cell, made from uold when missing or out of date
-          if (.not. dump) then
-             do j = 1, nSNnei
-                if (sh_w(j) == 0) cycle
-                do jj = j, nSNnei
-                   if (sh_rep(jj) /= j .or. sh_ns(jj) == 0) cycle
-                   if (sh_slot(sh_ar(jj)) >= 0) cycle
-                   ign = sh_ig(jj)
-                   icn = sh_ic(jj)
-                   do k = 1, 4
-                      tkey(k) = sh_tk(k,jj)
-                   end do
-                   it = kimm_probe(nbk, nb_cap, tkey)
-                   fresh = nbk(1,it) < 0
-                   if (fresh) then
-                      do k = 1, 4
-                         nbk(k,it) = tkey(k)
-                      end do
-                      nb_n = nb_n + 1
-                   else
-                      do ivar = 1, 5
-                         if (nbo(ivar,it) /= uold(icn,ivar,ign)) fresh = .true.
-                      end do
-                   end if
-                   if (fresh) then
-                      do ivar = 1, 4
-                         nbu(ivar,it) = uold(icn,ivar,ign)
-                      end do
-                      do ivar = 1, 5
-                         nbo(ivar,it) = uold(icn,ivar,ign)
-                      end do
-                      nbe(it) = uold(icn,5,ign)
-                      nbs(it) = 0.0_dp
-                      if (entropy_on) nbs(it) = uold(icn,ientropy,ign)
-                   end if
-                   sh_slot(sh_ar(jj)) = it
-                end do
-             end do
-          end if
-          sh_dump = dump
-       end if
-       call syncthreads()
-
-       ! Shell momentum of each host-level cell
-       if (tid <= nSNnei .and. .not. sh_dump) then
-          j = tid
-          if (sh_w(j) > 0) then
-             w_nei = real(sh_w(j), kind=dp)
-             d_nei = sh_dnei(j)
-             f_w_cell = sh_fwcell(j)
-             f_w_crit = sh_fwcrit(j)
-             vload_rad = (sqrt(((2.0_dp*f_ESN)*e_SN)*(1.0_dp+f_w_crit)) / (1.0_dp+f_w_cell)) / f_LOAD
-             if (f_w_cell >= f_w_crit) then
-                vload = vload_rad
-                p_solid = (((1.0_dp+f_w_cell)*dm_ejecta)*vload)*w_nei
-             else
-                chi = f_w_cell / f_w_crit
-                f_esn2 = min(1.0_dp, -2.6495_dp*chi**3 + 6.2807_dp*chi**2 - 5.2005_dp*chi + 1.7882_dp)
-                fsolid = w_nei / real(nSNnei, kind=dp)
-                vload = sqrt((2.0_dp*e_SN)*f_esn2) / sqrt((d_nei*vol_cell)/(mejecta*fsolid) + f_LOAD)
-                if (vload > vload_rad) vload = vload_rad
-                p_solid = ((((f_LOAD*mejecta)*fsolid) + d_nei*vol_cell)*vload) / vol_cell
-             end if
-             sh_ps(j) = p_solid
-          end if
-       end if
-       call syncthreads()
-
-       ! One thread per actual cell: its share of each host-level cell in stencil order
-       if (tid <= nSNnei) then
-          if (sh_ar(tid) == tid) then
-             ign = sh_ig(tid)
-             icn = sh_ic(tid)
-             vol_act = real(twotondim, kind=dp)**(lev - sh_lv(tid))
-             d_act = max(uold(icn,1,ign), smallr)
-             ekk_nei = (0.5_dp*(uold(icn,2,ign)**2 + uold(icn,3,ign)**2 + uold(icn,4,ign)**2)) / d_act
-             emag_nei = 0.0_dp
-#ifdef MHD
-             do idim = 1, 3
-                emag_nei = emag_nei + 0.125_dp*(bold(icn,idim,ign) + bold(icn,idim+3,ign))**2
-             end do
-#endif
-             eth_nei = uold(icn,5,ign) - ekk_nei - emag_nei
-
-             do j = 1, nSNnei
-                if (sh_w(j) == 0) cycle
-                jj = 0
-                do k = j, nSNnei
-                   if (sh_rep(k) == j .and. sh_ns(k) > 0 .and. sh_ar(k) == tid) then
-                      jj = k
-                      exit
-                   end if
-                end do
-                if (jj == 0) cycle
-                w_nei = real(sh_w(j), kind=dp)
-                w_sub = real(sh_ns(jj), kind=dp)
-
-                ! Mass, momentum, metals and passive scalars loaded from the central cell
-                drho_load = (((dloss*f_LOAD)*w_sub) / real(nSNnei, kind=dp)) / vol_act
-                dmom_load(1) = ((((dloss*up)*f_LOAD)*w_sub) / real(nSNnei, kind=dp)) / vol_act
-                dmom_load(2) = ((((dloss*vp)*f_LOAD)*w_sub) / real(nSNnei, kind=dp)) / vol_act
-                dmom_load(3) = ((((dloss*wp)*f_LOAD)*w_sub) / real(nSNnei, kind=dp)) / vol_act
-                unew(icn,1,ign) = unew(icn,1,ign) + drho_load
-                unew(icn,2,ign) = unew(icn,2,ign) + dmom_load(1)
-                unew(icn,3,ign) = unew(icn,3,ign) + dmom_load(2)
-                unew(icn,4,ign) = unew(icn,4,ign) + dmom_load(3)
-                if (metal) then
-                   unew(icn,imetal,ign) = unew(icn,imetal,ign) &
-                        & + (((dzloss*f_LOAD)*w_sub) / real(nSNnei, kind=dp)) / vol_act
+             jj = 0
+             do k = j, nSNnei
+                if (sh_rep(k) == j .and. sh_ns(k) > 0 .and. sh_ar(k) == tid) then
+                   jj = k
+                   exit
                 end if
-                do ivar = 6, nvar
-                   if (metal .and. ivar == imetal) cycle
-                   if (entropy_on .and. .not. sh_dump .and. ivar == ientropy) cycle
-                   qv = uold(icell,ivar,igrid) / max(uold(icell,1,igrid), smallr)
-                   unew(icn,ivar,ign) = unew(icn,ivar,ign) &
-                        & + ((((dloss*f_LOAD)*qv)*w_sub) / real(nSNnei, kind=dp)) / vol_act
-                end do
+             end do
+             if (jj == 0) cycle
+             w_nei = real(sh_w(j), kind=dp)
+             w_sub = real(sh_ns(jj), kind=dp)
 
-                if (sh_dump) then
-                   ! The cell share of the blast as heat
-                   eth_add = ((((dloss*f_LOAD)*w_sub) / real(nSNnei, kind=dp)) / vol_act) * e_SN
-                   unew(icn,5,ign) = unew(icn,5,ign) &
-                        & + (((ekloss*f_LOAD)*w_sub) / real(nSNnei, kind=dp)) / vol_act + eth_add
-                   if (entropy_on) then
-                      dold = max(uold(icn,1,ign), smallr)
-                      unew(icn,ientropy,ign) = unew(icn,ientropy,ign) &
-                           & + (eth_add / dold**(gamma-1.0_dp)) * (gamma-1.0_dp)
-                   end if
-                else
-                   ! Momentum of the cold shell along the mean direction
-                   p_solid = sh_ps(j)
-                   if (sh_ns(jj) == sh_w(j)) then
-                      do idim = 1, 3
-                         dmom_shell(idim) = (p_solid*sh_vamr(idim,j)) / vol_act
-                      end do
-                   else
-                      do idim = 1, 3
-                         dmom_shell(idim) = ((p_solid*(w_sub/w_nei))*sh_vamr(idim,j)) / vol_act
-                      end do
-                   end if
-                   unew(icn,2,ign) = unew(icn,2,ign) + dmom_shell(1)
-                   unew(icn,3,ign) = unew(icn,3,ign) + dmom_shell(2)
-                   unew(icn,4,ign) = unew(icn,4,ign) + dmom_shell(3)
+             ! Mass, momentum, metals and passive scalars loaded from the central cell
+             drho_load = (((dloss*f_LOAD)*w_sub) / real(nSNnei, kind=dp)) / vol_act
+             dmom_load(1) = ((((dloss*up)*f_LOAD)*w_sub) / real(nSNnei, kind=dp)) / vol_act
+             dmom_load(2) = ((((dloss*vp)*f_LOAD)*w_sub) / real(nSNnei, kind=dp)) / vol_act
+             dmom_load(3) = ((((dloss*wp)*f_LOAD)*w_sub) / real(nSNnei, kind=dp)) / vol_act
+             unew(icn,1,ign) = unew(icn,1,ign) + drho_load
+             unew(icn,2,ign) = unew(icn,2,ign) + dmom_load(1)
+             unew(icn,3,ign) = unew(icn,3,ign) + dmom_load(2)
+             unew(icn,4,ign) = unew(icn,4,ign) + dmom_load(3)
+             if (metal) then
+                unew(icn,imetal,ign) = unew(icn,imetal,ign) &
+                     & + (((dzloss*f_LOAD)*w_sub) / real(nSNnei, kind=dp)) / vol_act
+             end if
+             do ivar = 6, nvar
+                if (metal .and. ivar == imetal) cycle
+                if (entropy_on .and. .not. sh_dump .and. ivar == ientropy) cycle
+                qv = uold(icell,ivar,igrid) / max(uold(icell,1,igrid), smallr)
+                unew(icn,ivar,ign) = unew(icn,ivar,ign) &
+                     & + ((((dloss*f_LOAD)*qv)*w_sub) / real(nSNnei, kind=dp)) / vol_act
+             end do
 
-                   ! Energy from uold plus all deposits, at the temperature of uold
-                   it = sh_slot(tid)
-                   nbu(1,it) = nbu(1,it) + drho_load
+             if (sh_dump) then
+                ! The cell share of the blast as heat
+                eth_add = ((((dloss*f_LOAD)*w_sub) / real(nSNnei, kind=dp)) / vol_act) * e_SN
+                unew(icn,5,ign) = unew(icn,5,ign) &
+                     & + (((ekloss*f_LOAD)*w_sub) / real(nSNnei, kind=dp)) / vol_act + eth_add
+                if (entropy_on) then
+                   dold = max(uold(icn,1,ign), smallr)
+                   unew(icn,ientropy,ign) = unew(icn,ientropy,ign) &
+                        & + (eth_add / dold**(gamma-1.0_dp)) * (gamma-1.0_dp)
+                end if
+             else
+                ! Momentum of the cold shell along the mean direction
+                p_solid = sh_ps(j)
+                if (sh_ns(jj) == sh_w(j)) then
                    do idim = 1, 3
-                      nbu(1+idim,it) = (nbu(1+idim,it) + dmom_load(idim)) + dmom_shell(idim)
+                      dmom_shell(idim) = (p_solid*sh_vamr(idim,j)) / vol_act
                    end do
-                   d_new = max(nbu(1,it), smallr)
-                   u_new = nbu(2,it) / d_new
-                   v_new = nbu(3,it) / d_new
-                   w_new = nbu(4,it) / d_new
-                   ekk_new = (0.5_dp*d_new) * (u_new**2 + v_new**2 + w_new**2)
-                   eth_new = eth_nei * (d_new/d_act)
-                   e_new = ekk_new + eth_new + emag_nei
-                   unew(icn,5,ign) = (unew(icn,5,ign) - nbe(it)) + e_new
-                   nbe(it) = e_new
-                   if (entropy_on) then
-                      s_new = (eth_new / d_new**(gamma-1.0_dp)) * (gamma-1.0_dp)
-                      unew(icn,ientropy,ign) = (unew(icn,ientropy,ign) - nbs(it)) + s_new
-                      nbs(it) = s_new
-                   end if
+                else
+                   do idim = 1, 3
+                      dmom_shell(idim) = ((p_solid*(w_sub/w_nei))*sh_vamr(idim,j)) / vol_act
+                   end do
                 end if
-             end do
-          end if
-       end if
-       call syncthreads()
+                unew(icn,2,ign) = unew(icn,2,ign) + dmom_shell(1)
+                unew(icn,3,ign) = unew(icn,3,ign) + dmom_shell(2)
+                unew(icn,4,ign) = unew(icn,4,ign) + dmom_shell(3)
 
-    end do
-    ! End loop over host cell records
+                ! Energy from uold plus all deposits, at the temperature of uold
+                it = sh_slot(tid)
+                nbu(1,it) = nbu(1,it) + drho_load
+                do idim = 1, 3
+                   nbu(1+idim,it) = (nbu(1+idim,it) + dmom_load(idim)) + dmom_shell(idim)
+                end do
+                d_new = max(nbu(1,it), smallr)
+                u_new = nbu(2,it) / d_new
+                v_new = nbu(3,it) / d_new
+                w_new = nbu(4,it) / d_new
+                ekk_new = (0.5_dp*d_new) * (u_new**2 + v_new**2 + w_new**2)
+                eth_new = eth_nei * (d_new/d_act)
+                e_new = ekk_new + eth_new + emag_nei
+                unew(icn,5,ign) = (unew(icn,5,ign) - nbe(it)) + e_new
+                nbe(it) = e_new
+                if (entropy_on) then
+                   s_new = (eth_new / d_new**(gamma-1.0_dp)) * (gamma-1.0_dp)
+                   unew(icn,ientropy,ign) = (unew(icn,ientropy,ign) - nbs(it)) + s_new
+                   nbs(it) = s_new
+                end if
+             end if
+          end do
+       end if
+    end if
 
   end subroutine kimm_deposit_kernel
 
