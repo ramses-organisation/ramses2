@@ -27,6 +27,7 @@ module mdl_module
      ! Communication-related objects
      integer::mail_counter
      integer::request_id,flush_id
+     integer::close_comm
      integer::request_id_clump,flush_id_clump
      integer,dimension(:),allocatable::reply_id
      integer,dimension(:),allocatable::reply_id_clump
