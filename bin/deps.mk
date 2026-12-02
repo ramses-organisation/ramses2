@@ -210,6 +210,7 @@ gpu_core_merger.o: amr_parameters.o constants.o cub_inclusive_scan_f.o cub_modul
 gpu_core_star.o: amr_parameters.o constants.o core_sf_support.o gpu_runner.o gpu_utils.o ramses_commons.o star_formation_common.o
 gpu_cr.o: amr_parameters.o cr_parameters.o gpu_hydro.o gpu_utils.o hydro_parameters.o oct_commons.o rt_parameters.o
 gpu_feedback.o: amr_parameters.o cr_parameters.o gpu_utils.o hydro_parameters.o oct_commons.o
+gpu_feedback_kimm.o: amr_parameters.o cr_parameters.o gpu_utils.o hydro_parameters.o oct_commons.o
 gpu_flag.o: amr_parameters.o gpu_feedback.o gpu_utils.o hydro_parameters.o oct_commons.o
 gpu_hilbert.o: amr_parameters.o hilbert.o
 gpu_hydro.o: amr_parameters.o gpu_utils.o hydro_parameters.o oct_commons.o turb_commons.o
@@ -223,7 +224,7 @@ gpu_phew.o: amr_parameters.o constants.o cub_module_radix_sort_f.o gpu_clump.o g
 gpu_refine.o: amr_parameters.o cr_parameters.o gpu_utils.o hydro_parameters.o oct_commons.o rt_parameters.o
 gpu_rho.o: amr_parameters.o gpu_utils.o hydro_parameters.o oct_commons.o
 gpu_rt.o: amr_parameters.o constants.o gpu_hydro.o gpu_utils.o hydro_parameters.o oct_commons.o rt_parameters.o
-gpu_runner.o: amr_parameters.o cache.o cache_commons.o constants.o cr_parameters.o cub_inclusive_scan_f.o cub_module_radix_sort_f.o gpu_cooling.o gpu_cr.o gpu_feedback.o gpu_flag.o gpu_hydro.o gpu_mg.o gpu_mpi.o gpu_refine.o gpu_rho.o gpu_rt.o gpu_star.o gpu_turb.o gpu_utils.o hydro_parameters.o mdl.o oct_commons.o ramses_commons.o rt_parameters.o turb_commons.o
+gpu_runner.o: amr_parameters.o cache.o cache_commons.o constants.o cr_parameters.o cub_inclusive_scan_f.o cub_module_radix_sort_f.o gpu_cooling.o gpu_cr.o gpu_feedback.o gpu_feedback_kimm.o gpu_flag.o gpu_hydro.o gpu_mg.o gpu_mpi.o gpu_refine.o gpu_rho.o gpu_rt.o gpu_star.o gpu_turb.o gpu_utils.o hydro_parameters.o mdl.o oct_commons.o ramses_commons.o rt_parameters.o turb_commons.o
 gpu_scan.o: amr_parameters.o
 gpu_sink.o: amr_parameters.o constants.o gpu_feedback.o gpu_runner.o gpu_utils.o hydro_parameters.o oct_commons.o ramses_commons.o
 gpu_star.o: amr_parameters.o gpu_utils.o hydro_parameters.o oct_commons.o

@@ -1497,11 +1497,6 @@ subroutine m_read_params(pst)
 #endif
 
 #ifdef _CUDA
-  ! The GPU has no cell-grouped mechanical feedback
-  if(mechanical_feedback_kimm)then
-     write(*,*)'Error: mechanical_feedback_kimm is not supported on GPU'
-     nml_ok=.false.
-  endif
   ! The GPU sink evolution does not provide the high frequency sink dump
   if(sink.and.sink_delta_tout>0)then
      write(*,*)'Error: sink_delta_tout>0 (high frequency sink dump) is not supported on GPU'
