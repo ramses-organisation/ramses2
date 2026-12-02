@@ -1497,11 +1497,6 @@ subroutine m_read_params(pst)
 #endif
 
 #ifdef _CUDA
-  ! The GPU cell-grouped mechanical feedback has no cosmic-ray injection
-  if(mechanical_feedback_kimm.and.cr)then
-     write(*,*)'Error: mechanical_feedback_kimm with cr is not supported on GPU'
-     nml_ok=.false.
-  endif
   ! The GPU sink evolution does not provide the high frequency sink dump
   if(sink.and.sink_delta_tout>0)then
      write(*,*)'Error: sink_delta_tout>0 (high frequency sink dump) is not supported on GPU'

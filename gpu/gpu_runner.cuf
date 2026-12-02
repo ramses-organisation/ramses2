@@ -2978,6 +2978,10 @@ contains
 #if NDIM==3
     real(kind=8) :: scale_nH, scale_T2, scale_l, scale_d, scale_t, scale_v
     real(kind=8) :: dx_loc, t_SN, e_SN, m_SN
+#ifdef DO_CR
+    real(kind=8) :: fecrtot, e_SN_crs(1:ncrgrp)
+    integer :: igrp
+#endif
     real(kind=dp), device :: msn_loc_d
     real(kind=dp) :: msn_loc_dp
     integer(kind=4) :: head_idx, num_stars, num_selected, num_records, err, r0, nchunk
@@ -3009,6 +3013,20 @@ contains
 
     ! Supernovae progenitor mass in code units
     m_SN=sim%r%M_SNII*2d33/(scale_d*scale_l**3)
+
+#ifdef DO_CR
+    if (sim%r%cr) then
+       ! Reserve part of the SN energy for cosmic rays, as in deposit_kimm
+       fecrtot = 0.0
+       e_SN_crs(:) = 0.0
+       do igrp = 1, ncrgrp
+          e_SN_crs(igrp) = e_SN * sim%r%fecr(igrp)
+          fecrtot = fecrtot + sim%r%fecr(igrp)
+       end do
+       e_SN = e_SN * (1.0-fecrtot)
+       d_e_sn_crs = real(e_SN_crs, kind=dp)
+    endif
+#endif
 
     num_threads = 256
     num_blocks = (num_stars + num_threads - 1) / num_threads
@@ -3144,6 +3162,9 @@ contains
                & real(sim%r%M_SNII,kind=dp), real(sim%r%E_SNII/1d51,kind=dp), real(sim%r%z_ave,kind=dp), &
                & real(sim%r%mechanical_r_thermal_dump,kind=dp), sim%r%metal, sim%r%imetal, &
                & entropy_on, sim%r%ientropy, &
+#ifdef DO_CR
+               & sim%r%cr, int(sim%r%iecr,4), d_e_sn_crs, &
+#endif
                & kimm_nbk, kimm_nbu, kimm_nbo, kimm_nbe, kimm_nbs, kimm_nb_cap, nb_n_d, err_d)
           call GPU_Error_Check(__FILE__, __LINE__)
           call nvtxEndRange()
