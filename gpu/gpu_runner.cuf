@@ -969,11 +969,15 @@ contains
     integer :: num_blocks
 #ifdef PAPER
     integer :: threads_per_block
+#else
+    integer(kind=cuda_stream_kind), parameter :: default_stream = 0
+    integer(kind=cuda_stream_kind) :: stream
+    integer(kind=4) :: first, n
+    integer :: pass
 #endif
     real(dp) :: dt, dx, smax_cap, gamma, smallr, smallc2, switch_llf_dmin, switch_llf_pmin, etamag
     integer :: slope, riemann, slope_mag, riemann2d
     logical :: induction, overlap
-    integer(kind=cuda_stream_kind), parameter :: default_stream = 0
 #ifdef MHD
     integer :: istat
     integer(kind=4) :: shmem_bytes
@@ -1066,47 +1070,66 @@ contains
        error stop
     endif
 #endif
+    ! The integrator is launched here, not from a contained procedure: there NVHPC 24.3 gives NaN in every cell.
     if (overlap) then
        call follow(godunov_stream, default_stream, godunov_ready)
-       call integrate(1, godunov_ninterior, godunov_list, .true., godunov_stream)
-       call gpu_update_copies(sim, ilevel)
-       call integrate(godunov_ninterior + 1, num_subgrids - godunov_ninterior, godunov_list, .true., default_stream)
+       do pass = 1, 2
+          if (pass == 1) then
+             first = 1
+             n = godunov_ninterior
+             stream = godunov_stream
+          else
+             call gpu_update_copies(sim, ilevel)
+             first = godunov_ninterior + 1
+             n = num_subgrids - godunov_ninterior
+             stream = default_stream
+          endif
+          if (n == 0) cycle
+#ifdef HYDRO_PAIR
+          if (slope == 3) then
+             call hydro_integrator_pair_kernel<<<n, hydro_pair_threads, shmem_bytes, stream>>>(grid, uold, unew, bold, bnew, &
+                  & f, father, nbor, &
+                  & first, n, godunov_list, .true., sim%m%ngridmax, ilevel, sim%r%levelmin, sim%r%nlevelmax, &
+                  & gamma, gamma_rad, smallr, smallc2, dt, dx, smax_cap, slope, slope_mag, riemann, riemann2d, &
+                  & switch_llf_dmin, switch_llf_pmin, induction, etamag, constant_gravity)
+          else
+#endif
+          call hydro_integrator_kernel<<<n, hydro_threads, shmem_bytes, stream>>>(grid, uold, unew, bold, bnew, &
+               & f, father, nbor, &
+               & first, n, godunov_list, .true., sim%m%ngridmax, ilevel, sim%r%levelmin, sim%r%nlevelmax, &
+               & gamma, gamma_rad, smallr, smallc2, dt, dx, smax_cap, slope, slope_mag, riemann, riemann2d, &
+               & switch_llf_dmin, switch_llf_pmin, induction, etamag, constant_gravity)
+#ifdef HYDRO_PAIR
+          endif
+#endif
+          call GPU_Error_Check(__FILE__, __LINE__)
+       end do
        call follow(default_stream, godunov_stream, godunov_done)
     else
-       call integrate(head_idx, num_subgrids, no_list, .false., default_stream)
+#ifdef HYDRO_PAIR
+       if (slope == 3) then
+          call hydro_integrator_pair_kernel<<<num_blocks, hydro_pair_threads, shmem_bytes>>>(grid, uold, unew, bold, bnew, &
+               & f, father, nbor, &
+               & head_idx, num_subgrids, no_list, .false., sim%m%ngridmax, ilevel, sim%r%levelmin, sim%r%nlevelmax, &
+               & gamma, gamma_rad, smallr, smallc2, dt, dx, smax_cap, slope, slope_mag, riemann, riemann2d, &
+               & switch_llf_dmin, switch_llf_pmin, induction, etamag, constant_gravity)
+       else
+#endif
+       call hydro_integrator_kernel<<<num_blocks, hydro_threads, shmem_bytes>>>(grid, uold, unew, bold, bnew, &
+            & f, father, nbor, &
+            & head_idx, num_subgrids, no_list, .false., sim%m%ngridmax, ilevel, sim%r%levelmin, sim%r%nlevelmax, &
+            & gamma, gamma_rad, smallr, smallc2, dt, dx, smax_cap, slope, slope_mag, riemann, riemann2d, &
+            & switch_llf_dmin, switch_llf_pmin, induction, etamag, constant_gravity)
+#ifdef HYDRO_PAIR
+       endif
+#endif
+       call GPU_Error_Check(__FILE__, __LINE__)
     endif
 #endif
     call nvtxEndRange()
 
 #ifndef PAPER
   contains
-
-    ! Integrate n subgrids on stream: those of the level from head on, or with listed list(head), list(head+1), ...
-    subroutine integrate(head, n, list, listed, stream)
-      integer(kind=4), intent(in) :: head, n
-      integer(kind=4), device :: list(*)
-      logical, intent(in) :: listed
-      integer(kind=cuda_stream_kind), intent(in) :: stream
-
-      if (n <= 0) return
-#ifdef HYDRO_PAIR
-      if (slope == 3) then
-         call hydro_integrator_pair_kernel<<<n, hydro_pair_threads, shmem_bytes, stream>>>(grid, uold, unew, bold, bnew, &
-              & f, father, nbor, &
-              & head, n, list, listed, sim%m%ngridmax, ilevel, sim%r%levelmin, sim%r%nlevelmax, &
-              & gamma, gamma_rad, smallr, smallc2, dt, dx, smax_cap, slope, slope_mag, riemann, riemann2d, &
-              & switch_llf_dmin, switch_llf_pmin, induction, etamag, constant_gravity)
-         call GPU_Error_Check(__FILE__, __LINE__)
-         return
-      endif
-#endif
-      call hydro_integrator_kernel<<<n, hydro_threads, shmem_bytes, stream>>>(grid, uold, unew, bold, bnew, &
-           & f, father, nbor, &
-           & head, n, list, listed, sim%m%ngridmax, ilevel, sim%r%levelmin, sim%r%nlevelmax, &
-           & gamma, gamma_rad, smallr, smallc2, dt, dx, smax_cap, slope, slope_mag, riemann, riemann2d, &
-           & switch_llf_dmin, switch_llf_pmin, induction, etamag, constant_gravity)
-      call GPU_Error_Check(__FILE__, __LINE__)
-    end subroutine integrate
 
     ! Work queued on stream from here on follows the work already queued on other.
     subroutine follow(stream, other, event)
