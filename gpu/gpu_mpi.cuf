@@ -4,6 +4,7 @@ module gpu_mpi
   use oct_commons, only: oct
   use ramses_commons, only: ramses_t
   use mdl_module, only: mdl_abort
+  use gpu_utils, only: cache_source, cache_remote
   use cudafor
 #ifndef WITHOUTMPI
   use mpi
@@ -169,6 +170,17 @@ contains
     sel(slots(k)-first+1) = 0
   end subroutine found_kernel
 
+  ! The n copies of the level, at slots(off+1:off+n), are tagged as copies of other ranks' octs.
+  attributes(global) subroutine copy_tag_kernel(slots, off, n)
+    integer, device :: slots(*)
+    integer, value :: off, n
+    integer :: k
+
+    k = (blockIdx%x-1)*blockDim%x + threadIdx%x
+    if (k > n) return
+    cache_source(slots(off+k)) = cache_remote
+  end subroutine copy_tag_kernel
+
   ! Slots of the remote octs found on no rank, in cache order (sel holds the scan of the misses).
   attributes(global) subroutine miss_kernel(first, n, found, sel, miss)
     integer, device :: found(*), sel(*), miss(*)
@@ -215,9 +227,10 @@ contains
   end subroutine store_list
 #endif
 
-  ! The remote octs of the level are the cache octs made by gpu_build_level_cache. Each rank sorts
+  ! The cache octs of the level made by gpu_build_level_cache have no source yet. Each rank sorts
   ! them by owner and sends their keys to the owners, which look them up: this gives the octs to
-  ! receive from and to send to each rank at every gpu_halo_update. Above levelmin an oct can exist
+  ! receive from and to send to each rank at every gpu_halo_update, and the octs found are tagged as
+  ! copies. Above levelmin an oct can exist
   ! on no rank: the keys this rank owns are not sent, the owners answer the others, and miss returns
   ! on the device the cache slots of the octs found nowhere (unallocated if there are none). With
   ! ghosts, these become interpolated octs, whose parents are checked first.
@@ -439,6 +452,10 @@ contains
     if (soff(ncpu,ilevel) > 0) isend(1:soff(ncpu,ilevel)) = hsend(1:soff(ncpu,ilevel))
     if (roff(ncpu,ilevel) > 0) irecv(1:roff(ncpu,ilevel)) = hrecv(1:roff(ncpu,ilevel))
     npeer(ilevel) = count(nsend+nrecv > 0)
+    if (nr > 0) then
+       call copy_tag_kernel<<<(nr+127)/128,128>>>(irecv, roff(0,ilevel), nr)
+       call check_cuda(cudaGetLastError())
+    endif
     peers(1:npeer(ilevel),ilevel) = pack([(r, r=1,ncpu)], nsend+nrecv > 0)
 #endif
   end subroutine gpu_halo_build
