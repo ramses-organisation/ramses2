@@ -2111,6 +2111,75 @@ end subroutine nimhd_ghost_b_kernel
   ! =========================================================================
 
   ! =========================================================================
+  attributes(global) subroutine init_prefix_sum_interior(nbor, prefix_sum, head_idx, num_subgrids)
+    integer(kind=4), device :: nbor(1:subgridsize,*)
+    integer(kind=4), device :: prefix_sum(*)
+    integer(kind=4), intent(in), value :: head_idx
+    integer(kind=4), intent(in), value :: num_subgrids
+
+    integer :: subgrid_idx, thread_idx, block_idx, nbor_idx
+    integer :: first_oct, last_oct, ind, interior
+
+    ! Compute the thread and block idx
+    thread_idx = threadIdx%x - 1
+    block_idx = blockIdx%x - 1
+
+    ! Compute subgrid idx
+    subgrid_idx = thread_idx + block_idx * blockDim%x
+    if (subgrid_idx >= num_subgrids) return
+    subgrid_idx = head_idx + subgrid_idx
+
+    ! Set prefix_sum to one if every neighbor is an oct of the level in main memory
+    first_oct = (head_idx - 1) * nsubgridtondim + 1
+    last_oct = (head_idx + num_subgrids - 1) * nsubgridtondim
+    interior = 1
+    do ind = 1, subgridsize
+       nbor_idx = nbor(ind, subgrid_idx)
+       if (nbor_idx < first_oct .or. nbor_idx > last_oct) interior = 0
+    end do
+    prefix_sum(subgrid_idx) = interior
+
+  end subroutine init_prefix_sum_interior
+  ! =========================================================================
+
+  ! =========================================================================
+  attributes(global) subroutine compute_interior_list(list, prefix_sum, head_idx, num_subgrids)
+    integer(kind=4), device :: list(*)
+    integer(kind=4), device :: prefix_sum(*)
+    integer(kind=4), intent(in), value :: head_idx
+    integer(kind=4), intent(in), value :: num_subgrids
+
+    integer :: subgrid_idx, thread_idx, block_idx, local_idx
+    integer :: previous_sum, total_sum
+
+    ! Compute thread and block idx
+    thread_idx = threadIdx%x - 1
+    block_idx = blockIdx%x - 1
+
+    ! Compute subgrid idx
+    local_idx = thread_idx + block_idx * blockDim%x
+    if (local_idx >= num_subgrids) return
+    subgrid_idx = head_idx + local_idx
+
+    ! Get previous prefix sum
+    if (subgrid_idx > head_idx)then
+       previous_sum = prefix_sum(subgrid_idx - 1)
+    else
+       previous_sum = 0
+    endif
+    total_sum = prefix_sum(head_idx + num_subgrids - 1)
+
+    ! The interior subgrids come first, then the others, both in order
+    if(prefix_sum(subgrid_idx) > previous_sum)then
+       list(previous_sum + 1) = subgrid_idx
+    else
+       list(total_sum + local_idx - previous_sum + 1) = subgrid_idx
+    endif
+
+  end subroutine compute_interior_list
+  ! =========================================================================
+
+  ! =========================================================================
   attributes(global) subroutine compute_cache_swap_table(swap_local, prefix_sum, head_idx, num_subgrids)
     integer(kind=4), device :: swap_local(*)
     integer(kind=4), device :: prefix_sum(*)

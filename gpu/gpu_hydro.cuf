@@ -8775,13 +8775,13 @@ contains
 #ifdef HYDRO_PAIR
   attributes(device) subroutine hydro_integrator(grid, uold, unew, bold, bnew, &
        & f, father, nbor, &
-       & head_idx, num_subgrids, ngridmax, ilevel, levelmin, levelmax, &
+       & head_idx, num_subgrids, list, listed, ngridmax, ilevel, levelmin, levelmax, &
        & gamma, gamma_rad, smallr, smallc2, dt, dx, smax_cap, slope, slope_mag, riemann, riemann2d, &
        & switch_llf_dmin, switch_llf_pmin, induction, etamag, constant_gravity, smem, pair)
 #else
   attributes(global) HYDRO_LB subroutine hydro_integrator_kernel(grid, uold, unew, bold, bnew, &
        & f, father, nbor, &
-       & head_idx, num_subgrids, ngridmax, ilevel, levelmin, levelmax, &
+       & head_idx, num_subgrids, list, listed, ngridmax, ilevel, levelmin, levelmax, &
        & gamma, gamma_rad, smallr, smallc2, dt, dx, smax_cap, slope, slope_mag, riemann, riemann2d, &
        & switch_llf_dmin, switch_llf_pmin, induction, etamag, constant_gravity)
 #endif
@@ -8796,6 +8796,8 @@ contains
     real(kind=dp), device :: bnew(1:twotondim,1:6,*)
     integer(kind=4), intent(in), value :: head_idx
     integer(kind=4), intent(in), value :: num_subgrids
+    integer(kind=4), device :: list(*)
+    logical, intent(in), value :: listed
     integer, intent(in), value :: ngridmax
     integer, intent(in), value :: ilevel, levelmin, levelmax
     real(kind=dp), intent(in), value :: gamma, smallr, smallc2
@@ -8824,6 +8826,7 @@ contains
     real(kind=dp) :: dtdx
     integer :: block_idx  ! The index of this block, corresponds to the subgrid to load
     integer :: thread_idx ! The index of this thread within the block
+    integer :: subgrid_idx
 #ifdef MHD
     real(kind=dp) :: smallc
     smallc = sqrt(smallc2)
@@ -8836,8 +8839,11 @@ contains
 
     ! thread guard, probably not needed since num_blocks should always be equal to num_subgrids
     if (block_idx >= num_subgrids) return
+    ! With listed, the blocks take the subgrids list(head_idx), list(head_idx+1), ...
+    subgrid_idx = head_idx + block_idx
+    if (listed) subgrid_idx = list(subgrid_idx)
     do w = thread_idx, subgridsize - 1, blockDim%x
-       snbor(w+1) = nbor(w+1, head_idx + block_idx)
+       snbor(w+1) = nbor(w+1, subgrid_idx)
     end do
     call syncthreads()
 
@@ -8967,7 +8973,7 @@ contains
   ! slope_type 0-2. Two kernels keep the pair tracing of slope_type=3 out of this kernel's register allocation.
   attributes(global) HYDRO_LB subroutine hydro_integrator_kernel(grid, uold, unew, bold, bnew, &
        & f, father, nbor, &
-       & head_idx, num_subgrids, ngridmax, ilevel, levelmin, levelmax, &
+       & head_idx, num_subgrids, list, listed, ngridmax, ilevel, levelmin, levelmax, &
        & gamma, gamma_rad, smallr, smallc2, dt, dx, smax_cap, slope, slope_mag, riemann, riemann2d, &
        & switch_llf_dmin, switch_llf_pmin, induction, etamag, constant_gravity)
     type(oct), device :: grid(*)
@@ -8981,6 +8987,8 @@ contains
     real(kind=dp), device :: bnew(1:twotondim,1:6,*)
     integer(kind=4), intent(in), value :: head_idx
     integer(kind=4), intent(in), value :: num_subgrids
+    integer(kind=4), device :: list(*)
+    logical, intent(in), value :: listed
     integer, intent(in), value :: ngridmax
     integer, intent(in), value :: ilevel, levelmin, levelmax
     real(kind=dp), intent(in), value :: gamma, smallr, smallc2
@@ -8999,14 +9007,14 @@ contains
 
     call hydro_integrator(grid, uold, unew, bold, bnew, &
          & f, father, nbor, &
-         & head_idx, num_subgrids, ngridmax, ilevel, levelmin, levelmax, &
+         & head_idx, num_subgrids, list, listed, ngridmax, ilevel, levelmin, levelmax, &
          & gamma, gamma_rad, smallr, smallc2, dt, dx, smax_cap, slope, slope_mag, riemann, riemann2d, &
          & switch_llf_dmin, switch_llf_pmin, induction, etamag, constant_gravity, smem, .false.)
   end subroutine hydro_integrator_kernel
 
   attributes(global) HYDRO_PAIR_LB subroutine hydro_integrator_pair_kernel(grid, uold, unew, bold, bnew, &
        & f, father, nbor, &
-       & head_idx, num_subgrids, ngridmax, ilevel, levelmin, levelmax, &
+       & head_idx, num_subgrids, list, listed, ngridmax, ilevel, levelmin, levelmax, &
        & gamma, gamma_rad, smallr, smallc2, dt, dx, smax_cap, slope, slope_mag, riemann, riemann2d, &
        & switch_llf_dmin, switch_llf_pmin, induction, etamag, constant_gravity)
     type(oct), device :: grid(*)
@@ -9020,6 +9028,8 @@ contains
     real(kind=dp), device :: bnew(1:twotondim,1:6,*)
     integer(kind=4), intent(in), value :: head_idx
     integer(kind=4), intent(in), value :: num_subgrids
+    integer(kind=4), device :: list(*)
+    logical, intent(in), value :: listed
     integer, intent(in), value :: ngridmax
     integer, intent(in), value :: ilevel, levelmin, levelmax
     real(kind=dp), intent(in), value :: gamma, smallr, smallc2
@@ -9038,7 +9048,7 @@ contains
 
     call hydro_integrator(grid, uold, unew, bold, bnew, &
          & f, father, nbor, &
-         & head_idx, num_subgrids, ngridmax, ilevel, levelmin, levelmax, &
+         & head_idx, num_subgrids, list, listed, ngridmax, ilevel, levelmin, levelmax, &
          & gamma, gamma_rad, smallr, smallc2, dt, dx, smax_cap, slope, slope_mag, riemann, riemann2d, &
          & switch_llf_dmin, switch_llf_pmin, induction, etamag, constant_gravity, smem, .true.)
   end subroutine hydro_integrator_pair_kernel
