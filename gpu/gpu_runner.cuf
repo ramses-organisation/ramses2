@@ -2678,6 +2678,9 @@ contains
   subroutine gpu_cooling(sim, ilevel)
     use nvtx
     use cooling_device, only: cooling_kernel, gpu_upload_cooling_table, table_uploaded
+#if NDIM==3 && NENER==0 && !defined(MHD)
+    use cooling_device, only: isothermal_kernel
+#endif
     use ramses_commons, only: ramses_t
     use constants, only: rhoc, mH
     type(ramses_t), intent(inout) :: sim
@@ -2721,12 +2724,21 @@ contains
 
     if (num_octs > 0) then
        call nvtxStartRange("GPU cooling", color=0)!green
-       call cooling_kernel<<<num_blocks, dim3(threadsX_per_block,threadsY_per_block,1)>>>( &
-            & uold, bold, grid, head_idx, num_octs,                                        &
-            & gamma, smallr, smallc2, dtcool, sim%r%eos_type, sim%r%eos_T2,                &
-            & nH_eos, sim%r%eos_index, scale_T2, scale_nH,                                 &
-            & sim%r%cooling, sim%r%metal, sim%r%imetal, sim%r%z_ave,                       &
-            & sim%r%self_shielding, sim%cool%X, sim%r%T2max)
+#if NDIM==3 && NENER==0 && !defined(MHD)
+       if (sim%r%isothermal .and. sim%r%eos_type == 1 .and. .not. sim%r%cooling) then
+          call isothermal_kernel<<<num_blocks, dim3(threadsX_per_block,threadsY_per_block,1)>>>( &
+               & uold, grid, head_idx, num_octs, smallr, sim%r%eos_T2/scale_T2/(gamma-1.0d0))
+       else
+#endif
+          call cooling_kernel<<<num_blocks, dim3(threadsX_per_block,threadsY_per_block,1)>>>( &
+               & uold, bold, grid, head_idx, num_octs,                                        &
+               & gamma, smallr, smallc2, dtcool, sim%r%eos_type, sim%r%eos_T2,                &
+               & nH_eos, sim%r%eos_index, scale_T2, scale_nH,                                 &
+               & sim%r%cooling, sim%r%metal, sim%r%imetal, sim%r%z_ave,                       &
+               & sim%r%self_shielding, sim%cool%X, sim%r%T2max)
+#if NDIM==3 && NENER==0 && !defined(MHD)
+       endif
+#endif
        call GPU_Error_Check('gpu_runner.cuf', 455)
        call nvtxEndRange()
     end if
