@@ -21,6 +21,10 @@ module gpu_mpi
 #endif
   integer, parameter :: halo_tag = 703
   integer(kind=cuda_stream_kind), parameter :: default_stream = 0
+  ! gpu_halo_update gathers and scatters on its own high-priority stream, ahead of the subgrids
+  ! that gpu_godunov integrates on another stream in the meantime.
+  integer(kind=cuda_stream_kind) :: halo_stream
+  type(cudaEvent) :: main_ready
   integer :: ncpu = 1, levelmin = 0
   logical :: device_buffers
 
@@ -237,7 +241,7 @@ contains
     integer, allocatable :: lsend(:), lrecv(:)
     integer :: nreq(sim%g%ncpu), nin(sim%g%ncpu), next(sim%g%ncpu), nsend(sim%g%ncpu), nrecv(sim%g%ncpu)
     integer :: qoff(0:sim%g%ncpu), ioff(0:sim%g%ncpu)
-    integer :: first, n, nout, drop, nkeys, nmiss, ndefect, ns, nr, k, r, info
+    integer :: first, n, nout, drop, nkeys, nmiss, ndefect, ns, nr, k, r, info, lowest, highest
     character(len=64) :: what
 
     ncpu = sim%g%ncpu
@@ -249,6 +253,9 @@ contains
        npeer = 0
        soff = 0
        roff = 0
+       call check_cuda(cudaDeviceGetStreamPriorityRange(lowest, highest))
+       call check_cuda(cudaStreamCreateWithPriority(halo_stream, cudaStreamNonBlocking, highest))
+       call check_cuda(cudaEventCreateWithFlags(main_ready, cudaEventDisableTiming))
     endif
     ! The lists of this level and the finer ones are rebuilt
     npeer(ilevel:) = 0
@@ -664,7 +671,8 @@ contains
 #endif
 
   ! Copy the owners' values of a field into the copies of the level, from device buffers or
-  ! through pinned host buffers.
+  ! through pinned host buffers. The values are gathered after the work queued on the default
+  ! stream, and are in place on return.
   subroutine gpu_halo_update(ilevel, a, nc)
     integer, intent(in) :: ilevel, nc
     real(dp), device :: a(*)
@@ -677,14 +685,19 @@ contains
     nr = roff(ncpu,ilevel)-roff(0,ilevel)
     call grow_buffers(max(ns,nr)*stride)
     if (ns > 0) then
-       call gather_kernel<<<(ns*stride+255)/256,256>>>(a, nc, isend, soff(0,ilevel), ns, sbuf)
+       call check_cuda(cudaEventRecord(main_ready, default_stream))
+       call check_cuda(cudaStreamWaitEvent(halo_stream, main_ready, 0))
+       call gather_kernel<<<(ns*stride+255)/256,256,0,halo_stream>>>(a, nc, isend, soff(0,ilevel), ns, sbuf)
        call check_cuda(cudaGetLastError())
+       call check_cuda(cudaStreamSynchronize(halo_stream))
     endif
     call exchange(ilevel, soff(:,ilevel), roff(:,ilevel), stride)
     if (nr > 0) then
-       call scatter_kernel<<<(nr*stride+255)/256,256>>>(a, nc, irecv, roff(0,ilevel), nr, rbuf)
+       call check_cuda(cudaEventRecord(main_ready, default_stream))
+       call check_cuda(cudaStreamWaitEvent(halo_stream, main_ready, 0))
+       call scatter_kernel<<<(nr*stride+255)/256,256,0,halo_stream>>>(a, nc, irecv, roff(0,ilevel), nr, rbuf)
        call check_cuda(cudaGetLastError())
-       call check_cuda(cudaStreamSynchronize(default_stream))
+       call check_cuda(cudaStreamSynchronize(halo_stream))
     endif
 #endif
   end subroutine gpu_halo_update
