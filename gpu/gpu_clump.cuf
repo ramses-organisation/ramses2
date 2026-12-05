@@ -591,8 +591,9 @@ contains
     call gpu_scan(prefix_sum, 1, num_octs, total_test_d)
     ntest = total_test_d
     if (ntest < 0 .or. ntest > size(grid_d)) then
-       write(*,*) 'gpu_collect_test: cells above density threshold exceed ntestmax (', size(grid_d), ')'
-       write(*,*) 'Increase density_threshold (clump finder) or sink_density_threshold (sink formation)'
+       write(*,*)'Not enough memory for cells above density threshold on GPU'
+       write(*,*)'ntest=',ntest,' ntestmax=',size(grid_d)
+       write(*,*)'Increase ntestmax in the namelist'
        stop
     endif
     if (ntest == 0) return
@@ -811,7 +812,9 @@ contains
     call gpu_scan(is_peak_scan_d, 1, ntest, total_peaks_d)
     npeak = total_peaks_d
     if (npeak > size(peak_cell_d)) then
-       write(*,*) 'gpu_collect_peak: npeak (', npeak, ') exceeds preallocated size (', size(peak_cell_d), ')'
+       write(*,*)'Not enough memory for density peaks on GPU'
+       write(*,*)'npeak=',npeak,' nclumpmax=',size(peak_cell_d)
+       write(*,*)'Increase nclumpmax in the namelist'
        stop
     endif
   end subroutine gpu_collect_peak
