@@ -2,22 +2,22 @@
 
 Measured speeds of the CUDA hydro and MHD solvers on one GPU with one MPI rank, to help choose the solver, the precision and `NSUBGRID` for a run. All numbers come from `develop` at 1fd9b705 (18 November 2026). Other problems, namelists and code versions will give different speeds.
 
-Speeds are in millions of cell updates per second (Mcell/s) for the whole time step, not only the Godunov kernel. On AMR runs every updated cell is counted, on every level.
+Speeds are in millions of cell updates per second (Mcell/s) for the whole time step, not only the Godunov kernel.
 
 - "double" is `NPRE=8` with the default math.
 - "single" is `NPRE=4` with `FASTMATH=1` (`-gpu=fastmath`).
 
 The GPUs are an A100-PCIE-40GB (`CUDA_ARCH=sm_80`), an H200 NVL (`sm_90`), a B200 (`sm_100`) and a Rubin (`sm_107`).
 
-### Hydro (`MHD=0`, `riemann='hllc'`) ###
+### Hydro (`MHD=0`) ###
 
-Uniform periodic 3D Sedov blast at 512^3, `slope_type=2`. Each value is the median coarse-step time over the last 16 of 32 steps, averaged over three runs.
+Uniform periodic 3D Sedov blast at 512^3, `slope_type=2`, with `riemann='hllc'`. Each value is the median coarse-step time over the last 16 of 32 steps, averaged over three runs.
 
 | precision | `NSUBGRID` | A100 | H200 | B200 | Rubin |
 | --------- | ---------- | ---- | ---- | ---- | ----- |
 | double | 1 | 739 | 1298 | 1746 | 2050 |
 | double | 2 | 1510 | 2757 | 3578 | 4834 |
-| double | 4 | does not fit | 3435 | 4456 | 5767 |
+| double | 4 | — | 3435 | 4456 | 5767 |
 | single | 1 | 1648 | 2159 | 3725 | 4054 |
 | single | 2 | 3374 | 6657 | 8040 | 12317 |
 | single | 4 | 3341 | 7994 | 10093 | 15896 |
@@ -26,16 +26,25 @@ In double precision at `NSUBGRID=4` the kernel needs 207 KB of shared memory per
 
 ### MHD (`MHD=1`, `INIT=OT`) ###
 
-3D Orszag-Tang vortex, `slope_type=2`, `slope_mag_type=2`, with `riemann2d='hlld'`. The `hlld` columns use `riemann='hlld'` and the `uct-hlld` columns use `riemann='uct-hlld'`. MHD runs with `NSUBGRID` 1 or 2.
+Uniform periodic 3D Orszag-Tang vortex, `slope_type=2`, `slope_mag_type=2`, with `riemann='hlld'` or `riemann='uct-hlld'` and `riemann2d='hlld'`. The grid is 512^3 on the H200 and the B200, and 256^3 on the A100, where `uct-hlld` at 512^3 does not fit in double precision. Each value is the median coarse-step time over the last 16 of 32 steps, averaged over three runs. MHD runs with `NSUBGRID` 1 or 2.
 
-**Uniform grid.** The grid is 512^3 on the H200 and the B200, and 256^3 on the A100, where `uct-hlld` at 512^3 does not fit in double precision. Each value is the median coarse-step time over the last 16 of 32 steps, averaged over three runs.
+#### `riemann='hlld'` ####
 
-| precision | `NSUBGRID` | A100 `hlld` | A100 `uct-hlld` | H200 `hlld` | H200 `uct-hlld` | B200 `hlld` | B200 `uct-hlld` |
-| --------- | ---------- | ----------- | --------------- | ----------- | --------------- | ----------- | --------------- |
-| double | 1 | 138 | 237 | 266 | 393 | 310 | 508 |
-| double | 2 | 241 | 465 | 400 | 869 | 530 | 860 |
-| single | 1 | 378 | 518 | 667 | 804 | 828 | 1155 |
-| single | 2 | 791 | 984 | 1482 | 2096 | 1772 | 2473 |
+| precision | `NSUBGRID` | A100 | H200 | B200 |
+| --------- | ---------- | ---- | ---- | ---- |
+| double | 1 | 138 | 266 | 310 |
+| double | 2 | 241 | 400 | 530 |
+| single | 1 | 378 | 667 | 828 |
+| single | 2 | 791 | 1482 | 1772 |
+
+#### `riemann='uct-hlld'` ####
+
+| precision | `NSUBGRID` | A100 | H200 | B200 |
+| --------- | ---------- | ---- | ---- | ---- |
+| double | 1 | 237 | 393 | 508 |
+| double | 2 | 465 | 869 | 860 |
+| single | 1 | 518 | 804 | 1155 |
+| single | 2 | 984 | 2096 | 2473 |
 
 ### GPU memory ###
 
