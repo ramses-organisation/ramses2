@@ -263,6 +263,30 @@ contains
   end subroutine solve_cooling_gpu
 
   ! =========================================================================
+#if NDIM==3 && NENER==0 && !defined(MHD)
+  attributes(global) subroutine isothermal_kernel(uold, grid, head_idx, num_octs, smallr, eth_iso)
+    type(oct), device :: grid(*)
+    real(kind=dp), device :: uold(1:twotondim,1:nvar,*)
+    integer, value :: head_idx, num_octs
+    real(kind=dp), value :: smallr
+    real(kind=8), value :: eth_iso
+    integer :: i, igrid
+    real(kind=8) :: density, inv_density, vx, vy, vz
+
+    igrid = (blockIdx%x-1)*blockDim%y + threadIdx%y - 1
+    if (igrid >= num_octs) return
+    igrid = head_idx + igrid
+    i = threadIdx%x
+    if (grid(igrid)%refined(i)) return
+    density = max(uold(i,1,igrid), smallr)
+    inv_density = 1.0d0 / density
+    vx = uold(i,2,igrid) * inv_density
+    vy = uold(i,3,igrid) * inv_density
+    vz = uold(i,4,igrid) * inv_density
+    uold(i,5,igrid) = real(density*(eth_iso + 0.5d0*(vx*vx + vy*vy + vz*vz)), dp)
+  end subroutine isothermal_kernel
+#endif
+
   attributes(global) subroutine cooling_kernel(uold, bold, grid, head_idx, num_octs, &
        & gamma, smallr, smallc2, dt, eos_type, eos_T2, eos_nH, eos_index, &
        & scale_T2, scale_nH, cooling, metal, imetal, z_ave, self_shielding, &
