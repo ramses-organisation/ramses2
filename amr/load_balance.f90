@@ -851,7 +851,6 @@ subroutine balance_part(s,p,ilevel)
   use pm_commons, only: part_t
   use ramses_commons, only: ramses_t
   use domain_m, only: domain_t
-  use rho_fine_module, only: sort_hilbert
   use hilbert
   use mpi
   use mdl_module, only: mdl_abort
@@ -870,9 +869,11 @@ subroutine balance_part(s,p,ilevel)
   integer,dimension(MPI_STATUS_SIZE,s%g%ncpu)::statuses
   integer(kind=8),dimension(1:nhilbert)::hk_ref
   integer(kind=8),dimension(1:ndim)::ix_ref
+  integer::npart_min
+  integer(kind=8)::npart_sum
 
   integer,dimension(1:ndim)::ix
-  integer::i,istart,ipart,jpart,idim,grid_cpu,myid,ncpu
+  integer::i,istart,ipart,jpart,idim,grid_cpu
   integer::ilev,idom,icpu,mydom,ndom,count_loc,recv_cnt_tot,send_cnt_tot
   integer::nbuffer,countrecv,countsend,tag=101
   real(kind=8)::dx_loc
@@ -885,16 +886,7 @@ subroutine balance_part(s,p,ilevel)
   integer(i8b),dimension(:),allocatable::l_recv_buf,l_send_buf
   integer,dimension(:),allocatable::i_recv_buf,i_send_buf
 
-  integer(kind=8)::unbalance
-  integer(kind=8),dimension(1:nhilbert)::diff_key
   type(domain_t),allocatable,dimension(:)::domain_part
-  integer(kind=8),allocatable,dimension(:,:)::bound_key_target,bound_key_new
-  integer(kind=8),allocatable,dimension(:,:)::bound_key_left,bound_key_right
-  integer::iter
-  integer(kind=8)::npart_lev,npart_lev_tot
-  integer(kind=8),dimension(0:s%g%ncpu)::npart_cum,npart_cum_tot
-  integer,dimension(1:s%g%ncpu)::npart_cpu,npart_cpu_tot
-  real(kind=8)::xpart_target,xcum_target
 
   real(dp),dimension(1:ndim)::xp_tmp,vp_tmp,fp_tmp,jp_tmp
   real(dp)::mp_tmp,zp_tmp,tp_tmp
@@ -915,136 +907,8 @@ subroutine balance_part(s,p,ilevel)
   ! Determine particle domains if needed
   !-----------------------------------------------
   if(part_memory)then
-
-     !-----------------------------
-     ! Allocate temporary work space
-     !-----------------------------
-     ncpu=g%ncpu
-     myid=g%myid
-     allocate(bound_key_new(1:nhilbert,0:ncpu))
-     allocate(bound_key_left(1:nhilbert,0:ncpu))
-     allocate(bound_key_right(1:nhilbert,0:ncpu))
-     allocate(bound_key_target(1:nhilbert,0:ncpu))
-
-     ! Loop over levels
-     do ilev=ilevel,r%nlevelmax
-        dx_loc=r%boxlen/2**ilev
-
-        ! Compute number of particles
-        npart_lev=p%tailp(ilev)-p%headp(ilev)+1
-        npart_lev_tot=0
-        call MPI_ALLREDUCE(npart_lev,npart_lev_tot,1,MPI_INTEGER8,MPI_SUM,MPI_COMM_WORLD,info)
-        if(npart_lev_tot.EQ.0)cycle
-        xpart_target=dble(npart_lev_tot)/dble(ncpu)
-
-        npart_cpu=0
-        npart_cpu(myid)=npart_lev
-        call MPI_ALLREDUCE(npart_cpu,npart_cpu_tot,ncpu,MPI_INTEGER,MPI_SUM,MPI_COMM_WORLD,info)
-        npart_cpu=npart_cpu_tot
-
-        npart_cum=0
-        do icpu=1,ncpu
-           npart_cum(icpu)=npart_cum(icpu-1)+npart_cpu(icpu)
-        end do
-
-        if(g%myid==1.and.r%verbose)write(*,*)"====================================="
-        if(g%myid==1.and.r%verbose)write(*,'("Level=",I4," npart=",I12)')ilev,npart_lev_tot
-        if(g%myid==1.and.r%verbose)write(*,'(17(I12,1X))')npart_cum
-
-        !---------------------------------------------------------
-        ! Sort particle according to current level Hilbert key
-        !---------------------------------------------------------
-        do i=p%headp(ilev),p%tailp(ilev)
-           p%sortp(i)=i
-        end do
-        ix=0
-        call sort_hilbert(r,g,m,p,p%headp(ilev),p%tailp(ilev),ix,0,1,ilev-1)
-
-        ! Compute first guess domain decomposition
-        bound_key_target(1:nhilbert,0:ncpu)=domain_part(ilev)%b(1:nhilbert,0:ncpu)
-        bound_key_new=bound_key_target
-        bound_key_left=0
-        do icpu=0,ncpu
-           bound_key_right(1:nhilbert,icpu)=m%hkey_max(1:nhilbert,ilev)
-        end do
-
-        unbalance=10
-        iter=0
-
-        !---------------------------------------------------------
-        ! Find new Hilbert tick marks by dichotomy
-        !---------------------------------------------------------
-        do while (unbalance.GT.1)
-           iter=iter+1
-
-           ! Compute number of particles above tick marks
-           npart_cum=0
-
-           ! Loop over particles in Hilbert order
-           do i=p%headp(ilev),p%tailp(ilev)
-              ipart=p%sortp(i)
-
-              ! Compute Hilbert key of particle parent grid
-              ix_ref(1:ndim)=int((p%xp(ipart,1:ndim)+m%skip(1:ndim))/(2*dx_loc))
-              hk_ref(1:nhilbert)=hilbert_key(ix_ref,ilev-1)
-
-              do icpu=1,ncpu
-                 if(gt_keys(bound_key_target(1:nhilbert,icpu),hk_ref(1:nhilbert)))then
-                    npart_cum(icpu)=npart_cum(icpu)+1
-                 end if
-              enddo
-           end do
-
-           ! Compute global histogram
-           call MPI_ALLREDUCE(npart_cum,npart_cum_tot,ncpu+1,MPI_INTEGER8,MPI_SUM,MPI_COMM_WORLD,info)
-           npart_cum=npart_cum_tot
-
-           unbalance=0
-           do icpu=1,ncpu-1
-              xcum_target=dble(icpu)*xpart_target
-              if(npart_cum(icpu)>xcum_target)then
-                 bound_key_new(1:nhilbert,icpu)=average_keys(bound_key_left(1:nhilbert,icpu),bound_key_target(1:nhilbert,icpu))
-                 bound_key_right(1:nhilbert,icpu)=bound_key_target(1:nhilbert,icpu)
-              else
-                 bound_key_new(1:nhilbert,icpu)=average_keys(bound_key_right(1:nhilbert,icpu),bound_key_target(1:nhilbert,icpu))
-                 bound_key_left(1:nhilbert,icpu)=bound_key_target(1:nhilbert,icpu)
-              endif
-              ! Note that the right key is always larger than the left key
-              ! so the difference is always positive unless it overflows
-              diff_key=difference_keys(bound_key_right(1:nhilbert,icpu),bound_key_left(1:nhilbert,icpu))
-#if NHILBERT<=1
-              unbalance=MAX(unbalance,ABS(diff_key(1)))
-#endif
-#if NHILBERT==2
-              unbalance=MAX(unbalance,ABS(diff_key(1))+ABS(2*diff_key(2)))
-#endif
-#if NHILBERT==3
-              unbalance=MAX(unbalance,ABS(diff_key(1))+ABS(2*diff_key(2))+ABS(2*diff_key(3)))
-#endif
-           end do
-
-           bound_key_target=bound_key_new
-
-        end do
-        if(g%myid==1.and.r%verbose)write(*,'("iter=",I4,1X,17(I12,1X))')iter,npart_cum
-        if(g%myid==1.and.r%verbose)write(*,'("iter=",I4,1X,17(I12,1X))')iter,(int(dble(icpu)*xpart_target,kind=8),icpu=0,ncpu)
-
-        !---------------------------------------------------------
-        ! Store new Hilbert tick marks after convergence
-        !---------------------------------------------------------
-        domain_part(ilev)%b(1:nhilbert,0:ncpu)=bound_key_target(1:nhilbert,0:ncpu)
-
-     end do
-     if(g%myid==1.and.r%verbose)write(*,*)"====================================="
-
-     !-----------------------------
-     ! Deallocate work space
-     !-----------------------------
-     deallocate(bound_key_target)
-     deallocate(bound_key_new)
-     deallocate(bound_key_left)
-     deallocate(bound_key_right)
-
+!     call balance_hilbert_key_bisection(s,p,ilevel,domain_part)
+     call balance_hilbert_key_sort(s,p,ilevel,domain_part)
   endif
 
   !---------------------------------
@@ -2075,10 +1939,363 @@ subroutine balance_part(s,p,ilevel)
   end do
 
   call MPI_ALLREDUCE(p%npart,p%npart_max,1,MPI_INTEGER,MPI_MAX,MPI_COMM_WORLD,info)
+  call MPI_ALLREDUCE(p%npart,npart_min,1,MPI_INTEGER,MPI_MIN,MPI_COMM_WORLD,info)
+  call MPI_ALLREDUCE(int(p%npart,kind=8),npart_sum,1,MPI_INTEGER8,MPI_SUM,MPI_COMM_WORLD,info)
+  if(g%myid==1)write(*,'(" Particle type ",I0,": npart min=",I0," max=",I0," mean=",I0)') &
+       & p%type,npart_min,p%npart_max,npart_sum/g%ncpu
 
   end associate
 
 end subroutine balance_part
+!#########################################################################
+!#########################################################################
+!#########################################################################
+!#########################################################################
+subroutine balance_hilbert_key_bisection(s,p,ilevel,domain_part)
+  use amr_parameters, only: nhilbert, ndim
+  use pm_commons, only: part_t
+  use ramses_commons, only: ramses_t
+  use domain_m, only: domain_t
+  use rho_fine_module, only: sort_hilbert
+  use hilbert
+  use mpi
+  implicit none
+  type(ramses_t)::s
+  type(part_t)::p
+  integer::ilevel
+  type(domain_t),dimension(ilevel:s%r%nlevelmax+1)::domain_part
+  !---------------------------------------------------------------------
+  ! This routine computes the particle domain decomposition by finding
+  ! the new Hilbert key boundaries by dichotomy.
+  !---------------------------------------------------------------------
+  integer::info
+  integer(kind=8),dimension(1:nhilbert)::hk_ref
+  integer(kind=8),dimension(1:ndim)::ix_ref
+  integer,dimension(1:ndim)::ix
+  integer::i,ipart,myid,ncpu,ilev,icpu
+  real(kind=8)::dx_loc
+
+  integer(kind=8)::unbalance
+  integer(kind=8),dimension(1:nhilbert)::diff_key
+  integer(kind=8),allocatable,dimension(:,:)::bound_key_target,bound_key_new
+  integer(kind=8),allocatable,dimension(:,:)::bound_key_left,bound_key_right
+  integer::iter
+  integer(kind=8)::npart_lev,npart_lev_tot
+  integer(kind=8),dimension(0:s%g%ncpu)::npart_cum,npart_cum_tot
+  integer,dimension(1:s%g%ncpu)::npart_cpu,npart_cpu_tot
+  real(kind=8)::xpart_target,xcum_target
+
+  associate(r=>s%r,g=>s%g,m=>s%m)
+
+  !-----------------------------
+  ! Allocate temporary work space
+  !-----------------------------
+  ncpu=g%ncpu
+  myid=g%myid
+  allocate(bound_key_new(1:nhilbert,0:ncpu))
+  allocate(bound_key_left(1:nhilbert,0:ncpu))
+  allocate(bound_key_right(1:nhilbert,0:ncpu))
+  allocate(bound_key_target(1:nhilbert,0:ncpu))
+
+  ! Loop over levels
+  do ilev=ilevel,r%nlevelmax
+     dx_loc=r%boxlen/2**ilev
+
+     ! Compute number of particles
+     npart_lev=p%tailp(ilev)-p%headp(ilev)+1
+     npart_lev_tot=0
+     call MPI_ALLREDUCE(npart_lev,npart_lev_tot,1,MPI_INTEGER8,MPI_SUM,MPI_COMM_WORLD,info)
+     if(npart_lev_tot.EQ.0)cycle
+     xpart_target=dble(npart_lev_tot)/dble(ncpu)
+
+     npart_cpu=0
+     npart_cpu(myid)=npart_lev
+     call MPI_ALLREDUCE(npart_cpu,npart_cpu_tot,ncpu,MPI_INTEGER,MPI_SUM,MPI_COMM_WORLD,info)
+     npart_cpu=npart_cpu_tot
+
+     npart_cum=0
+     do icpu=1,ncpu
+        npart_cum(icpu)=npart_cum(icpu-1)+npart_cpu(icpu)
+     end do
+
+     if(g%myid==1.and.r%verbose)write(*,*)"====================================="
+     if(g%myid==1.and.r%verbose)write(*,'("Level=",I4," npart=",I12)')ilev,npart_lev_tot
+     if(g%myid==1.and.r%verbose)write(*,'(17(I12,1X))')npart_cum
+
+     !---------------------------------------------------------
+     ! Sort particle according to current level Hilbert key
+     !---------------------------------------------------------
+     do i=p%headp(ilev),p%tailp(ilev)
+        p%sortp(i)=i
+     end do
+     ix=0
+     call sort_hilbert(r,g,m,p,p%headp(ilev),p%tailp(ilev),ix,0,1,ilev-1)
+
+     ! Compute first guess domain decomposition
+     bound_key_target(1:nhilbert,0:ncpu)=domain_part(ilev)%b(1:nhilbert,0:ncpu)
+     bound_key_new=bound_key_target
+     bound_key_left=0
+     do icpu=0,ncpu
+        bound_key_right(1:nhilbert,icpu)=m%hkey_max(1:nhilbert,ilev)
+     end do
+
+     unbalance=10
+     iter=0
+
+     !---------------------------------------------------------
+     ! Find new Hilbert tick marks by dichotomy
+     !---------------------------------------------------------
+     do while (unbalance.GT.1)
+        iter=iter+1
+
+        ! Compute number of particles above tick marks
+        npart_cum=0
+
+        ! Loop over particles in Hilbert order
+        do i=p%headp(ilev),p%tailp(ilev)
+           ipart=p%sortp(i)
+
+           ! Compute Hilbert key of particle parent grid
+           ix_ref(1:ndim)=int((p%xp(ipart,1:ndim)+m%skip(1:ndim))/(2*dx_loc))
+           hk_ref(1:nhilbert)=hilbert_key(ix_ref,ilev-1)
+
+           do icpu=1,ncpu
+              if(gt_keys(bound_key_target(1:nhilbert,icpu),hk_ref(1:nhilbert)))then
+                 npart_cum(icpu)=npart_cum(icpu)+1
+              end if
+           enddo
+        end do
+
+        ! Compute global histogram
+        call MPI_ALLREDUCE(npart_cum,npart_cum_tot,ncpu+1,MPI_INTEGER8,MPI_SUM,MPI_COMM_WORLD,info)
+        npart_cum=npart_cum_tot
+
+        unbalance=0
+        do icpu=1,ncpu-1
+           xcum_target=dble(icpu)*xpart_target
+           if(npart_cum(icpu)>xcum_target)then
+              bound_key_new(1:nhilbert,icpu)=average_keys(bound_key_left(1:nhilbert,icpu),bound_key_target(1:nhilbert,icpu))
+              bound_key_right(1:nhilbert,icpu)=bound_key_target(1:nhilbert,icpu)
+           else
+              bound_key_new(1:nhilbert,icpu)=average_keys(bound_key_right(1:nhilbert,icpu),bound_key_target(1:nhilbert,icpu))
+              bound_key_left(1:nhilbert,icpu)=bound_key_target(1:nhilbert,icpu)
+           endif
+           ! Note that the right key is always larger than the left key
+           ! so the difference is always positive unless it overflows
+           diff_key=difference_keys(bound_key_right(1:nhilbert,icpu),bound_key_left(1:nhilbert,icpu))
+#if NHILBERT<=1
+           unbalance=MAX(unbalance,ABS(diff_key(1)))
+#endif
+#if NHILBERT==2
+           unbalance=MAX(unbalance,ABS(diff_key(1))+ABS(2*diff_key(2)))
+#endif
+#if NHILBERT==3
+           unbalance=MAX(unbalance,ABS(diff_key(1))+ABS(2*diff_key(2))+ABS(2*diff_key(3)))
+#endif
+        end do
+
+        bound_key_target=bound_key_new
+
+     end do
+     if(g%myid==1.and.r%verbose)write(*,'("iter=",I4,1X,17(I12,1X))')iter,npart_cum
+     if(g%myid==1.and.r%verbose)write(*,'("iter=",I4,1X,17(I12,1X))')iter,(int(dble(icpu)*xpart_target,kind=8),icpu=0,ncpu)
+
+     !---------------------------------------------------------
+     ! Store new Hilbert tick marks after convergence
+     !---------------------------------------------------------
+     domain_part(ilev)%b(1:nhilbert,0:ncpu)=bound_key_target(1:nhilbert,0:ncpu)
+
+  end do
+  if(g%myid==1.and.r%verbose)write(*,*)"====================================="
+
+  !-----------------------------
+  ! Deallocate work space
+  !-----------------------------
+  deallocate(bound_key_target)
+  deallocate(bound_key_new)
+  deallocate(bound_key_left)
+  deallocate(bound_key_right)
+
+  end associate
+
+end subroutine balance_hilbert_key_bisection
+!#########################################################################
+!#########################################################################
+!#########################################################################
+!#########################################################################
+subroutine balance_hilbert_key_sort(s,p,ilevel,domain_part)
+  use amr_parameters, only: nhilbert, ndim, twotondim
+  use pm_commons, only: part_t
+  use ramses_commons, only: ramses_t
+  use domain_m, only: domain_t
+  use rho_fine_module, only: sort_hilbert
+  use nbors_utils
+  use cache_commons
+  use cache
+  use mpi
+  implicit none
+  type(ramses_t)::s
+  type(part_t)::p
+  integer::ilevel
+  type(domain_t),dimension(ilevel:s%r%nlevelmax+1)::domain_part
+  !---------------------------------------------------------------------
+  ! This routine computes the particle domain decomposition from the
+  ! number of particles per oct. For each level, particles are counted
+  ! in their cell using a flush cache, then the global prefix sum over
+  ! octs in Hilbert order gives the new Hilbert key boundaries.
+  ! Array flag2 is used as temporary workspace.
+  !---------------------------------------------------------------------
+  integer::info,i,ipart,igrid,icell,icpu,ilev,kmin,kmax
+  integer,dimension(1:ndim)::ix
+  integer(kind=8),dimension(0:ndim)::hash_key
+  integer(kind=8)::npart_lev,npart_lev_tot,npart_loc,npart_tot,npart_oct,npart_cum
+  integer(kind=8),dimension(1:nhilbert,0:s%g%ncpu)::bound_key_loc,bound_key_tot
+  real(kind=8)::dx_loc,xpart_target
+  type(msg_int4)::dummy_int4
+
+  associate(r=>s%r,g=>s%g,m=>s%m,mdl=>s%mdl)
+
+  ! Loop over levels
+  do ilev=ilevel,r%nlevelmax
+     dx_loc=r%boxlen/2**ilev
+
+     ! Compute number of particles
+     npart_lev=p%tailp(ilev)-p%headp(ilev)+1
+     call MPI_ALLREDUCE(npart_lev,npart_lev_tot,1,MPI_INTEGER8,MPI_SUM,MPI_COMM_WORLD,info)
+     if(npart_lev_tot.EQ.0)cycle
+
+     !---------------------------------------------------------
+     ! Sort particle according to current level Hilbert key
+     !---------------------------------------------------------
+     do i=p%headp(ilev),p%tailp(ilev)
+        p%sortp(i)=i
+     end do
+     ix=0
+     call sort_hilbert(r,g,m,p,p%headp(ilev),p%tailp(ilev),ix,0,1,ilev-1)
+
+     !---------------------------------------------------------
+     ! Count particles per cell using a flush cache
+     !---------------------------------------------------------
+     do igrid=m%head(ilev),m%tail(ilev)
+        m%flag2(1:twotondim,igrid)=0
+     end do
+     call open_cache(mdl, m, pack_size=storage_size(dummy_int4)/32, &
+          init=init_flush_npart, flush=pack_flush_npart, combine=unpack_flush_npart)
+     hash_key(0)=ilev+1
+     do i=p%headp(ilev),p%tailp(ilev)
+        ipart=p%sortp(i)
+        hash_key(1:ndim)=int((p%xp(ipart,1:ndim)+m%skip(1:ndim))/dx_loc,kind=8)
+        call get_parent_cell(s,hash_key,igrid,icell,flush_cache=.true.,fetch_cache=.false.)
+        if(igrid==0)cycle
+        m%flag2(icell,igrid)=m%flag2(icell,igrid)+1
+     end do
+     call close_cache(mdl)
+
+     !---------------------------------------------------------
+     ! Global prefix sum over octs in Hilbert order
+     !---------------------------------------------------------
+     npart_loc=0
+     do igrid=m%head(ilev),m%tail(ilev)
+        npart_loc=npart_loc+sum(m%flag2(1:twotondim,igrid))
+     end do
+     call MPI_ALLREDUCE(npart_loc,npart_tot,1,MPI_INTEGER8,MPI_SUM,MPI_COMM_WORLD,info)
+     if(npart_tot.EQ.0)cycle
+     npart_cum=0
+     call MPI_EXSCAN(npart_loc,npart_cum,1,MPI_INTEGER8,MPI_SUM,MPI_COMM_WORLD,info)
+     if(g%myid==1)npart_cum=0
+     xpart_target=dble(npart_tot)/dble(g%ncpu)
+
+     !---------------------------------------------------------
+     ! Boundary icpu sits at the oct where the prefix sum
+     ! crosses icpu*xpart_target (only one rank finds it)
+     !---------------------------------------------------------
+     bound_key_loc=0
+     do igrid=m%head(ilev),m%tail(ilev)
+        npart_oct=sum(m%flag2(1:twotondim,igrid))
+        kmin=int(dble(npart_cum)/xpart_target)+1
+        kmax=min(int(dble(npart_cum+npart_oct)/xpart_target),g%ncpu-1)
+        do icpu=kmin,kmax
+           bound_key_loc(1:nhilbert,icpu)=m%grid(igrid)%hkey(1:nhilbert)
+        end do
+        npart_cum=npart_cum+npart_oct
+     end do
+     call MPI_ALLREDUCE(bound_key_loc,bound_key_tot,nhilbert*(g%ncpu+1),MPI_INTEGER8,MPI_SUM,MPI_COMM_WORLD,info)
+
+     !---------------------------------------------------------
+     ! Store new Hilbert tick marks
+     !---------------------------------------------------------
+     domain_part(ilev)%b(1:nhilbert,1:g%ncpu-1)=bound_key_tot(1:nhilbert,1:g%ncpu-1)
+
+  end do
+
+  end associate
+
+end subroutine balance_hilbert_key_sort
+!#########################################################################
+!#########################################################################
+!#########################################################################
+!#########################################################################
+subroutine init_flush_npart(mesh,igrid,hash_key)
+  use amr_parameters, only: ndim, twotondim
+  use amr_commons, only: mesh_t
+  implicit none
+  type(mesh_t)::mesh
+  integer::igrid
+  integer(kind=8),dimension(0:ndim)::hash_key
+  integer::ind
+
+  mesh%grid(igrid)%lev=hash_key(0)
+  mesh%grid(igrid)%ckey(1:ndim)=hash_key(1:ndim)
+
+  do ind=1,twotondim
+     mesh%flag2(ind,igrid)=0
+  end do
+end subroutine init_flush_npart
+!#########################################################################
+!#########################################################################
+!#########################################################################
+!#########################################################################
+subroutine pack_flush_npart(mesh,igrid,msg_size,msg_array)
+  use amr_parameters, only: twotondim
+  use amr_commons, only: mesh_t
+  use cache_commons, only: msg_int4
+  implicit none
+  type(mesh_t)::mesh
+  integer::igrid
+  integer::msg_size
+  integer,dimension(1:msg_size),optional::msg_array
+  integer::ind
+  type(msg_int4)::msg
+
+  do ind=1,twotondim
+     msg%int4(ind)=mesh%flag2(ind,igrid)
+  end do
+
+  msg_array=transfer(msg,msg_array)
+end subroutine pack_flush_npart
+!#########################################################################
+!#########################################################################
+!#########################################################################
+!#########################################################################
+subroutine unpack_flush_npart(mesh,igrid,msg_size,msg_array,hash_key)
+  use amr_parameters, only: ndim,twotondim
+  use amr_commons, only: mesh_t
+  use cache_commons, only: msg_int4
+  implicit none
+  type(mesh_t)::mesh
+  integer::igrid
+  integer::msg_size
+  integer,dimension(1:msg_size),optional::msg_array
+  integer(kind=8),dimension(0:ndim)::hash_key
+  integer::ind
+  type(msg_int4)::msg
+
+  msg=transfer(msg_array,msg)
+
+  do ind=1,twotondim
+     mesh%flag2(ind,igrid)=mesh%flag2(ind,igrid)+msg%int4(ind)
+  end do
+end subroutine unpack_flush_npart
 !#########################################################################
 !#########################################################################
 !#########################################################################
