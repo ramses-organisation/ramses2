@@ -4,6 +4,7 @@ import matplotlib.pyplot as plt
 from matplotlib.ticker import MultipleLocator
 from plot_backend import set_backend
 import argparse
+import os
 import ramses as ram
 
 parser = argparse.ArgumentParser(description="Compare the galaxy stellar mass functions of several runs and outputs from the clump catalogs")
@@ -45,10 +46,14 @@ vols = []
 redshifts = []
 for nout, path in runs:
     print("Reading output number ",nout," in ",path)
-    i=ram.rd_info(nout,path=path+"/")
+    try:
+        i=ram.rd_info(nout,path=path+"/")
+        c=ram.rd_clump(nout,path=path+"/")
+        s=ram.rd_part(nout,path=path+"/",prefix='star',peak=True)
+    except FileNotFoundError as e:
+        print("%s not found." % os.path.normpath(e.filename))
+        exit()
     redshifts.append(1/i.aexp - 1)
-    c=ram.rd_clump(nout,path=path+"/")
-    s=ram.rd_part(nout,path=path+"/",prefix='star',peak=True)
     unit_m = i.unit_d * i.unit_l**3 / 2e33
 
     # Total stellar mass in each peak (peak id = clump index)
@@ -76,14 +81,15 @@ for nout, path in runs:
     vols.append((i.boxlen * i.unit_l / i.aexp / 3.08568e24)**3)
 
 # Default labels: run path, redshift, or both
+names = [os.path.basename(os.path.normpath(path)) for nout, path in runs]
 if args.labels:
     labels = args.labels
 elif len(nouts) == 1:
-    labels = [path for nout, path in runs]
+    labels = names
 elif len(args.paths) == 1:
     labels = ["z=%.2f" % z for z in redshifts]
 else:
-    labels = ["%s z=%.2f" % (path, z) for (nout, path), z in zip(runs, redshifts)]
+    labels = ["%s z=%.2f" % (name, z) for name, z in zip(names, redshifts)]
 
 # Common logarithmic bins
 lmin = np.floor(np.log10(min([np.min(m) for m in masses]))*nbin)/nbin
@@ -112,6 +118,10 @@ for ib in range(len(centers)):
     print(line)
 
 fig, ax1 = plt.subplots(figsize=(8, 4.8))
+
+# More curves than the default color cycle: sample a colormap instead
+if len(labels) > 10:
+    ax1.set_prop_cycle(color=plt.cm.viridis(np.linspace(0, 1, len(labels))))
 
 for label, h, vol in zip(labels, hists, vols):
     # Differential mass function per unit comoving volume

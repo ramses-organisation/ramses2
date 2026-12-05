@@ -3,6 +3,7 @@ import numpy as np
 import matplotlib.pyplot as plt
 from plot_backend import set_backend
 import argparse
+import os
 import ramses as ram
 
 parser = argparse.ArgumentParser(description="Compare the halo occupation fractions (fraction of halos hosting at least one galaxy) of several runs from the clump catalogs")
@@ -18,7 +19,7 @@ args = parser.parse_args()
 no_display = set_backend()
 
 nout = args.nout
-labels = args.labels if args.labels else args.paths
+labels = args.labels if args.labels else [os.path.basename(os.path.normpath(path)) for path in args.paths]
 if len(labels) != len(args.paths):
     print("Need one label per run")
     exit()
@@ -35,9 +36,13 @@ masses = []
 occupied = []
 for path in args.paths:
     print("Reading output number ",nout," in ",path)
-    i=ram.rd_info(nout,path=path+"/")
-    c=ram.rd_clump(nout,path=path+"/")
-    s=ram.rd_part(nout,path=path+"/",prefix='star',peak=True)
+    try:
+        i=ram.rd_info(nout,path=path+"/")
+        c=ram.rd_clump(nout,path=path+"/")
+        s=ram.rd_part(nout,path=path+"/",prefix='star',peak=True)
+    except FileNotFoundError as e:
+        print("%s not found." % os.path.normpath(e.filename))
+        exit()
     unit_m = i.unit_d * i.unit_l**3 / 2e33
 
     # Number of star particles and stellar mass in each peak (peak id = clump index)
@@ -99,6 +104,10 @@ for ib in range(len(centers)):
     print(line)
 
 fig, ax1 = plt.subplots(figsize=(8, 4.8))
+
+# More curves than the default color cycle: sample a colormap instead
+if len(labels) > 10:
+    ax1.set_prop_cycle(color=plt.cm.viridis(np.linspace(0, 1, len(labels))))
 
 for label, f, nh in zip(labels, fracs, nhalo):
     line, = ax1.step(centers, f, where='mid', label=label)

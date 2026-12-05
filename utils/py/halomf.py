@@ -4,6 +4,7 @@ import matplotlib.pyplot as plt
 from matplotlib.ticker import MultipleLocator
 from plot_backend import set_backend
 import argparse
+import os
 import ramses as ram
 
 parser = argparse.ArgumentParser(description="Compare the halo mass functions of several runs and outputs from the clump catalogs")
@@ -48,9 +49,13 @@ mparts = []
 redshifts = []
 for nout, path in runs:
     print("Reading output number ",nout," in ",path)
-    i=ram.rd_info(nout,path=path+"/")
+    try:
+        i=ram.rd_info(nout,path=path+"/")
+        c=ram.rd_clump(nout,path=path+"/")
+    except FileNotFoundError as e:
+        print("%s not found." % os.path.normpath(e.filename))
+        exit()
     redshifts.append(1/i.aexp - 1)
-    c=ram.rd_clump(nout,path=path+"/")
     unit_m = i.unit_d * i.unit_l**3 / 2e33
     # Halos are central clumps (index = parent = halo), mass = mpatch
     halo = (c.index == c.parent) & (c.index == c.halo) & (c.npart >= npart_min) & (c.mpatch > 0)
@@ -61,14 +66,15 @@ for nout, path in runs:
     mparts.append((1 - i.omega_b/i.omega_m) * i.boxlen**3 / 2**(3*i.levelmin) * unit_m)
 
 # Default labels: run path, redshift, or both
+names = [os.path.basename(os.path.normpath(path)) for nout, path in runs]
 if args.labels:
     labels = args.labels
 elif len(nouts) == 1:
-    labels = [path for nout, path in runs]
+    labels = names
 elif len(args.paths) == 1:
     labels = ["z=%.2f" % z for z in redshifts]
 else:
-    labels = ["%s z=%.2f" % (path, z) for (nout, path), z in zip(runs, redshifts)]
+    labels = ["%s z=%.2f" % (name, z) for name, z in zip(names, redshifts)]
 
 # Common logarithmic bins
 lmin = np.floor(np.log10(min([np.min(m) for m in masses]))*nbin)/nbin
@@ -97,6 +103,10 @@ for ib in range(len(centers)):
     print(line)
 
 fig, ax1 = plt.subplots(figsize=(8, 4.8))
+
+# More curves than the default color cycle: sample a colormap instead
+if len(labels) > 10:
+    ax1.set_prop_cycle(color=plt.cm.viridis(np.linspace(0, 1, len(labels))))
 
 for label, h, vol, mp in zip(labels, hists, vols, mparts):
     # Differential mass function per unit comoving volume
