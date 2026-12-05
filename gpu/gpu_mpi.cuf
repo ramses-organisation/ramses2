@@ -35,6 +35,10 @@ module gpu_mpi
   integer, device, allocatable :: isend(:), irecv(:)
   real(dp), device, allocatable :: sbuf(:), rbuf(:)
   real(dp), pinned, allocatable :: sbuf_h(:), rbuf_h(:)
+#if defined(MHD) && !defined(PAPER)
+  public :: gpu_uct_setup, uct_exports, uct_pack_kernel, gpu_uct_exchange, uct_import_kernel
+  integer, device, allocatable :: uct_exports(:), export_end(:), send_order(:), recv_index(:)
+#endif
 #endif
 
 contains
@@ -597,6 +601,76 @@ contains
     a(i,idx(i0+k+1)) = nint(buf(k*twotondim+i))
   end subroutine scatter_int_kernel
 
+#if defined(MHD) && !defined(PAPER)
+  subroutine gpu_uct_setup(ilevel, first_copy, stride)
+    integer, intent(in) :: ilevel, first_copy, stride
+    integer, allocatable :: subgrid(:), order(:), ends(:), inverse(:)
+    integer :: ns, nr, i, ne, st
+
+    ns = soff(ncpu,ilevel)
+    nr = roff(ncpu,ilevel)
+    if (int(max(ns,nr),8)*stride > huge(ns)) call halo_abort('UCT halo exceeds MPI integer offset range')
+    allocate(subgrid(ns), order(ns), ends(0:ns), inverse(nr), stat=st)
+    if (st /= 0) call halo_abort('Cannot allocate UCT boundary lists')
+    do i = 1, nr
+       inverse(hrecv(i)-first_copy+1) = i
+    end do
+    do i = 1, ns
+       order(i) = i
+       subgrid(i) = (hsend(i)-1)/nsubgrid**ndim+1
+    end do
+    call quick_sort_int_int(subgrid, order, ns)
+    ne = 0
+    ends(0) = 0
+    do i = 1, ns
+       if (i < ns) then
+          if (subgrid(i) == subgrid(i+1)) cycle
+       endif
+       ne = ne+1
+       ends(ne) = i
+       subgrid(ne) = subgrid(i)
+    end do
+    if (allocated(uct_exports)) deallocate(uct_exports, export_end, send_order, recv_index)
+    allocate(uct_exports(ne), export_end(0:ne), send_order(ns), recv_index(nr), stat=st)
+    if (st /= 0) call halo_abort('Cannot allocate UCT device boundary lists')
+    uct_exports = subgrid(1:ne)
+    export_end = ends(0:ne)
+    send_order = order
+    recv_index = inverse
+    call grow_buffers(max(ns,nr)*stride)
+  end subroutine gpu_uct_setup
+
+  attributes(global) subroutine uct_pack_kernel(products, stride, first)
+    integer, value :: stride, first
+    real(dp), device :: products(stride,*)
+    integer :: s, k, j, oct, i
+    s = first+blockIdx%x-1
+    do k = export_end(s-1)+1, export_end(s)
+       j = send_order(k)
+       oct = (blockIdx%x-1)*nsubgrid**ndim+mod(isend(j)-1,nsubgrid**ndim)+1
+       do i = threadIdx%x, stride, blockDim%x
+          sbuf((j-1)*stride+i) = products(i,oct)
+       end do
+    end do
+  end subroutine uct_pack_kernel
+
+  subroutine gpu_uct_exchange(ilevel, stride)
+    integer, intent(in) :: ilevel, stride
+    call exchange(ilevel, soff(:,ilevel), roff(:,ilevel), stride)
+  end subroutine gpu_uct_exchange
+
+  attributes(global) subroutine uct_import_kernel(products, stride, copies, first_copy, nreal)
+    integer, value :: stride, first_copy, nreal
+    real(dp), device :: products(stride,*)
+    integer, device :: copies(*)
+    integer :: j, i
+    j = recv_index(copies(blockIdx%x)-first_copy+1)
+    do i = threadIdx%x, stride, blockDim%x
+       products(i,nreal+blockIdx%x) = rbuf((j-1)*stride+i)
+    end do
+  end subroutine uct_import_kernel
+#endif
+
   subroutine grow_buffers(n)
     integer, intent(in) :: n
 
@@ -658,6 +732,14 @@ contains
     if (ilevel < lbound(npeer,1) .or. ilevel > ubound(npeer,1)) return
     has_halo = npeer(ilevel) > 0
   end function has_halo
+
+  subroutine halo_abort(message)
+    character(len=*), intent(in) :: message
+    integer :: ierr
+    write(*,*) 'gpu_mpi: ',message
+    flush(6)
+    call MPI_ABORT(MPI_COMM_WORLD, 1, ierr)
+  end subroutine halo_abort
 
   subroutine check_cuda(info)
     integer, intent(in) :: info
