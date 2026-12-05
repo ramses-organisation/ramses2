@@ -111,7 +111,8 @@ recursive subroutine m_amr_step(pst,ilevel,icount,done)
   !---------------------------------------
   ! Merging tree tracer particle formation
   !---------------------------------------
-  if(r%tree.and.ilevel==r%levelmin.and.mod(g%nstep_coarse, r%nstep_per_tree)==0)then
+  if(r%tree.and.ilevel==r%levelmin.and.(mod(g%nstep_coarse,r%nstep_per_tree)==0 &
+   .or.(r%foutput>0.and.(mod(g%nstep_coarse,r%foutput)==0.or.g%aexp>=r%aout(g%iout).or.g%t>=r%tout(g%iout)))))then
      call m_timer('tree - formation','start')
      call m_tree_formation(pst)
   endif
