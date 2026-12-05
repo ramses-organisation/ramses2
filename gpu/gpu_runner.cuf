@@ -231,9 +231,9 @@ module gpu_runner
   integer(kind=8), device, allocatable, dimension(:) :: hash_key_mg
   integer(kind=4), device, allocatable, dimension(:) :: hash_val_mg
 
-  !> On several ranks, the subgrids of a uniform grid: first the godunov_ninterior interior subgrids, whose
-  !> stencil holds only owned octs, then the frontier subgrids, whose stencil reads copies. The interior ones
-  !> are integrated on godunov_stream while the copies are updated.
+  !> On several ranks, the subgrids of the finest level: first the godunov_ninterior interior subgrids, whose
+  !> stencil holds only owned octs, then the frontier subgrids, whose stencil reads copies or interpolated octs.
+  !> The interior ones are integrated on godunov_stream while the copies are updated.
   integer(kind=4), device, allocatable, dimension(:) :: godunov_list
   integer(kind=4) :: godunov_ninterior = 0
   integer(kind=cuda_stream_kind) :: godunov_stream
@@ -536,7 +536,7 @@ contains
     threadsY_per_block = 16
     num_blocks = (num_octs + threadsY_per_block - 1) / threadsY_per_block
     ! Copies take their owners' values for the level step, here or in gpu_godunov
-    if (.not. godunov_overlap(sim)) call gpu_update_copies(sim, ilevel)
+    if (.not. godunov_overlap(sim, ilevel)) call gpu_update_copies(sim, ilevel)
     if (num_octs == 0) return
     call nvtxStartRange("GPU Set_unew", color=0)!green
     call set_unew_kernel<<<num_blocks, dim3(threadsX_per_block,threadsY_per_block,1)>>>(uold, unew, bold, bnew, head_idx, num_octs)
@@ -563,12 +563,14 @@ contains
   end subroutine gpu_update_copies
 
   !> @brief
-  !> On several ranks, a uniform grid updates its copies in gpu_godunov, while the interior subgrids are integrated.
-  logical function godunov_overlap(sim)
+  !> On several ranks, the finest level updates its copies in gpu_godunov, while the interior subgrids are
+  !> integrated. Coarser levels update them in gpu_set_unew, since the finer levels read them first.
+  logical function godunov_overlap(sim, ilevel)
     use ramses_commons, only: ramses_t
     type(ramses_t), intent(in) :: sim
+    integer, intent(in) :: ilevel
 
-    godunov_overlap = sim%g%ncpu > 1 .and. sim%r%nlevelmax == sim%r%levelmin .and. .not. sim%r%static_gas
+    godunov_overlap = sim%g%ncpu > 1 .and. ilevel == sim%r%nlevelmax .and. .not. sim%r%static_gas
   end function godunov_overlap
 
   !> @brief
@@ -1020,11 +1022,11 @@ contains
     num_subgrids = sim%m%noct(ilevel) / nsubgridtondim
     num_blocks = num_subgrids
 
-    ! Stencil values must be current before any subgrid reads them. On a uniform grid on several ranks,
-    ! the interior subgrids are integrated while the copies are updated, and the frontier subgrids after it.
-    call gpu_refresh_cache(sim, ilevel)
+    ! Stencil values must be current before any subgrid reads them. With the overlap, the copies and
+    ! interpolated octs are updated while the interior subgrids, which read neither, are integrated.
+    overlap = godunov_overlap(sim, ilevel)
+    if (.not. overlap) call gpu_refresh_cache(sim, ilevel)
     if (num_subgrids == 0) return
-    overlap = godunov_overlap(sim)
 
     call nvtxStartRange("GPU Godunov", color=0)!green
 #ifdef PAPER
@@ -1038,7 +1040,10 @@ contains
 #ifdef MHD
     if(riemann == solver_uct_hlld .or. riemann == solver_uct_llf .or. riemann == solver_uct_hll)then
        uct_riemann_d = riemann
-       if (overlap) call gpu_update_copies(sim, ilevel)
+       if (overlap) then
+          call gpu_update_copies(sim, ilevel)
+          call gpu_refresh_cache(sim, ilevel)
+       endif
        call gpu_godunov_uct()
        call nvtxEndRange()
        return
@@ -1080,6 +1085,8 @@ contains
              stream = godunov_stream
           else
              call gpu_update_copies(sim, ilevel)
+             ! Ghost interpolation can read face fields from same-level copies.
+             call gpu_refresh_cache(sim, ilevel)
              first = godunov_ninterior + 1
              n = num_subgrids - godunov_ninterior
              stream = default_stream
@@ -1465,7 +1472,7 @@ contains
 
   !> @brief
   !> Refresh interpolated octs from their parents. Copies of other ranks' octs are updated in gpu_set_unew,
-  !> or in gpu_godunov on a uniform grid.
+  !> or in gpu_godunov at the configured finest level.
   subroutine gpu_refresh_cache(sim, ilevel)
     use nvtx
     use refine_device, only: refresh_cache_octs_kernel
@@ -4137,7 +4144,7 @@ contains
 #ifdef HYDRO
           call gpu_halo_zero(ilevel, unew, nvar)
 #endif
-          if (godunov_overlap(sim)) call godunov_split(sim, head_idx, num_subgrids)
+          if (godunov_overlap(sim, ilevel)) call godunov_split(sim, head_idx, num_subgrids)
        endif
        if (ilevel > sim%r%levelmin .and. n > 0) then
           call fill_interpolated_octs<<<(n + num_threads - 1) / num_threads, num_threads>>>(grid, flag1, &
