@@ -37,22 +37,13 @@ In double precision at `NSUBGRID=4` the kernel needs 207 KB of shared memory per
 | single | 1 | 378 | 518 | 667 | 804 | 828 | 1155 |
 | single | 2 | 791 | 984 | 1482 | 2096 | 1772 | 2473 |
 
-**AMR.** Levels 7 to 9, refined on the field gradient (`err_grad_B=0.15`), with `nsubcycle=1` on every level. Levels 8 and 9 cover about 35% and 9% of the volume. Each value is the median coarse-step time over steps 41 to 80, averaged over two runs. The runs use `ngridmax=4000000` and `ncachemax=1000000`, and `ngridmax=3400000` and `ncachemax=600000` on the A100.
-
-| precision | `NSUBGRID` | A100 `hlld` | A100 `uct-hlld` | H200 `hlld` | H200 `uct-hlld` | B200 `hlld` | B200 `uct-hlld` |
-| --------- | ---------- | ----------- | --------------- | ----------- | --------------- | ----------- | --------------- |
-| double | 1 | 96 | 138 | 168 | 227 | 198 | 296 |
-| double | 2 | 156 | 214 | 215 | 409 | 268 | 461 |
-| single | 1 | 208 | 235 | 385 | 398 | 500 | 548 |
-| single | 2 | 348 | 369 | 610 | 669 | 786 | 840 |
-
 ### GPU memory ###
 
-Peak GPU memory of the 512^3 uniform runs on the H200, as sampled by `nvidia-smi`:
+Peak GPU memory of the 512^3 uniform runs on a single H200, as sampled by `nvidia-smi`:
 
 | run | double | single |
 | --- | ------ | ------ |
-| hydro, `NSUBGRID=1` | 15.1 GiB | 9.4 GiB |
+| hydro, `NSUBGRID=4` | 12.2 GiB | 7.1 GiB |
 | MHD `hlld`, `NSUBGRID=1` | 28.9 GiB | 16.3 GiB |
 | MHD `uct-hlld`, `NSUBGRID=1` | 66.6 GiB | 35.2 GiB |
 
