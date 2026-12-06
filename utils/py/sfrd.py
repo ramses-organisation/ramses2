@@ -4,6 +4,7 @@ import matplotlib.pyplot as plt
 from matplotlib.ticker import MultipleLocator
 from plot_backend import set_backend
 import argparse
+import os
 import ramses as ram
 
 parser = argparse.ArgumentParser(description="Plot the cosmic star formation rate density versus redshift")
@@ -23,14 +24,18 @@ if len(labels) != len(paths):
     exit()
 bin_size = float(args.bin) if args.bin else 0.1  # in Gyr
 
-fig, ax = plt.subplots()
+fig, ax = plt.subplots(figsize=(8, 4.8))
 
 for path, label in zip(paths, labels):
     path = path+"/"
     print("Reading output number ",nout," in ",path)
 
-    s=ram.rd_part(nout,path=path,prefix='star')
-    i=ram.rd_info(nout,path=path)
+    try:
+        s=ram.rd_part(nout,path=path,prefix='star')
+        i=ram.rd_info(nout,path=path)
+    except FileNotFoundError as e:
+        print("%s not found." % os.path.normpath(e.filename))
+        exit()
 
     if not bool(np.any(s.birth_date < 0)):
         print("sfrd.py requires a cosmological simulation")
@@ -80,7 +85,9 @@ ax.yaxis.set_major_locator(MultipleLocator(0.2))
 ax.set_xlabel('Redshift')
 ax.set_ylabel(r'log$_{10}$ SFRD [Msol/yr/Mpc$^3$]')
 if len(paths) > 1:
-    ax.legend()
+    ax.legend(fontsize='small', ncol=1 if len(labels) <= 12 else 2,
+              loc='upper left', bbox_to_anchor=(1.02, 1), borderaxespad=0)
+plt.tight_layout()
 
 if args.out:
     plt.savefig(args.out)

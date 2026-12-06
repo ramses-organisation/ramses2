@@ -4,6 +4,7 @@ import matplotlib.pyplot as plt
 from matplotlib.ticker import MultipleLocator
 from plot_backend import set_backend
 import argparse
+import os
 import ramses as ram
 
 parser = argparse.ArgumentParser(description="Compare the sink mass functions of several runs")
@@ -30,8 +31,12 @@ masses = []
 vols = []
 for path in args.paths:
     print("Reading output number ",nout," in ",path)
-    s=ram.rd_part(nout,path=path+"/",prefix='sink')
-    i=ram.rd_info(nout,path=path+"/")
+    try:
+        s=ram.rd_part(nout,path=path+"/",prefix='sink')
+        i=ram.rd_info(nout,path=path+"/")
+    except FileNotFoundError as e:
+        print("%s not found." % os.path.normpath(e.filename))
+        exit()
     unit_m = i.unit_d * i.unit_l**3 / 2e33
     masses.append(s.mass[s.mass > 0] * unit_m)
     vols.append((i.boxlen * i.unit_l / i.aexp / 3.08568e24)**3)
