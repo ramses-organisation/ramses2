@@ -446,7 +446,7 @@ end subroutine interpol_mhd_d
 #endif
 
 #ifdef MHD
-! Face B of ghost octs prolongated from the coarser level, as in make_cache_octs.
+! Face B of ghost octs prolongated from the coarser level, as in make_ghost_oct.
 attributes(global) subroutine nimhd_ghost_b_kernel(grid, uold, b, father, hash_key, hash_val, hash_size, &
      & ckey_max, key_off, box_ckey_min, box_ckey_max, periodic, head_idx, num_octs, interpol_type)
   implicit none
@@ -2226,25 +2226,18 @@ end subroutine nimhd_ghost_b_kernel
   end subroutine compute_cache_swap_table_impl
 
   ! =========================================================================
-  attributes(grid_global) subroutine make_cache_insert_ghost_octs(grid, flag1, &
-       & uold, bold, f, phi, phi_old, swap_local, prefix_sum, father, nbor, hash_key, &
+  attributes(grid_global) subroutine make_cache_insert_ghost_octs(grid, &
+       & swap_local, prefix_sum, nbor, hash_key, &
        & hash_val, hash_size, ckey_max, key_off, box_ckey_min, box_ckey_max, &
        & periodic, ngridmax, ncachemax, ifree_cache, cache_overflow, input_ind, head_idx, &
-       & num_subgrids, interpol_var, interpol_type, smallr, source)
+       & num_subgrids)
 
     use cooperative_groups
 
     implicit none
     type(oct), device :: grid(*)
-    real(kind=dp), device :: f(1:twotondim,1:ndim,*)
-    real(kind=dp), device :: phi(1:twotondim,*)
-    real(kind=dp), device :: phi_old(1:twotondim,*)
-    real(kind=dp), device :: uold(1:twotondim,1:nvar,*)
-    real(kind=dp), device :: bold(1:twotondim,1:6,*)
-    integer(kind=4), device :: flag1(1:twotondim,*)
     integer(kind=4), device :: swap_local(*)
     integer(kind=4), device :: prefix_sum(*)
-    integer(kind=4), device :: father(*)
     integer(kind=4), device :: nbor(1:subgridsize,*)
     integer(kind=4), device :: ckey_max(*)
     integer(kind=8), device :: key_off(*)
@@ -2259,9 +2252,6 @@ end subroutine nimhd_ghost_b_kernel
     integer(kind=4), intent(in), value :: input_ind
     integer(kind=4), intent(in), value :: head_idx
     integer(kind=4), intent(in), value :: num_subgrids
-    integer(kind=4), intent(in), value :: interpol_var, interpol_type
-    real(kind=dp), intent(in), value :: smallr
-    integer(kind=1), intent(in), value :: source
     integer(kind=4) :: num_octs
 
     type(grid_group) :: gg
@@ -2274,10 +2264,9 @@ end subroutine nimhd_ghost_b_kernel
     call compute_cache_swap_table_impl(swap_local, prefix_sum, head_idx, num_subgrids)
     call syncthreads(gg)
 
-    ! Make new ghost octs in cache
-    call make_cache_octs_impl(grid, flag1, uold, bold, f, phi, phi_old, swap_local, father, nbor, &
-        & hash_key, hash_val, hash_size, ckey_max, key_off, box_ckey_min, box_ckey_max, periodic, &
-        & ngridmax, ncachemax, ifree_cache, cache_overflow, num_octs, input_ind, interpol_var, interpol_type, smallr, source)
+    ! Make new cache octs, with no source yet
+    call make_cache_octs_impl(grid, swap_local, nbor, box_ckey_min, box_ckey_max, periodic, &
+        & ngridmax, ncachemax, ifree_cache, cache_overflow, num_octs, input_ind)
     call syncthreads(gg)
 
     ! Insert new octs in hash table
@@ -2294,68 +2283,36 @@ end subroutine nimhd_ghost_b_kernel
   ! =========================================================================
 
   ! =========================================================================
-  attributes(global) subroutine make_cache_octs(grid, flag1, uold, bold, f, phi, phi_old, swap_local, father, nbor, &
-       & hash_key, hash_val, hash_size, ckey_max, key_off, box_ckey_min, box_ckey_max, periodic, &
-       & ngridmax, ncachemax, ifree_cache, cache_overflow, num_octs, input_ind, interpol_var, interpol_type, smallr, source)
+  attributes(global) subroutine make_cache_octs(grid, swap_local, nbor, box_ckey_min, box_ckey_max, periodic, &
+       & ngridmax, ncachemax, ifree_cache, cache_overflow, num_octs, input_ind)
     type(oct), device :: grid(*)
-    real(kind=dp), device :: f(1:twotondim,1:ndim,*)
-    real(kind=dp), device :: phi(1:twotondim,*)
-    real(kind=dp), device :: phi_old(1:twotondim,*)
-    real(kind=dp), device :: uold(1:twotondim,1:nvar,*)
-    real(kind=dp), device :: bold(1:twotondim,1:6,*)
-    integer(kind=4), device :: flag1(1:twotondim,*)
     integer(kind=4), device :: swap_local(*)
-    integer(kind=4), device :: father(*)
     integer(kind=4), device :: nbor(1:subgridsize,*)
-    integer(kind=4), device :: ckey_max(*)
-    integer(kind=8), device :: key_off(*)
     integer(kind=4), device :: box_ckey_min(1:ndim,*)
     integer(kind=4), device :: box_ckey_max(1:ndim,*)
-    integer(kind=8), device :: hash_key(*)
-    integer(kind=4), device :: hash_val(*)
     logical, device :: periodic(1:3)
     integer(kind=4), device :: ifree_cache, cache_overflow, num_octs
-    integer(kind=4), intent(in), value :: hash_size
     integer(kind=4), intent(in), value :: ngridmax, ncachemax
     integer(kind=4), intent(in), value :: input_ind
-    integer(kind=4), intent(in), value :: interpol_var, interpol_type
-    real(kind=dp), intent(in), value :: smallr
-    integer(kind=1), intent(in), value :: source
 
-    call make_cache_octs_impl(grid, flag1, uold, bold, f, phi, phi_old, swap_local, father, nbor, &
-        & hash_key, hash_val, hash_size, ckey_max, key_off, box_ckey_min, box_ckey_max, periodic, &
-        & ngridmax, ncachemax, ifree_cache, cache_overflow, num_octs, input_ind, interpol_var, interpol_type, smallr, source)
+    call make_cache_octs_impl(grid, swap_local, nbor, box_ckey_min, box_ckey_max, periodic, &
+        & ngridmax, ncachemax, ifree_cache, cache_overflow, num_octs, input_ind)
 
   end subroutine make_cache_octs
 
   ! =========================================================================
-  attributes(device) subroutine make_cache_octs_impl(grid, flag1, uold, bold, f, phi, phi_old, swap_local, father, nbor, &
-       & hash_key, hash_val, hash_size, ckey_max, key_off, box_ckey_min, box_ckey_max, periodic, &
-       & ngridmax, ncachemax, ifree_cache, cache_overflow, num_octs, input_ind, interpol_var, interpol_type, smallr, source)
+  !> Each missing neighbor of offset input_ind gets a cache slot with its level and keys, and tag 0 (no source).
+  attributes(device) subroutine make_cache_octs_impl(grid, swap_local, nbor, box_ckey_min, box_ckey_max, periodic, &
+       & ngridmax, ncachemax, ifree_cache, cache_overflow, num_octs, input_ind)
     type(oct), device :: grid(*)
-    real(kind=dp), device :: f(1:twotondim,1:ndim,*)
-    real(kind=dp), device :: phi(1:twotondim,*)
-    real(kind=dp), device :: phi_old(1:twotondim,*)
-    real(kind=dp), device :: uold(1:twotondim,1:nvar,*)
-    real(kind=dp), device :: bold(1:twotondim,1:6,*)
-    integer(kind=4), device :: flag1(1:twotondim,*)
     integer(kind=4), device :: swap_local(*)
-    integer(kind=4), device :: father(*)
     integer(kind=4), device :: nbor(1:subgridsize,*)
-    integer(kind=4), device :: ckey_max(*)
-    integer(kind=8), device :: key_off(*)
     integer(kind=4), device :: box_ckey_min(1:ndim,*)
     integer(kind=4), device :: box_ckey_max(1:ndim,*)
-    integer(kind=8), device :: hash_key(*)
-    integer(kind=4), device :: hash_val(*)
     logical, device :: periodic(1:3)
     integer(kind=4), device :: ifree_cache, cache_overflow, num_octs
-    integer(kind=4), intent(in), value :: hash_size
     integer(kind=4), intent(in), value :: ngridmax, ncachemax
     integer(kind=4), intent(in), value :: input_ind
-    integer(kind=4), intent(in), value :: interpol_var, interpol_type
-    real(kind=dp), intent(in), value :: smallr
-    integer(kind=1), intent(in), value :: source
 
     integer(kind=8) :: hkey
     integer :: oct_idx, subgrid_idx, thread_idx, block_idx, cache_idx
@@ -2384,7 +2341,7 @@ end subroutine nimhd_ghost_b_kernel
 
     ! Get proper idx for cache grid
     cache_idx = ngridmax + ifree_cache + cache_idx
-    cache_source(cache_idx) = source
+    cache_source(cache_idx) = 0
 
     ! Update nbor index (no race condition)
     nbor(input_ind, subgrid_idx) = cache_idx
@@ -2420,12 +2377,6 @@ end subroutine nimhd_ghost_b_kernel
     ! Compute new oct Hilbert key
     hkey = hilbert_key(ckey, ilevel - 1)
     grid(cache_idx)%hkey(1) = hkey
-
-    ! A remote oct has no parent here: its owner sends its values (gpu_halo_update)
-    if (source == cache_remote) return
-    call make_ghost_oct(grid, flag1, uold, bold, f, phi, phi_old, father, &
-         & hash_key, hash_val, hash_size, ckey_max, key_off, box_ckey_min, box_ckey_max, periodic, &
-         & cache_idx, ckey, ilevel, interpol_var, interpol_type, smallr)
 
   end subroutine make_cache_octs_impl
   ! =========================================================================
@@ -2545,10 +2496,57 @@ end subroutine nimhd_ghost_b_kernel
   ! =========================================================================
 
   ! =========================================================================
-  !> The cache octs at the listed slots become interpolated octs. One thread per oct.
-  attributes(global) subroutine make_ghost_octs(grid, flag1, uold, bold, f, phi, phi_old, father, &
+  !> The cache octs at the listed slots take the source tag. One thread per oct.
+  attributes(global) subroutine tag_cache_octs(slots, n, tag)
+    integer(kind=4), device :: slots(*)
+    integer(kind=4), intent(in), value :: n
+    integer(kind=1), intent(in), value :: tag
+
+    integer :: k
+
+    k = threadIdx%x + (blockIdx%x - 1) * blockDim%x
+    if (k > n) return
+    cache_source(slots(k)) = tag
+
+  end subroutine tag_cache_octs
+  ! =========================================================================
+
+  ! =========================================================================
+  !> The n cache octs from slot first on take the source tag. One thread per oct.
+  attributes(global) subroutine tag_cache_range(first, n, tag)
+    integer(kind=4), intent(in), value :: first, n
+    integer(kind=1), intent(in), value :: tag
+
+    integer :: k
+
+    k = threadIdx%x + (blockIdx%x - 1) * blockDim%x
+    if (k > n) return
+    cache_source(first + k - 1) = tag
+
+  end subroutine tag_cache_range
+  ! =========================================================================
+
+  ! =========================================================================
+  !> Count the n cache octs from slot first on that have no source tag. One thread per oct.
+  attributes(global) subroutine count_untagged_octs(first, n, nuntagged)
+    integer(kind=4), intent(in), value :: first, n
+    integer(kind=4), device :: nuntagged
+
+    integer :: k, old
+
+    k = threadIdx%x + (blockIdx%x - 1) * blockDim%x
+    if (k > n) return
+    if (cache_source(first + k - 1) == 0) old = atomicadd(nuntagged, 1)
+
+  end subroutine count_untagged_octs
+  ! =========================================================================
+
+  ! =========================================================================
+  !> Of the n cache octs from slot first on, the interpolated ones take their parents and values.
+  !> One thread per oct.
+  attributes(global) subroutine fill_interpolated_octs(grid, flag1, uold, bold, f, phi, phi_old, father, &
        & hash_key, hash_val, hash_size, ckey_max, key_off, box_ckey_min, box_ckey_max, periodic, &
-       & slots, n, interpol_var, interpol_type, smallr)
+       & first, n, interpol_var, interpol_type, smallr)
     type(oct), device :: grid(*)
     real(kind=dp), device :: f(1:twotondim,1:ndim,*)
     real(kind=dp), device :: phi(1:twotondim,*)
@@ -2564,8 +2562,7 @@ end subroutine nimhd_ghost_b_kernel
     integer(kind=8), device :: hash_key(*)
     integer(kind=4), device :: hash_val(*)
     logical, device :: periodic(1:3)
-    integer(kind=4), device :: slots(*)
-    integer(kind=4), intent(in), value :: hash_size, n
+    integer(kind=4), intent(in), value :: hash_size, first, n
     integer(kind=4), intent(in), value :: interpol_var, interpol_type
     real(kind=dp), intent(in), value :: smallr
 
@@ -2574,14 +2571,14 @@ end subroutine nimhd_ghost_b_kernel
 
     k = threadIdx%x + (blockIdx%x - 1) * blockDim%x
     if (k > n) return
-    cache_idx = slots(k)
-    cache_source(cache_idx) = cache_interpolated
+    cache_idx = first + k - 1
+    if (cache_source(cache_idx) /= cache_interpolated) return
     ckey(1:ndim) = grid(cache_idx)%ckey(1:ndim)
     call make_ghost_oct(grid, flag1, uold, bold, f, phi, phi_old, father, &
          & hash_key, hash_val, hash_size, ckey_max, key_off, box_ckey_min, box_ckey_max, periodic, &
          & cache_idx, ckey, grid(cache_idx)%lev, interpol_var, interpol_type, smallr)
 
-  end subroutine make_ghost_octs
+  end subroutine fill_interpolated_octs
   ! =========================================================================
 
   ! =========================================================================
