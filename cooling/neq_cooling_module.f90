@@ -1136,7 +1136,7 @@ SUBROUTINE neq_evol_single_cell(r, tables, astart, aend, dasura, &
      call update_coolrates_tables(r, tables, aexp, 1d7 * h / Mpc2cm      &
          * HsurH0(1d0/dble(aexp)-1d0, omega0, omegaL, 1.0d0-omega0-omegaL))! Update Compton heating
 
-     daexp = dasura*aexp
+     daexp = min(dasura*aexp, aend-aexp)
      dt_cool = daexp                                                     &
              / (aexp * 1d7 * h / Mpc2cm)                               &
              / HsurH0(1.0/dble(aexp)-1.,omega0,omegaL,1.-omega0-omegaL)
@@ -1152,7 +1152,7 @@ SUBROUTINE neq_evol_single_cell(r, tables, astart, aend, dasura, &
      aexp = aexp + daexp
      if (if_write_result) write(*,'(4(1pe10.3))')aexp,nH(1),T2_com*mu/aexp**2,n_spec(1)/nH(1)
   end do
-  T2end = T2(1)/(aexp-daexp)**2
+  T2end = T2(1)/aexp**2
   xend(1:nion) = xion(1:nion,1)
   ne = (n_spec(3)+(n_spec(5)+2.*n_spec(6))*0.25*r%Y_He/r%X_H)
 
