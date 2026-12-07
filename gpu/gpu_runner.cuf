@@ -238,7 +238,7 @@ module gpu_runner
   !> are integrated on godunov_stream while the copies are updated.
   integer(kind=4), device, allocatable, dimension(:) :: godunov_list
   integer(kind=4) :: godunov_ninterior = 0
-  integer(kind=cuda_stream_kind) :: godunov_stream
+  integer(kind=cuda_stream_kind) :: godunov_stream = 0
   type(cudaEvent) :: godunov_ready, godunov_done
   !> List argument of a launch over a whole level, which does not read it.
   integer(kind=4), device :: no_list(1)
@@ -1214,6 +1214,7 @@ contains
       endif
       call check_smem(istat, update_bytes)
 
+      stream = default_stream
 #ifndef WITHOUTMPI
       if (sim%g%ncpu > 1) then
          ! Peers need these faces for their chunks, and ranks can have different chunk counts.
@@ -1229,7 +1230,8 @@ contains
             call GPU_Error_Check(__FILE__, __LINE__)
             call gpu_uct_pack(uct_products, stride, first, n)
          end do
-         call gpu_uct_exchange(ilevel, stride)
+         call init_godunov_stream(sim)
+         stream = godunov_stream
       endif
 #endif
       done = 0
@@ -1275,12 +1277,20 @@ contains
          chunk%nface = chunk%count + counts(1)
          if (int(chunk%nface,8)*nsubgridtondim+counts(2) > capacity) error stop 'UCT face buffer capacity exceeded'
          uct_chunk = chunk
-         call uct_face_kernel<<<chunk%nface, uct_face_threads, face_bytes>>>(grid, uold, bold, f, nbor, &
+         ! Solve the first chunk's faces while peer products arrive. The default stream waits
+         ! for those faces before importing products and updating the chunk.
+         if (stream /= default_stream) call follow(stream, default_stream, godunov_ready)
+         call uct_face_kernel<<<chunk%nface, uct_face_threads, face_bytes, stream>>>(grid, uold, bold, f, nbor, &
               & uct_products, uct_halo, gamma, gamma_rad, smallr, smallc2, dt, dx, smax_cap, slope, slope_mag, &
               & induction, constant_gravity)
          call GPU_Error_Check(__FILE__, __LINE__)
 #ifndef WITHOUTMPI
          if (sim%g%ncpu > 1) then
+            if (stream /= default_stream) then
+               call gpu_uct_exchange(ilevel, stride)
+               call follow(default_stream, stream, godunov_done)
+               stream = default_stream
+            endif
             call gpu_uct_import(uct_products, stride, uct_copy_list, chunk%first_ghost, &
                  & chunk%nface*nsubgridtondim, counts(2))
          endif
@@ -1337,30 +1347,37 @@ contains
 
   end subroutine gpu_godunov
 
+  subroutine init_godunov_stream(sim)
+    use mdl_module, only: mdl_abort
+    use ramses_commons, only: ramses_t
+    type(ramses_t), intent(in) :: sim
+    integer :: istat
+
+    if (godunov_stream == 0) then
+       istat = cudaStreamCreateWithFlags(godunov_stream, cudaStreamNonBlocking)
+       if (istat == cudaSuccess) istat = cudaEventCreateWithFlags(godunov_ready, cudaEventDisableTiming)
+       if (istat == cudaSuccess) istat = cudaEventCreateWithFlags(godunov_done, cudaEventDisableTiming)
+       if (istat /= cudaSuccess) then
+          write(*,*)'Cannot create the Godunov stream or events: ',cudaGetErrorString(istat)
+          call mdl_abort(sim%mdl)
+       endif
+    endif
+  end subroutine init_godunov_stream
+
   !> @brief
   !> On several ranks, list the interior subgrids of a level first, then its frontier subgrids.
   subroutine godunov_split(sim, head_idx, num_subgrids)
     use refine_device, only: init_prefix_sum_interior, compute_interior_list
     use cub_inclusive_scan_mod
     use iso_c_binding, only: c_loc
-    use mdl_module, only: mdl_abort
     use ramses_commons, only: ramses_t
     type(ramses_t), intent(in) :: sim
     integer(kind=4), intent(in) :: head_idx, num_subgrids
     integer(kind=4) :: head, n
-    integer :: num_threads, num_blocks, istat
+    integer :: num_threads, num_blocks
 
-    if (allocated(godunov_list)) then
-       deallocate(godunov_list)
-    else
-       istat = cudaStreamCreateWithFlags(godunov_stream, cudaStreamNonBlocking)
-       if (istat == cudaSuccess) istat = cudaEventCreateWithFlags(godunov_ready, cudaEventDisableTiming)
-       if (istat == cudaSuccess) istat = cudaEventCreateWithFlags(godunov_done, cudaEventDisableTiming)
-       if (istat /= cudaSuccess) then
-          write(*,*)'godunov_split: cannot create the stream of the interior subgrids: ',cudaGetErrorString(istat)
-          call mdl_abort(sim%mdl)
-       endif
-    endif
+    if (allocated(godunov_list)) deallocate(godunov_list)
+    call init_godunov_stream(sim)
     allocate(godunov_list(1:max(num_subgrids,1)))
     godunov_ninterior = 0
     if (num_subgrids == 0) return
