@@ -64,7 +64,7 @@ SUBROUTINE neq_set_model(r, tables, h, omegab, omega0, omegaL, astart_sim, T2_si
      STOP
   endif
   aend=astart_sim
-  dasura=0.02d0
+  dasura=0.002d0
   Ha = 1d7 * h / Mpc2cm                                          &
        * HsurH0(1d0/astart-1d0, omega0, omegaL, 1d0-omega0-omegaL)
 
