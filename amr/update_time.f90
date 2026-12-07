@@ -203,7 +203,7 @@ subroutine m_update_time(pst,ilevel,done)
         write(*,'(a)')c_dim()//trim(line)//c_reset()
      end if
   end if
-888 format(' Fine step= ',i0,' t=',1pe12.5,' dt=',1pe10.3,' a=',1pe10.3,' mem=',0pF0.1,'% ',0pF0.1,'% ',0pF0.1,'%')
+888 format(' Fine step= ',i0,' t=',1pe12.5,' dt=',1pe10.3,' a=',1pe12.5,' mem=',0pF0.1,'% ',0pF0.1,'% ',0pF0.1,'%')
 
   !------------------------
   ! Update time variables

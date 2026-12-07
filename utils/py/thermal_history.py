@@ -3,6 +3,8 @@
 Thermal history of a uniform universe (namelist/thermal_history.nml),
 read from the log file of a serial 1D run, where each output is printed
 as a table of cells (lev x d u P [xHII xHeII xHeIII]) instead of files.
+The aexp of each output is taken from the first "Fine step" line after its
+table (printed by update_time for the step that starts at the output).
 
 T/mu = P/d * scale_T2(aexp), with scale_T2 = mH/kB * scale_v**2 and
 scale_v = 1e7 * boxlen_ini / aexp [cm/s] (cosmological code units).
@@ -31,22 +33,20 @@ def read_log(filename, X=0.76, Y=0.24):
     with open(filename) as f:
         lines = f.readlines()
     aexp, T2, T, xH = [], [], [], []
-    a = None
     boxlen = None
+    pending = None  # cell columns of the last output, waiting for its aexp
     k = 0
     while k < len(lines):
         line = lines[k]
-        if line.startswith(" aexp=") and a is None:
-            a = float(re.search(r"aexp=\s*(\S+)", line).group(1))
-        elif line.startswith(" box size="):
+        if line.startswith(" box size="):
             boxlen = float(re.search(r"=\s*(\S+)", line).group(1))
-        elif line.startswith(" Fine step="):
+        elif line.startswith(" Fine step=") and pending is not None:
+            # The output table is printed at the start of a coarse step, before
+            # update_time; the Fine step line that follows it gives the aexp of
+            # the data (the one before it is from the previous step).
             a = float(re.search(r" a=\s*(\S+)", line).group(1))
-        elif line.startswith(" Output ") and line.strip().endswith("cells"):
-            ncell = int(line.split()[1])
-            head = lines[k + 1].split()
-            rows = np.array([l.split() for l in lines[k + 2:k + 2 + ncell]], dtype=float)
-            col = {name: rows[:, i] for i, name in enumerate(head)}
+            col = pending
+            pending = None
             scale_T2 = mH / kB * (1e7 * boxlen / a) ** 2
             t2 = np.mean(col["P"] / col["d"]) * scale_T2
             aexp.append(a)
@@ -58,6 +58,11 @@ def read_log(filename, X=0.76, Y=0.24):
                 mu = 1.0 / (X * (1 + xh) + Y / 4 * (1 + xhe1 + 2 * xhe2))
                 T.append(t2 * mu)
                 xH.append(xh)
+        elif line.startswith(" Output ") and line.strip().endswith("cells"):
+            ncell = int(line.split()[1])
+            head = lines[k + 1].split()
+            rows = np.array([l.split() for l in lines[k + 2:k + 2 + ncell]], dtype=float)
+            pending = {name: rows[:, i] for i, name in enumerate(head)}
             k += 2 + ncell
             continue
         k += 1
