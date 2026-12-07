@@ -656,7 +656,7 @@ subroutine m_clean_abort(pst)
 #ifndef WITHOUTMPI
   call MPI_FINALIZE(info)
 #endif
-  stop
+  stop 1
 
 end subroutine m_clean_abort
 end module clean_stop_module
