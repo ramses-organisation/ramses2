@@ -112,6 +112,8 @@ module gpu_runner
   real(kind=dp), device, allocatable, dimension(:,:,:) :: uct_products
   !> Subgrids of an AMR level with a ghost oct in their stencil
   integer(kind=4), device, allocatable, dimension(:) :: uct_ghost_list
+  !> On several ranks, the copy octs of the current chunk, in the order of their slots
+  integer(kind=4), device, allocatable, dimension(:) :: uct_copy_list
   integer(kind=4), device :: uct_ghost_count
   !> Slot map and real halo owners for a chunk. The halo array also holds group costs during packing.
   integer(kind=4), device, allocatable :: uct_slot(:), uct_halo(:)
@@ -562,6 +564,14 @@ contains
 #endif
   end subroutine gpu_update_copies
 
+#if defined(MHD) && !defined(PAPER)
+  logical function uses_uct(riemann)
+    use hydro_parameters, only: solver_uct_hlld, solver_uct_llf, solver_uct_hll
+    integer, intent(in) :: riemann
+    uses_uct = riemann == solver_uct_hlld .or. riemann == solver_uct_llf .or. riemann == solver_uct_hll
+  end function uses_uct
+#endif
+
   !> @brief
   !> On several ranks, a uniform grid updates its copies in gpu_godunov, while the interior subgrids are integrated.
   logical function godunov_overlap(sim)
@@ -569,6 +579,9 @@ contains
     type(ramses_t), intent(in) :: sim
 
     godunov_overlap = sim%g%ncpu > 1 .and. sim%r%nlevelmax == sim%r%levelmin .and. .not. sim%r%static_gas
+#if defined(MHD) && !defined(PAPER)
+    if (uses_uct(sim%r%riemann)) godunov_overlap = .false.
+#endif
   end function godunov_overlap
 
   !> @brief
@@ -953,7 +966,9 @@ contains
          & uct_product_fields
     use hydro_device, only: uct_riemann_d
     use hydro_device, only: uct_chunk_t, uct_chunk, uct_chunk_halo_kernel, uct_chunk_cost_kernel
-    use hydro_parameters, only: solver_uct_hlld, solver_uct_llf, solver_uct_hll
+#ifndef WITHOUTMPI
+    use gpu_mpi, only: uct_exports, gpu_uct_pack, gpu_uct_exchange, gpu_uct_import
+#endif
 #endif
 #else
 #ifndef PAPER
@@ -1036,9 +1051,8 @@ contains
     call GPU_Error_Check(__FILE__, __LINE__)
 #else
 #ifdef MHD
-    if(riemann == solver_uct_hlld .or. riemann == solver_uct_llf .or. riemann == solver_uct_hll)then
+    if(uses_uct(riemann))then
        uct_riemann_d = riemann
-       if (overlap) call gpu_update_copies(sim, ilevel)
        call gpu_godunov_uct()
        call nvtxEndRange()
        return
@@ -1145,12 +1159,13 @@ contains
     end subroutine follow
 #ifdef MHD
 
-    ! The owner solves its low faces. Faces owned by ghost octs are solved by their readers.
+    ! The owner solves its low faces. Only interpolated ghosts use reader-side face solves.
     subroutine gpu_godunov_uct()
       type(uct_chunk_t) :: chunk
       integer, parameter :: max_octs_per_subgrid = nsubgridtondim*(1+subgridsize-nsubgridtondim)
       integer :: ncache, nslots, capacity, max_count, done, num_ghost, counts(3)
-      integer :: group_size, ngroups, group, accepted, group_end
+      integer :: group_size, ngroups, group, accepted, group_end, list_size
+      integer, parameter :: stride = twotondim*3*uct_product_fields
       integer, allocatable :: cost(:)
       integer(kind=8) :: used
       integer :: face_bytes, ghost_bytes, update_bytes, cache_threads, cache_blocks
@@ -1171,6 +1186,9 @@ contains
          uct_products = 0.0_dp
          allocate(uct_halo(capacity/nsubgridtondim), uct_ghost_list(capacity/nsubgridtondim), stat=istat)
          call check_uct_allocation(istat, 'halo and ghost lists', 8_8*(capacity/nsubgridtondim))
+         list_size = merge(sim%m%ncachemax, 1, sim%g%ncpu > 1)
+         allocate(uct_copy_list(list_size), stat=istat)
+         call check_uct_allocation(istat, 'copy list', 4_8*list_size)
          nslots = size(nbor,2) + sim%m%ncachemax
          allocate(uct_slot(nslots), stat=istat)
          call check_uct_allocation(istat, 'slot map', 4_8*nslots)
@@ -1183,7 +1201,7 @@ contains
       face_bytes = storage_size(uct_face_smem_probe)/8
       istat = cudaFuncSetAttribute(uct_face_kernel, cudaFuncAttributeMaxDynamicSharedMemorySize, face_bytes)
       call check_smem(istat, face_bytes)
-      if (ncache > 0) then
+      if (ncache > 0 .and. sim%g%ncpu == 1) then
          ghost_bytes = storage_size(uct_ghost_smem_probe)/8
          istat = cudaFuncSetAttribute(uct_ghost_face_kernel, cudaFuncAttributeMaxDynamicSharedMemorySize, ghost_bytes)
          call check_smem(istat, ghost_bytes)
@@ -1196,6 +1214,24 @@ contains
       endif
       call check_smem(istat, update_bytes)
 
+#ifndef WITHOUTMPI
+      if (sim%g%ncpu > 1) then
+         ! Peers need these faces for their chunks, and ranks can have different chunk counts.
+         chunk%first = head_idx
+         chunk%count = 0
+         chunk%nface = 0
+         uct_chunk = chunk
+         do first = 1, size(uct_exports), max_count
+            n = min(max_count, size(uct_exports)-first+1)
+            call uct_face_kernel<<<n, uct_face_threads, face_bytes>>>(grid, uold, bold, f, nbor, &
+                 & uct_products, uct_exports(first), gamma, gamma_rad, smallr, smallc2, dt, dx, smax_cap, &
+                 & slope, slope_mag, induction, constant_gravity)
+            call GPU_Error_Check(__FILE__, __LINE__)
+            call gpu_uct_pack(uct_products, stride, first, n)
+         end do
+         call gpu_uct_exchange(ilevel, stride)
+      endif
+#endif
       done = 0
       do while (done < num_subgrids)
          chunk%first = head_idx + done
@@ -1228,7 +1264,8 @@ contains
          uct_slot(1:nslots) = 0
          uct_halo_counts = 0
          uct_chunk = chunk
-         call uct_chunk_halo_kernel<<<chunk%count, subgridsize>>>(nbor, uct_slot, uct_halo, uct_halo_counts)
+         call uct_chunk_halo_kernel<<<chunk%count, subgridsize>>>(nbor, uct_slot, uct_halo, uct_halo_counts, &
+              & uct_copy_list, sim%g%ncpu > 1)
          call GPU_Error_Check(__FILE__, __LINE__)
          counts = uct_halo_counts
          if (counts(3) /= 0) then
@@ -1242,7 +1279,13 @@ contains
               & uct_products, uct_halo, gamma, gamma_rad, smallr, smallc2, dt, dx, smax_cap, slope, slope_mag, &
               & induction, constant_gravity)
          call GPU_Error_Check(__FILE__, __LINE__)
-         if (ncache > 0) then
+#ifndef WITHOUTMPI
+         if (sim%g%ncpu > 1) then
+            call gpu_uct_import(uct_products, stride, uct_copy_list, chunk%first_ghost, &
+                 & chunk%nface*nsubgridtondim, counts(2))
+         endif
+#endif
+         if (ncache > 0 .and. sim%g%ncpu == 1) then
             uct_ghost_count = 0
             call uct_ghost_list_kernel<<<1+(chunk%count-1)/128, 128>>>(nbor, uct_ghost_list, uct_ghost_count)
             call GPU_Error_Check(__FILE__, __LINE__)
@@ -4002,6 +4045,10 @@ contains
     use nvtx
     use refine_device
     use gpu_mpi, only: gpu_halo_build, gpu_halo_refined, gpu_halo_zero
+#if defined(MHD) && !defined(PAPER) && !defined(WITHOUTMPI)
+    use gpu_mpi, only: gpu_uct_setup
+    use hydro_device, only: uct_product_fields
+#endif
     use mdl_module, only: mdl_abort
     use ramses_commons, only: ramses_t
     use cub_inclusive_scan_mod
@@ -4136,6 +4183,11 @@ contains
           call gpu_update_copies(sim, ilevel)
 #ifdef HYDRO
           call gpu_halo_zero(ilevel, unew, nvar)
+#endif
+#if defined(MHD) && !defined(PAPER) && !defined(WITHOUTMPI)
+          if (uses_uct(sim%r%riemann)) then
+             call gpu_uct_setup(sim, ilevel, first, twotondim*3*uct_product_fields)
+          endif
 #endif
           if (godunov_overlap(sim)) call godunov_split(sim, head_idx, num_subgrids)
        endif

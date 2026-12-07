@@ -36,6 +36,10 @@ module gpu_mpi
   integer, device, allocatable :: isend(:), irecv(:)
   real(dp), device, allocatable :: sbuf(:), rbuf(:)
   real(dp), pinned, allocatable :: sbuf_h(:), rbuf_h(:)
+#if defined(MHD) && !defined(PAPER)
+  public :: gpu_uct_setup, uct_exports, gpu_uct_pack, gpu_uct_exchange, gpu_uct_import
+  integer, device, allocatable :: uct_exports(:), export_end(:), send_order(:), recv_index(:)
+#endif
 #endif
 
 contains
@@ -613,6 +617,101 @@ contains
     i = t-k*twotondim+1
     a(i,idx(i0+k+1)) = nint(buf(k*twotondim+i))
   end subroutine scatter_int_kernel
+
+#if defined(MHD) && !defined(PAPER)
+  subroutine gpu_uct_setup(sim, ilevel, first_copy, stride)
+    type(ramses_t), intent(in) :: sim
+    integer, intent(in) :: ilevel, first_copy, stride
+    integer, allocatable :: subgrid(:), order(:), ends(:), inverse(:)
+    integer :: ns, nr, i, ne
+
+    ns = soff(ncpu,ilevel)
+    nr = roff(ncpu,ilevel)
+    if (int(max(ns,nr),8)*stride > huge(ns)) then
+       write(*,*) 'gpu_uct_setup: the UCT halo exceeds the MPI integer range'
+       call mdl_abort(sim%mdl)
+    endif
+    allocate(subgrid(ns), order(ns), ends(0:ns), inverse(nr))
+    do i = 1, nr
+       inverse(hrecv(i)-first_copy+1) = i
+    end do
+    do i = 1, ns
+       order(i) = i
+       subgrid(i) = (hsend(i)-1)/nsubgrid**ndim+1
+    end do
+    call quick_sort_int_int(subgrid, order, ns)
+    ne = 0
+    ends(0) = 0
+    do i = 1, ns
+       if (i < ns) then
+          if (subgrid(i) == subgrid(i+1)) cycle
+       endif
+       ne = ne+1
+       ends(ne) = i
+       subgrid(ne) = subgrid(i)
+    end do
+    if (allocated(uct_exports)) deallocate(uct_exports, export_end, send_order, recv_index)
+    allocate(uct_exports(ne), export_end(0:ne), send_order(ns), recv_index(nr))
+    uct_exports = subgrid(1:ne)
+    export_end = ends(0:ne)
+    send_order = order
+    recv_index = inverse
+    call grow_buffers(max(ns,nr)*stride)
+  end subroutine gpu_uct_setup
+
+  ! Pack the records of the export subgrids first to first+n-1, whose faces are in products.
+  subroutine gpu_uct_pack(products, stride, first, n)
+    integer, intent(in) :: stride, first, n
+    real(dp), device :: products(*)
+
+    call uct_pack_kernel<<<n,128>>>(products, stride, first, export_end, send_order, isend, sbuf)
+    call check_cuda(cudaGetLastError())
+  end subroutine gpu_uct_pack
+
+  attributes(global) subroutine uct_pack_kernel(products, stride, first, ends, order, idx, buf)
+    integer, value :: stride, first
+    real(dp), device :: products(stride,*), buf(*)
+    integer, device :: ends(0:*), order(*), idx(*)
+    integer :: s, k, j, oct, i
+
+    s = first+blockIdx%x-1
+    do k = ends(s-1)+1, ends(s)
+       j = order(k)
+       oct = (blockIdx%x-1)*nsubgrid**ndim+mod(idx(j)-1,nsubgrid**ndim)+1
+       do i = threadIdx%x, stride, blockDim%x
+          buf((j-1)*stride+i) = products(i,oct)
+       end do
+    end do
+  end subroutine uct_pack_kernel
+
+  subroutine gpu_uct_exchange(ilevel, stride)
+    integer, intent(in) :: ilevel, stride
+    call exchange(ilevel, soff(:,ilevel), roff(:,ilevel), stride)
+  end subroutine gpu_uct_exchange
+
+  ! Put the received records of a chunk's n copy octs after its nreal product octs, in slot order.
+  subroutine gpu_uct_import(products, stride, copies, first_copy, nreal, n)
+    integer, intent(in) :: stride, first_copy, nreal, n
+    real(dp), device :: products(*)
+    integer, device :: copies(*)
+
+    if (n == 0) return
+    call uct_import_kernel<<<n,128>>>(products, stride, copies, first_copy, nreal, recv_index, rbuf)
+    call check_cuda(cudaGetLastError())
+  end subroutine gpu_uct_import
+
+  attributes(global) subroutine uct_import_kernel(products, stride, copies, first_copy, nreal, record, buf)
+    integer, value :: stride, first_copy, nreal
+    real(dp), device :: products(stride,*), buf(*)
+    integer, device :: copies(*), record(*)
+    integer :: j, i
+
+    j = record(copies(blockIdx%x)-first_copy+1)
+    do i = threadIdx%x, stride, blockDim%x
+       products(i,nreal+blockIdx%x) = buf((j-1)*stride+i)
+    end do
+  end subroutine uct_import_kernel
+#endif
 
   subroutine grow_buffers(n)
     integer, intent(in) :: n

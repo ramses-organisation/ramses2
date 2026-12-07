@@ -8699,8 +8699,10 @@ contains
   end subroutine uct_chunk_cost_kernel
 
   ! Assign each distinct halo owner one slot.
-  attributes(global) subroutine uct_chunk_halo_kernel(nbor, slot, halo, counts)
+  attributes(global) subroutine uct_chunk_halo_kernel(nbor, slot, halo, counts, copies, list_copies)
     integer, device :: nbor(subgridsize,*), slot(*), halo(*), counts(3)
+    integer, device :: copies(*)
+    logical, value :: list_copies
     integer :: oct_idx, idx, key, n, old
     oct_idx = nbor(threadIdx%x,uct_chunk%first + (blockIdx%x-1))
     idx = oct_idx - (uct_chunk%first-1)*nsubgridtondim
@@ -8716,6 +8718,7 @@ contains
     ! gets its rank among the chunk's ghosts, counted after all real product octs (uct_load_nbor).
     if (.not. uct_real_oct(oct_idx)) then
        n = atomicadd(counts(2), 1)
+       if (list_copies) copies(n+1) = oct_idx
        idx = n+1
     else
        n = atomicadd(counts(1), 1)

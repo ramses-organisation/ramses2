@@ -1552,11 +1552,6 @@ subroutine m_read_params(pst)
      write(*,*)'Error: uct_chunk_octs must be positive'
      nml_ok=.false.
   endif
-  ! The UCT face products are not exchanged between ranks, and PAPER has no UCT kernel
-  if(riemann(1:4)=='uct-'.and.s%g%ncpu>1)then
-     write(*,*)'Error: riemann=',trim(riemann),' is supported on one MPI rank only on GPU'
-     nml_ok=.false.
-  endif
 #ifdef PAPER
   if(riemann(1:4)=='uct-')then
      write(*,*)'Error: riemann=',trim(riemann),' is not supported with PAPER'
