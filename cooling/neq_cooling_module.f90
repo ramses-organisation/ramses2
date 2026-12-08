@@ -307,7 +307,7 @@ contains
     real(kind=8):: G0, eff_peh, cdex
     real(kind=8):: fluxMag, mom_fact
 #endif
-    real(kind=8):: rho, ncr, Cpeebles, fHm, bHm
+    real(kind=8):: rho, ncr, Cpeebles, Crec, fHm, bHm
     logical:: newAtomicCons=.true.
     !-----------------------------------------------------------------------
     associate(ixHI=>r%ixHi,ixHII=>r%ixHII,ixHeII=>r%ixHeII,ixHeIII=>r%ixHeIII)
@@ -659,14 +659,17 @@ contains
         + inp_coolrates_table(tables,tables%tbl_beta_cmb_HI, TK,.false.) &
         / (8.2206d0 + 1d0 / (nN(ixHII)                                   &
         * inp_coolrates_table(tables,tables%tbl_beta_ly_red, TK,.false.))))
+    ! Fudge factor on case B recombination where C < 1, as on its photoionization
+    Crec = Cpeebles
+    if(Cpeebles < 1d0) Crec = recfast_fudge * Cpeebles
                             ! Recombination rates, C applies to case B only
     if(r%rt_otsa .or. .not. r%rt_advect) then
        alpha(ixHII) = inp_coolrates_table(tables,tables%tbl_AlphaB_HII, TK,.false.) &
-                    * Cpeebles
+                    * Crec
     else
        alpha(ixHII) = inp_coolrates_table(tables,tables%tbl_AlphaA_HII, TK,.false.) &
                     - inp_coolrates_table(tables,tables%tbl_AlphaB_HII, TK,.false.) &
-                    * (1d0 - Cpeebles)
+                    * (1d0 - Crec)
     endif
     beta(ixHII) = inp_coolrates_table(tables,tables%tbl_Beta_HI, TK,.false.) ! Coll.ion.rate
     cr = alpha(ixHII) * ne * dxion(ixHII) + 2. * de * dxH2    !HI creation
