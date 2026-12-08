@@ -69,6 +69,7 @@ recursive subroutine r_rt_neq_updates(pst, nstep_coarse, input_size)
 #else
   use neq_cooling_module, only: updateRTGroups_CoolConstants, update_metal_cooling, HsurH0, &
        & update_UV_rates
+  use constants, only: omegaR_h2
 #ifdef _CUDA
   use neq_cooling_device, only: gpu_upload_neq_tables
 #endif
@@ -97,7 +98,7 @@ recursive subroutine r_rt_neq_updates(pst, nstep_coarse, input_size)
      if(r%neq_chem .and. r%cosmo) &
         call update_coolrates_tables(r, pst%s%tables, dble(g%aexp), &
           dble(g%h0)*3.24077927d-20*HsurH0(1d0/dble(g%aexp)-1d0, &
-          dble(g%omega_m), dble(g%omega_l), 1.0d0-dble(g%omega_m)-dble(g%omega_l)))
+          dble(g%omega_m), dble(g%omega_l), omegaR_h2/(dble(g%h0)/100.d0)**2))
 #endif
 
      if(r%rt .and. r%star .and. r%rt_advect .and. r%rt_star &

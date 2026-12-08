@@ -66,7 +66,7 @@ SUBROUTINE neq_set_model(r, tables, h, omegab, omega0, omegaL, astart_sim, T2_si
   aend=astart_sim
   dasura=0.002d0
   Ha = 1d7 * h / Mpc2cm                                          &
-       * HsurH0(1d0/astart-1d0, omega0, omegaL, 1d0-omega0-omegaL)
+       * HsurH0(1d0/astart-1d0, omega0, omegaL, omegaR_h2/h**2)
 
 !  call init_UV_background
   call init_coolrates_tables(r, tables, astart, Ha)
@@ -79,7 +79,7 @@ SUBROUTINE neq_set_model(r, tables, h, omegab, omega0, omegaL, astart_sim, T2_si
 
   ! Set the a-dependent rates to astart_sim
   Ha = 1d7 * h / Mpc2cm                                          &
-       * HsurH0(1d0/astart_sim-1d0, omega0, omegaL, 1d0-omega0-omegaL)
+       * HsurH0(1d0/astart_sim-1d0, omega0, omegaL, omegaR_h2/h**2)
   call update_coolrates_tables(r, tables, astart_sim, Ha)
   T2_sim=T2end
 
@@ -1137,12 +1137,12 @@ SUBROUTINE neq_evol_single_cell(r, tables, astart, aend, dasura, &
   do while (aexp < aend)
 !     call update_UVrates(aexp)
      call update_coolrates_tables(r, tables, aexp, 1d7 * h / Mpc2cm      &
-         * HsurH0(1d0/dble(aexp)-1d0, omega0, omegaL, 1.0d0-omega0-omegaL))! Update Compton heating
+         * HsurH0(1d0/dble(aexp)-1d0, omega0, omegaL, omegaR_h2/h**2))! Update Compton heating
 
      daexp = min(dasura*aexp, aend-aexp)
      dt_cool = daexp                                                     &
              / (aexp * 1d7 * h / Mpc2cm)                               &
-             / HsurH0(1.0/dble(aexp)-1.,omega0,omegaL,1.-omega0-omegaL)
+             / HsurH0(1.0/dble(aexp)-1.,omega0,omegaL,omegaR_h2/h**2)
 
      nH(1) = nH_com/aexp**3
      T2(1) = T2(1)/aexp**2
@@ -1165,11 +1165,12 @@ end subroutine neq_evol_single_cell
 
 !XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX
 FUNCTION HsurH0(z,omega0,omegaL,OmegaR)
+  ! H(z)/H0 with matter, Lambda, radiation and the curvature that closes them
   !-------------------------------------------------------------------------
   implicit none
   real(kind=8) :: HsurH0,z,omega0,omegaL,omegaR
   !-------------------------------------------------------------------------
-  HsurH0=sqrt(Omega0*(1d0+z)**3+OmegaR*(1d0+z)**2+OmegaL)
+  HsurH0=sqrt(Omega0*(1d0+z)**3+(1d0-Omega0-OmegaL-OmegaR)*(1d0+z)**2+OmegaL+OmegaR*(1d0+z)**4)
 END FUNCTION HsurH0
 
 !=========================================================================

@@ -354,7 +354,7 @@ subroutine evol_single_cell(c,astart,aend,dasura,h,omegab,omega0,omegaL, &
   nH_com = omegab*rhoc*h**2*c%X/mH
   do while (aexp < aend)
      daexp = min(dasura*aexp, aend-aexp)
-     dt_cool=daexp/(aexp*100*h*3.2408608d-20*HsurH0(1/aexp-1d0,omega0,omegaL,1d0-omega0-omegaL))
+     dt_cool=daexp/(aexp*100*h*3.2408608d-20*HsurH0(1/aexp-1d0,omega0,omegaL,omegaR_h2/h**2))
 
      nH = nH_com/aexp**3
      T2_old = T2_com/aexp**2
@@ -1394,9 +1394,10 @@ end function heat_rad_courty
 !=======================================================================
 function HsurH0(z,omega0,omegaL,OmegaR)
 !=======================================================================
+  ! H(z)/H0 with matter, Lambda, radiation and the curvature that closes them
   implicit none
   real(kind=8) :: HsurH0,z,omega0,omegaL,omegaR
-  HsurH0=sqrt(Omega0*(1d0+z)**3+OmegaR*(1d0+z)**2+OmegaL)
+  HsurH0=sqrt(Omega0*(1d0+z)**3+(1d0-Omega0-OmegaL-OmegaR)*(1d0+z)**2+OmegaL+OmegaR*(1d0+z)**4)
 end function HsurH0
 
 !=======================================================================
