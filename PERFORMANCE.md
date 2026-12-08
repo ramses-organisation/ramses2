@@ -53,7 +53,7 @@ Peak GPU memory of the 512^3 uniform runs on a single H200, as sampled by `nvidi
 | run | double | single |
 | --- | ------ | ------ |
 | hydro, `NSUBGRID=4` | 12.2 GiB | 7.1 GiB |
-| MHD `hlld`, `NSUBGRID=1` | 28.9 GiB | 16.3 GiB |
-| MHD `uct-hlld`, `NSUBGRID=1` | 66.6 GiB | 35.2 GiB |
+| MHD `hlld`, `NSUBGRID=1` | 24.8 GiB | 13.5 GiB |
+| MHD `uct-hlld`, `NSUBGRID=1` | 26.9 GiB | 14.6 GiB |
 
 `uct-hlld` is faster because it solves each face once and keeps the results in a GPU buffer, which `hlld` does not need. The buffer holds about 2 KB per oct slot in double precision (1 KB in single) for all `ngridmax + ncachemax` slots, whether or not they are in use. If it cannot be allocated, the run stops and prints the size it needs.
