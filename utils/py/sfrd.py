@@ -42,8 +42,9 @@ for path, label in zip(paths, labels):
         exit()
 
     # Proper time in units of 1/H0 with t=0 at a=1 (same convention as friedman in init_time.f90)
+    omega_r = 1.0 - i.omega_m - i.omega_l - i.omega_k  # radiation, which omega_k closes
     a_tab = np.logspace(-4, 0, 100001)
-    dtda = 1.0 / (a_tab * np.sqrt(i.omega_m/a_tab**3 + i.omega_k/a_tab**2 + i.omega_l))
+    dtda = 1.0 / (a_tab * np.sqrt(i.omega_m/a_tab**3 + i.omega_k/a_tab**2 + i.omega_l + omega_r/a_tab**4))
     t_tab = np.concatenate(([0.0], np.cumsum(0.5*(dtda[1:]+dtda[:-1])*np.diff(a_tab))))
     t_tab = t_tab - t_tab[-1]
 

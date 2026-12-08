@@ -38,6 +38,7 @@ end subroutine r_init_time
   use update_cr_c_module, only: update_cr_vars
   use init_neq_chem_module, only: init_neq_chem
   use SED_module, only: sed_table_t, init_SED_table
+  use constants, only: omegaR_h2
   implicit none
   type(mdl_t)::mdl
   type(run_t)::r
@@ -69,7 +70,7 @@ end subroutine r_init_time
      ! Compute Friedman model look up table
      if(g%myid==1)write(*,*)'Computing Friedman model'
      call friedman(mdl,dble(g%omega_m),dble(g%omega_l),dble(g%omega_k), &
-          & 1.d-6,dble(g%aexp_ini), &
+          & omegaR_h2/(dble(g%h0)/100.d0)**2,1.d-6,dble(g%aexp_ini), &
           & g%aexp_frw,g%hexp_frw,g%tau_frw,g%t_frw,n_frw)
 
      ! Compute initial conformal time
@@ -227,6 +228,7 @@ subroutine init_cosmo(mdl,r,g)
   use amr_commons, only: run_t,global_t
   use gadgetreadfilemod
   use mdl_module
+  use constants, only: omegaR_h2
   implicit none
   type(mdl_t)::mdl
   type(run_t)::r
@@ -398,7 +400,7 @@ subroutine init_cosmo(mdl,r,g)
      write(*,'(" omega_m=",F7.3," omega_l=",F7.3," omega_b=",F7.3)')g%omega_m,g%omega_l,g%omega_b
      write(*,'(" box size=",1pe10.3," h-1 Mpc")')g%boxlen_ini
   end if
-  g%omega_k=1.d0-g%omega_l-g%omega_m
+  g%omega_k=1.d0-g%omega_l-g%omega_m-omegaR_h2/(g%h0/100.d0)**2
 
   if(r%filetype=='ascii')then
      ! Velocity scale factor used by condinit (e.g. INIT=PANCAKE), as below
@@ -448,14 +450,14 @@ subroutine init_cosmo(mdl,r,g)
 
 end subroutine init_cosmo
 !cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
-subroutine friedman(mdl,O_mat_0,O_vac_0,O_k_0,alpha,axp_min, &
+subroutine friedman(mdl,O_mat_0,O_vac_0,O_k_0,O_rad_0,alpha,axp_min, &
      & axp_out,hexp_out,tau_out,t_out,ntable)
   use amr_parameters
   use mdl_module
   implicit none
   type(mdl_t)::mdl
   integer::ntable
-  real(kind=8)::O_mat_0, O_vac_0, O_k_0
+  real(kind=8)::O_mat_0, O_vac_0, O_k_0, O_rad_0
   real(kind=8)::alpha,axp_min
   real(kind=8),dimension(0:ntable)::axp_out,hexp_out,tau_out,t_out
   ! ######################################################!
@@ -474,11 +476,11 @@ subroutine friedman(mdl,O_mat_0,O_vac_0,O_k_0,alpha,axp_min, &
   real(kind=8)::tau,t
   integer::nstep,nout,nskip
 
-  if( (O_mat_0+O_vac_0+O_k_0) .ne. 1.0D0 )then
+  if( abs(O_mat_0+O_vac_0+O_k_0+O_rad_0-1.0D0) > 1.0D-6 )then
      write(*,*)'Error: non-physical cosmological constants'
-     write(*,*)'O_mat_0,O_vac_0,O_k_0=',O_mat_0,O_vac_0,O_k_0
+     write(*,*)'O_mat_0,O_vac_0,O_k_0,O_rad_0=',O_mat_0,O_vac_0,O_k_0,O_rad_0
      write(*,*)'The sum must be equal to 1.0, but '
-     write(*,*)'O_mat_0+O_vac_0+O_k_0=',O_mat_0+O_vac_0+O_k_0
+     write(*,*)'O_mat_0+O_vac_0+O_k_0+O_rad_0=',O_mat_0+O_vac_0+O_k_0+O_rad_0
      call mdl_abort(mdl)
   end if
 
@@ -491,14 +493,14 @@ subroutine friedman(mdl,O_mat_0,O_vac_0,O_k_0,alpha,axp_min, &
   do while ( (axp_tau .ge. axp_min) .or. (axp_t .ge. axp_min) )
 
      nstep = nstep + 1
-     dtau = alpha * axp_tau / dadtau(axp_tau,O_mat_0,O_vac_0,O_k_0)
-     axp_tau_pre = axp_tau - dadtau(axp_tau,O_mat_0,O_vac_0,O_k_0)*dtau/2.d0
-     axp_tau = axp_tau - dadtau(axp_tau_pre,O_mat_0,O_vac_0,O_k_0)*dtau
+     dtau = alpha * axp_tau / dadtau(axp_tau,O_mat_0,O_vac_0,O_k_0,O_rad_0)
+     axp_tau_pre = axp_tau - dadtau(axp_tau,O_mat_0,O_vac_0,O_k_0,O_rad_0)*dtau/2.d0
+     axp_tau = axp_tau - dadtau(axp_tau_pre,O_mat_0,O_vac_0,O_k_0,O_rad_0)*dtau
      tau = tau - dtau
 
-     dt = alpha * axp_t / dadt(axp_t,O_mat_0,O_vac_0,O_k_0)
-     axp_t_pre = axp_t - dadt(axp_t,O_mat_0,O_vac_0,O_k_0)*dt/2.d0
-     axp_t = axp_t - dadt(axp_t_pre,O_mat_0,O_vac_0,O_k_0)*dt
+     dt = alpha * axp_t / dadt(axp_t,O_mat_0,O_vac_0,O_k_0,O_rad_0)
+     axp_t_pre = axp_t - dadt(axp_t,O_mat_0,O_vac_0,O_k_0,O_rad_0)*dt/2.d0
+     axp_t = axp_t - dadt(axp_t_pre,O_mat_0,O_vac_0,O_k_0,O_rad_0)*dt
      t = t - dt
 
   end do
@@ -517,19 +519,19 @@ subroutine friedman(mdl,O_mat_0,O_vac_0,O_k_0,alpha,axp_min, &
   t_out(nout)=t
   tau_out(nout)=tau
   axp_out(nout)=axp_tau
-  hexp_out(nout)=dadtau(axp_tau,O_mat_0,O_vac_0,O_k_0)/axp_tau
+  hexp_out(nout)=dadtau(axp_tau,O_mat_0,O_vac_0,O_k_0,O_rad_0)/axp_tau
 
   do while ( (axp_tau .ge. axp_min) .or. (axp_t .ge. axp_min) )
 
      nstep = nstep + 1
-     dtau = alpha * axp_tau / dadtau(axp_tau,O_mat_0,O_vac_0,O_k_0)
-     axp_tau_pre = axp_tau - dadtau(axp_tau,O_mat_0,O_vac_0,O_k_0)*dtau/2.d0
-     axp_tau = axp_tau - dadtau(axp_tau_pre,O_mat_0,O_vac_0,O_k_0)*dtau
+     dtau = alpha * axp_tau / dadtau(axp_tau,O_mat_0,O_vac_0,O_k_0,O_rad_0)
+     axp_tau_pre = axp_tau - dadtau(axp_tau,O_mat_0,O_vac_0,O_k_0,O_rad_0)*dtau/2.d0
+     axp_tau = axp_tau - dadtau(axp_tau_pre,O_mat_0,O_vac_0,O_k_0,O_rad_0)*dtau
      tau = tau - dtau
 
-     dt = alpha * axp_t / dadt(axp_t,O_mat_0,O_vac_0,O_k_0)
-     axp_t_pre = axp_t - dadt(axp_t,O_mat_0,O_vac_0,O_k_0)*dt/2.d0
-     axp_t = axp_t - dadt(axp_t_pre,O_mat_0,O_vac_0,O_k_0)*dt
+     dt = alpha * axp_t / dadt(axp_t,O_mat_0,O_vac_0,O_k_0,O_rad_0)
+     axp_t_pre = axp_t - dadt(axp_t,O_mat_0,O_vac_0,O_k_0,O_rad_0)*dt/2.d0
+     axp_t = axp_t - dadt(axp_t_pre,O_mat_0,O_vac_0,O_k_0,O_rad_0)*dt
      t = t - dt
 
      if(mod(nstep,nskip)==0)then
@@ -537,35 +539,37 @@ subroutine friedman(mdl,O_mat_0,O_vac_0,O_k_0,alpha,axp_min, &
         t_out(nout)=t
         tau_out(nout)=tau
         axp_out(nout)=axp_tau
-        hexp_out(nout)=dadtau(axp_tau,O_mat_0,O_vac_0,O_k_0)/axp_tau
+        hexp_out(nout)=dadtau(axp_tau,O_mat_0,O_vac_0,O_k_0,O_rad_0)/axp_tau
      end if
 
   end do
   t_out(ntable)=t
   tau_out(ntable)=tau
   axp_out(ntable)=axp_tau
-  hexp_out(ntable)=dadtau(axp_tau,O_mat_0,O_vac_0,O_k_0)/axp_tau
+  hexp_out(ntable)=dadtau(axp_tau,O_mat_0,O_vac_0,O_k_0,O_rad_0)/axp_tau
 
 end subroutine friedman
 !cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
-function dadtau(axp_tau,O_mat_0,O_vac_0,O_k_0)
+function dadtau(axp_tau,O_mat_0,O_vac_0,O_k_0,O_rad_0)
   use amr_parameters
-  real(kind=8)::dadtau,axp_tau,O_mat_0,O_vac_0,O_k_0
+  real(kind=8)::dadtau,axp_tau,O_mat_0,O_vac_0,O_k_0,O_rad_0
   dadtau = axp_tau*axp_tau*axp_tau *  &
        &   ( O_mat_0 + &
        &     O_vac_0 * axp_tau*axp_tau*axp_tau + &
-       &     O_k_0   * axp_tau )
+       &     O_k_0   * axp_tau + &
+       &     O_rad_0 / axp_tau )
   dadtau = sqrt(dadtau)
   return
 end function dadtau
 !cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
-function dadt(axp_t,O_mat_0,O_vac_0,O_k_0)
+function dadt(axp_t,O_mat_0,O_vac_0,O_k_0,O_rad_0)
   use amr_parameters
-  real(kind=8)::dadt,axp_t,O_mat_0,O_vac_0,O_k_0
+  real(kind=8)::dadt,axp_t,O_mat_0,O_vac_0,O_k_0,O_rad_0
   dadt   = (1.0D0/axp_t)* &
        &   ( O_mat_0 + &
        &     O_vac_0 * axp_t*axp_t*axp_t + &
-       &     O_k_0   * axp_t )
+       &     O_k_0   * axp_t + &
+       &     O_rad_0 / axp_t )
   dadt = sqrt(dadt)
   return
 end function dadt

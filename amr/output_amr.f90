@@ -452,6 +452,7 @@ subroutine input_params(mdl,r,g,filename,nfile_file,ncpu_file,levelmin_file,nlev
   use mdl_module
   use amr_parameters, only: ndim, nhilbert, flen
   use amr_commons, only: run_t, global_t
+  use constants, only: omegaR_h2
   implicit none
   type(mdl_t)::mdl
   type(run_t)::r
@@ -523,7 +524,7 @@ subroutine input_params(mdl,r,g,filename,nfile_file,ncpu_file,levelmin_file,nlev
   ! Read various constants
   read(ilun)g%const,g%mass_tot_0,g%rho_tot
   read(ilun)g%omega_m,g%omega_l,g%omega_k,g%omega_b,g%h0,g%aexp_ini,g%boxlen_ini
-  g%omega_k=1-g%omega_m-g%omega_l
+  g%omega_k=1-g%omega_m-g%omega_l-omegaR_h2/(g%h0/100.d0)**2
   read(ilun)g%aexp,g%texp,g%hexp
   read(ilun)g%aexp_old,g%epot_tot_int,g%epot_tot_old
   read(ilun)mass_sph_file
