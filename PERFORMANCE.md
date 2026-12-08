@@ -15,11 +15,11 @@ Uniform periodic 3D Sedov blast at 512^3, `slope_type=2`, with `riemann='hllc'`.
 
 | precision | `NSUBGRID` | A100 | H200 | B200 | Rubin |
 | --------- | ---------- | ---- | ---- | ---- | ----- |
-| double | 1 | 739 | 1298 | 1746 | 2050 |
-| double | 2 | 1510 | 2757 | 3578 | 4834 |
-| double | 4 | — | 3435 | 4456 | 5767 |
-| single | 1 | 1648 | 2159 | 3725 | 4054 |
-| single | 2 | 3374 | 6657 | 8040 | 12317 |
+| double | 1 | 739 | 1298 | 1746 | 2774 |
+| double | 2 | 1510 | 2757 | 3578 | 5722 |
+| double | 4 | — | 3435 | 4456 | 6970 |
+| single | 1 | 1648 | 2159 | 3725 | 4293 |
+| single | 2 | 3374 | 6657 | 8040 | 12658 |
 | single | 4 | 3341 | 7994 | 10093 | 15896 |
 
 In double precision at `NSUBGRID=4` the kernel needs 207 KB of shared memory per block, more than the A100 has.
@@ -30,12 +30,12 @@ Uniform periodic 3D Orszag-Tang vortex, `slope_type=2`, `slope_mag_type=2`, with
 
 #### `riemann='hlld'` ####
 
-| precision | `NSUBGRID` | A100 | H200 | B200 |
-| --------- | ---------- | ---- | ---- | ---- |
-| double | 1 | 138 | 266 | 310 |
-| double | 2 | 241 | 400 | 530 |
-| single | 1 | 378 | 667 | 828 |
-| single | 2 | 791 | 1482 | 1772 |
+| precision | `NSUBGRID` | A100 | H200 | B200 | Rubin |
+| --------- | ---------- | ---- | ---- | ---- | ----- |
+| double | 1 | 138 | 266 | 310 | 455 |
+| double | 2 | 241 | 400 | 530 | 826 |
+| single | 1 | 378 | 667 | 828 | 1500 |
+| single | 2 | 791 | 1482 | 1772 | 3106 |
 
 #### `riemann='uct-hlld'` ####
 
