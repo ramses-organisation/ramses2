@@ -353,7 +353,7 @@ subroutine evol_single_cell(c,astart,aend,dasura,h,omegab,omega0,omegaL, &
   T2_com = 2.726d0 / aexp * aexp**2 / c%mu_mol
   nH_com = omegab*rhoc*h**2*c%X/mH
   do while (aexp < aend)
-     daexp = dasura*aexp
+     daexp = min(dasura*aexp, aend-aexp)
      dt_cool=daexp/(aexp*100*h*3.2408608d-20*HsurH0(1/aexp-1d0,omega0,omegaL,1d0-omega0-omegaL))
 
      nH = nH_com/aexp**3
@@ -391,7 +391,7 @@ subroutine evol_single_cell(c,astart,aend,dasura,h,omegab,omega0,omegaL, &
      aexp = aexp + daexp
      if (if_write_result) write(*,'(4(1pe10.3))')aexp,nH,T2_com*mu/aexp**2,n_spec(1)/nH
   end do
-  T2end=T2
+  T2end=T2_com/aexp**2
   ne=n_spec(1)/nH
 end subroutine evol_single_cell
 !=======================================================================
