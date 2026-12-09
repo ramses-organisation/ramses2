@@ -17,12 +17,15 @@ MODULE coolrates_module
 
   private ! default
   public init_coolrates_tables, update_coolrates_tables, inp_coolrates_table, &
-       & compCoolrate, neq_cooling_t, update_rt_c
+       & compCoolrate, neq_cooling_t, update_rt_c, recfast_fudge
 
   ! Default cooling rates table parameters
   integer, parameter :: nbinT = 1001
   real(kind=8), parameter :: Tmin = 1d-2
   real(kind=8), parameter :: Tmax = 1d+9
+
+  ! Fudge factor of the hydrogen recombination from Seager et al. (1999)
+  real(kind=8), parameter :: recfast_fudge = 1.14d0
 
   type coolrates_table
      ! Cooling and interaction rates (log):
@@ -568,7 +571,7 @@ SUBROUTINE update_table_rates(r, tables, iT, aexp, Ha)
   tables%tbl_beta_ly_red%rates(iT) = (1.21567d-5)**3 / (8d0*pi) / Ha
 
   ! Ionization of excited states (eq. 6.110) with fudge factor (1.14d0) from Seager et al. (1999)
-  saha_factor = 1.14d0 * 2.4147d15*Ta**1.5d0 * exp(-39451.75d0/Ta)
+  saha_factor = recfast_fudge * 2.4147d15*Ta**1.5d0 * exp(-39451.75d0/Ta)
   tables%tbl_beta_cmb_HI%rates(iT) = tables%tbl_AlphaB_HII%rates(iT) * saha_factor
   tables%tbl_beta_cmb_HI%primes(iT) = tables%tbl_AlphaB_HII%primes(iT) * saha_factor
 

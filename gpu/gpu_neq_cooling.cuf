@@ -9,7 +9,7 @@ module neq_cooling_device
 #endif
   use oct_commons, only: oct
   use amr_commons, only: run_t
-  use coolrates_module, only: neq_cooling_t
+  use coolrates_module, only: neq_cooling_t, recfast_fudge
   use constants, only: kB, mH, eV2erg
   use cudafor
   implicit none
@@ -253,7 +253,7 @@ contains
     real(kind=8):: kSc_IR, phSc_IR, group_egy_ratio, one_over_egy_IR_erg
     real(kind=8):: one_over_C_v, dE_T
 #endif
-    real(kind=8):: ncr, prime, Cpeebles, fHm, bHm
+    real(kind=8):: ncr, prime, Cpeebles, Crec, fHm, bHm
     type(rate_index_t):: idxT              ! Table index and factors of TK
     !-----------------------------------------------------------------------
     xH2=0d0 ; dXH2=0d0 ; de=0d0
@@ -635,9 +635,12 @@ contains
         / (8.2206d0 + 1d0 / (nN(ixHII)                                   &
         * inp_coolrates_table(tables,idxT,tables%tbl_beta_ly_red%rates,  &
                & tables%tbl_beta_ly_red%primes, TK,.false.,.false.,prime))))
+    ! Fudge factor on case B recombination where C < 1, as on its photoionization
+    Crec = Cpeebles
+    if(Cpeebles < 1d0) Crec = recfast_fudge * Cpeebles
     alpha(ixHII) = inp_coolrates_table(tables,idxT,tables%tbl_AlphaB_HII%rates, &
                         & tables%tbl_AlphaB_HII%primes, TK,.false.,.false.,prime) &
-                 * Cpeebles
+                 * Crec
 #ifdef DO_RT
     ! Case A recombination with the recombination photons in the transport,
     ! Peebles C applies to the case B part only
@@ -646,7 +649,7 @@ contains
                              & tables%tbl_alphaA_HII%primes, TK,.false.,.false.,prime) &
                       - inp_coolrates_table(tables,idxT,tables%tbl_AlphaB_HII%rates, &
                              & tables%tbl_AlphaB_HII%primes, TK,.false.,.false.,prime) &
-                      * (1d0 - Cpeebles)
+                      * (1d0 - Crec)
 #endif
     beta(ixHII) = inp_coolrates_table(tables,idxT,tables%tbl_Beta_HI%rates, &
                         & tables%tbl_Beta_HI%primes, TK,.false.,.false.,prime) ! Coll.ion.rate

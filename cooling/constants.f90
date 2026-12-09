@@ -21,6 +21,7 @@ module constants
   real(kind=8),parameter ::M_sun        = 1.9891000d+33 ! Solar Mass [g]; IAU
   real(kind=8),parameter ::L_sun        = 3.8280000d+33 ! Solar Lum [erg s-1]; IAU
   real(kind=8),parameter ::rhoc         = 1.8800000d-29 ! Crit. density [g cm-3]
+  real(kind=8),parameter ::omegaR_h2    = 4.15d-5       ! Omega_r h**2 of the CMB photons and three massless neutrinos
   real(kind=8),parameter ::one_over_clight=3.335640484668562d-11 ! Save some computation
   ! Conversion factors - distance
   ! IAU 2012 convention:
