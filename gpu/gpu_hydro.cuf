@@ -1218,6 +1218,14 @@ contains
     SL = min(ul, ur) - max(cfastl, cfastr)
     SR = max(ul, ur) + max(cfastl, cfastr)
     rcl = rl*(ul - SL); rcr = rr*(SR - ur)
+
+    ! Degenerate wave fan (fast speed lost against |u|): fall back to HLL for this interface
+    if (.not. (rcl > 0.0_dp .and. rcr > 0.0_dp)) then
+       flux = hll_mhd_fluxes(left, right, gamma, gamma_rad, smallr, smallc2, smax_cap, .false.)
+       if (present(record)) record = hll_uct_record(left, right, gamma, gamma_rad, smallr, smallc2, smax_cap, solver_hll)
+       return
+    endif
+
     inv_rc = 1.0_dp/(rcr + rcl)
     ustar    = (rcr*ur    + rcl*ul    + (Ptotl - Ptotr))      *inv_rc
     Ptotstar = (rcr*Ptotl + rcl*Ptotr + rcl*rcr*(ul - ur))    *inv_rc
@@ -1599,11 +1607,19 @@ contains
     ERL = uRL*BRL - vRL*ARL
     ERR = uRR*BRR - vRR*ARR
 
+    rcLLx = rLL*(uLL - SL); rcRLx = rRL*(SR - uRL)
+    rcLRx = rLR*(uLR - SL); rcRRx = rRR*(SR - uRR)
+    rcLLy = rLL*(vLL - SB); rcLRy = rLR*(ST - vLR)
+    rcRLy = rRL*(vRL - SB); rcRRy = rRR*(ST - vRR)
+
     switch_to_llf = .false.
     rmin = min(rLL, rLR, rRL, rRR)
     pmin = min(pLL, pLR, pRL, pRR)
     if (switch_llf_dmin > 0.0_dp) switch_to_llf = rmin < switch_llf_dmin
     if (switch_llf_pmin > 0.0_dp .and. pmin < switch_llf_pmin) switch_to_llf = .true.
+    ! Degenerate wave fan (fast speed lost against |u|)
+    if (.not. (min(rcLLx, rcLRx, rcRLx, rcRRx) > 0.0_dp .and. min(rcLLy, rcLRy, rcRLy, rcRRy) > 0.0_dp)) &
+         & switch_to_llf = .true.
     if (switch_to_llf) then
        Smax = max(abs(SR), abs(ST), abs(SL), abs(SB))
        E = 0.25_dp*(ERR + ERL + ELR + ELL) &
@@ -1625,11 +1641,6 @@ contains
     PtotLR = pLR + 0.5_dp*(ALR*ALR + BLR*BLR + CLR*CLR)
     PtotRL = pRL + 0.5_dp*(ARL*ARL + BRL*BRL + CRL*CRL)
     PtotRR = pRR + 0.5_dp*(ARR*ARR + BRR*BRR + CRR*CRR)
-
-    rcLLx = rLL*(uLL - SL); rcRLx = rRL*(SR - uRL)
-    rcLRx = rLR*(uLR - SL); rcRRx = rRR*(SR - uRR)
-    rcLLy = rLL*(vLL - SB); rcLRy = rLR*(ST - vLR)
-    rcRLy = rRL*(vRL - SB); rcRRy = rRR*(ST - vRR)
 
     ustar = (rcLLx*uLL + rcLRx*uLR + rcRLx*uRL + rcRRx*uRR &
          & + (PtotLL - PtotRL + PtotLR - PtotRR))*(1.0_dp/(rcLLx + rcLRx + rcRLx + rcRRx))
