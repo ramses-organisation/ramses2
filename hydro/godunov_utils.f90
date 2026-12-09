@@ -743,6 +743,12 @@ subroutine riemann_hllc(qleft,qright,fgdnv,params)
   rcl=rl*(ul-SL)
   rcr=rr*(SR-ur)
 
+  ! Degenerate wave fan (sound speed lost against |u|): fall back to HLL
+  if(.not.(rcl>zero.and.rcr>zero))then
+     call riemann_hll(qleft,qright,fgdnv,params)
+     return
+  endif
+
   ! Compute acoustic star state
   ustar   =(rcr*ur   +rcl*ul   +  (Ptotl-Ptotr))/(rcr+rcl)
   Ptotstar=(rcr*Ptotl+rcl*Ptotr+rcl*rcr*(ul-ur))/(rcr+rcl)
@@ -1068,6 +1074,12 @@ SUBROUTINE riemann_hlld(qleft,qright,fgdnv,params)
   ! Compute lagrangian sound speed
   rcl=rl*(ul-SL)
   rcr=rr*(SR-ur)
+
+  ! Degenerate wave fan (fast speed lost against |u|): fall back to HLL
+  if(.not.(rcl>zero.and.rcr>zero))then
+     call riemann_hll_mhd(qleft,qright,fgdnv,params)
+     return
+  endif
 
   ! Compute acoustic star state
   ustar   =(rcr*ur   +rcl*ul   +  (Ptotl-Ptotr))/(rcr+rcl)
@@ -2127,10 +2139,17 @@ subroutine riemann2d_hlld(qLL,qLR,qRL,qRR,E,params)
   ERL=uRL*BRL-vRL*ARL
   ERR=uRR*BRR-vRR*ARR
 
+  rcLLx=rLL*(uLL-SL); rcRLx=rRL*(SR-uRL)
+  rcLRx=rLR*(uLR-SL); rcRRx=rRR*(SR-uRR)
+  rcLLy=rLL*(vLL-SB); rcLRy=rLR*(ST-vLR)
+  rcRLy=rRL*(vRL-SB); rcRRy=rRR*(ST-vRR)
+
   ! Switch to llf and exit
   switch_to_llf=.false.
   if(switch_llf_dmin.gt.0)switch_to_llf=rmin.lt.switch_llf_dmin
   if(switch_llf_pmin.gt.0.and.pmin.lt.switch_llf_pmin)switch_to_llf=.true.
+  ! Degenerate wave fan (fast speed lost against |u|)
+  if(.not.(min(rcLLx,rcLRx,rcRLx,rcRRx)>zero.and.min(rcLLy,rcLRy,rcRLy,rcRRy)>zero))switch_to_llf=.true.
   if(switch_to_llf)then
      E = forth*(ERR+ERL+ELR+ELL)+half*Smax*(qRR(6)-qLL(6))-half*Smax*(qRR(7)-qLL(7))
      return
@@ -2148,11 +2167,6 @@ subroutine riemann2d_hlld(qLL,qLR,qRL,qRR,E,params)
   PtotLR=pLR+half*(ALR*ALR+BLR*BLR+CLR*CLR)
   PtotRL=pRL+half*(ARL*ARL+BRL*BRL+CRL*CRL)
   PtotRR=pRR+half*(ARR*ARR+BRR*BRR+CRR*CRR)
-
-  rcLLx=rLL*(uLL-SL); rcRLx=rRL*(SR-uRL)
-  rcLRx=rLR*(uLR-SL); rcRRx=rRR*(SR-uRR)
-  rcLLy=rLL*(vLL-SB); rcLRy=rLR*(ST-vLR)
-  rcRLy=rRL*(vRL-SB); rcRRy=rRR*(ST-vRR)
 
   ustar=(rcLLx*uLL+rcLRx*uLR+rcRLx*uRL+rcRRx*uRR+(PtotLL-PtotRL+PtotLR-PtotRR))/(rcLLx+rcLRx+rcRLx+rcRRx)
   vstar=(rcLLy*vLL+rcLRy*vLR+rcRLy*vRL+rcRRy*vRR+(PtotLL-PtotLR+PtotRL-PtotRR))/(rcLLy+rcLRy+rcRLy+rcRRy)
