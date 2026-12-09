@@ -743,6 +743,12 @@ subroutine riemann_hllc(qleft,qright,fgdnv,params)
   rcl=rl*(ul-SL)
   rcr=rr*(SR-ur)
 
+  ! Degenerate wave fan (sound speed lost against |u|): fall back to HLL
+  if(.not.(rcl>zero.and.rcr>zero))then
+     call riemann_hll(qleft,qright,fgdnv,params)
+     return
+  endif
+
   ! Compute acoustic star state
   ustar   =(rcr*ur   +rcl*ul   +  (Ptotl-Ptotr))/(rcr+rcl)
   Ptotstar=(rcr*Ptotl+rcl*Ptotr+rcl*rcr*(ul-ur))/(rcr+rcl)
