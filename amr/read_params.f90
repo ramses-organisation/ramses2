@@ -1518,6 +1518,11 @@ subroutine m_read_params(pst)
      write(*,*)'Error: a non-periodic box (periodic=.false. or nbound>0) is not supported on GPU'
      nml_ok=.false.
   endif
+  ! Without cache lines a single rank makes no ghost octs at refinement boundaries
+  if(s%g%ncpu==1.and.nlevelmax>levelmin.and.ncachemax<=0.and.(hydro.or.rt.or.cr))then
+     write(*,*)'Error: AMR runs with hydro, RT or CR on a single GPU rank need ncachemax>0'
+     nml_ok=.false.
+  endif
   if(s%g%ncpu>1)then
      if(.not.hydro.or.pic.or.poisson.or.rt.or.cr.or.star.or.sink.or.trac.or.dust.or.merger_tree &
           & .or.clump_finder.or.clump_only.or.movie.or.lightcone.or.s%r%core)then
