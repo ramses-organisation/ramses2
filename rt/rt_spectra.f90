@@ -18,7 +18,7 @@
 MODULE spectrum_integrator_module
 !_________________________________________________________________________
   use amr_commons, only: run_t
-  use constants, only: c_cgs, eV2erg, hplanck
+  use constants, only: c_cgs, eV2erg, hplanck, ionEv_HII, ionEv_HeII, ionEv_HeIII
   use cross_sections_module, only: getCrosssection_rtz
   implicit none
 
@@ -80,6 +80,8 @@ FUNCTION integrateSpectrum(run, X, Y, N, e0, e1, species, ion, func)
   enddo                           !   X(i) is now the first entry .gt. la0
   ! Interpolate to value at la0
   yy(i-1) = Y(i-1) + (xx(i-1)-X(i-1))*(Y(i)-Y(i-1))/(X(i)-X(i-1))
+  ! The spectrum breaks at an ionization edge: take the nearest value inside
+  if(ionizationEdge(e1) .and. X(i-1).lt.la0 .and. X(i).lt.la1) yy(i-1) = Y(i)
   f(i-1) = func(run, xx(i-1), photonEnergy(xx(i-1),emin,emax), yy(i-1), species, ion)
   do while ( i.lt.N .and. X(i).le.la1 )              ! Now within interval
      xx(i) = X(i) ; yy(i) = Y(i)
@@ -88,6 +90,8 @@ FUNCTION integrateSpectrum(run, X, Y, N, e0, e1, species, ion, func)
   enddo                          ! i=N or X(i) is the first entry .gt. la1
   xx(i:) = la1                   !             Interpolate to value at la1
   yy(i) = Y(i-1) + (xx(i)-X(i-1))*(Y(i)-Y(i-1))/(X(i)-X(i-1))
+  ! The same at la1
+  if(ionizationEdge(e0) .and. X(i).gt.la1 .and. X(i-1).gt.la0) yy(i) = Y(i-1)
   f(i) = func(run, xx(i), photonEnergy(xx(i),emin,emax), yy(i), species, ion)
   integrateSpectrum = trapz1(xx,f,i)
   deallocate(xx) ; deallocate(yy) ; deallocate(f)
@@ -102,6 +106,17 @@ FUNCTION photonEnergy(lambda, emin, emax)
   !-------------------------------------------------------------------------
   photonEnergy = min(max(hplanck * c_cgs/(lambda*1d-8) / eV2erg, emin), emax)
 END FUNCTION photonEnergy
+
+!*************************************************************************
+FUNCTION ionizationEdge(e)
+
+  ! Whether e [eV] is the ionization energy of HI, HeI or HeII
+  !-------------------------------------------------------------------------
+  real(kind=8) :: e
+  logical :: ionizationEdge
+  !-------------------------------------------------------------------------
+  ionizationEdge = e.eq.ionEv_HII .or. e.eq.ionEv_HeII .or. e.eq.ionEv_HeIII
+END FUNCTION ionizationEdge
 
 !*************************************************************************
 ! FUNCTIONS FOR USE WITH integrateSpectrum:
