@@ -29,7 +29,8 @@ subroutine interpol_hydro(u1,u2,interpol_var,interpol_type,smallr)
   real(kind=8),dimension(1:8,1:3)::xc
   real(kind=8),dimension(0:twondim)::a
   real(kind=8),dimension(1:ndim)::w
-  real(kind=8)::ekin,erad
+  real(kind=8)::ekin,erad,eint
+  logical::pos_ok
 
 #ifdef HYDRO
 
@@ -86,6 +87,38 @@ subroutine interpol_hydro(u1,u2,interpol_var,interpol_type,smallr)
 
   end do
   ! End loop over variables
+
+  ! A father whose linear interpolation gives a child a density <= smallr or a
+  ! non-positive internal energy is injected instead (its own state in every child)
+  if(interpol_type>0)then
+     pos_ok=.true.
+     do ind=1,twotondim
+        if(u2(ind,1)<=smallr)pos_ok=.false.
+        if(interpol_var==1)then
+           eint=u2(ind,5)
+        else
+           ekin=0.0d0
+           do idim=1,3
+              ekin=ekin+0.5d0*u2(ind,idim+1)**2/max(u2(ind,1),smallr)
+           end do
+           erad=0.0d0
+#if NENER>0
+           do irad=1,nener
+              erad=erad+u2(ind,5+irad)
+           end do
+#endif
+           eint=u2(ind,5)-ekin-erad
+        endif
+        if(eint<=0.0d0)pos_ok=.false.
+     end do
+     if(.not.pos_ok)then
+        do ivar=1,nvar
+           do ind=1,twotondim
+              u2(ind,ivar)=u1(0,ivar)
+           end do
+        end do
+     endif
+  endif
 
   ! If necessary, convert children internal energy into total energy
   if(interpol_var==1)then
