@@ -348,6 +348,27 @@ subroutine trace1d(q,dq,qm,qp,dx,dt,iu1,iu2,ju1,ju2,ku1,ku2,params)
   iA=6; iB=7; iC=8
 #endif
 
+#if NVAR>5+NENER
+  ! Passive scalars, first: the main loop puts the cell's on a face below smallr
+  do n = ie+nener+1, nprim
+     do k = klo, khi
+        do j = jlo, jhi
+           do i = ilo, ihi
+              r   = q(i,j,k,n)          ! Cell centered values
+              u   = q(i,j,k,iu)
+              drx = half*dq(i,j,k,n,1)  ! TVD slopes
+              sr0 = -u*drx              ! Source terms
+              r   = r + sr0*dtdx
+              qp(i,j,k,n,1) = r - drx   ! Right state
+              if(qp(i,j,k,n,1)<zero)qp(i,j,k,n,1)=q(i,j,k,n)
+              qm(i,j,k,n,1) = r + drx   ! Left state
+              if(qm(i,j,k,n,1)<zero)qm(i,j,k,n,1)=q(i,j,k,n)
+           end do
+        end do
+     end do
+  end do
+#endif
+
   do k = klo, khi
      do j = jlo, jhi
         do i = ilo, ihi
@@ -423,7 +444,6 @@ subroutine trace1d(q,dq,qm,qp,dx,dt,iu1,iu2,ju1,ju2,ku1,ku2,params)
            qp(i,j,k,iv,1) = v - dvx
            qp(i,j,k,iw,1) = w - dwx
            qp(i,j,k,ip,1) = p - dpx
-           if(qp(i,j,k,ir,1)<smallr)qp(i,j,k,ir,1)=q(i,j,k,ir)
            if(qp(i,j,k,ip,1)<smallp)qp(i,j,k,ip,1)=q(i,j,k,ip)
 #ifdef MHD
            qp(i,j,k,iA,1) = A
@@ -441,7 +461,6 @@ subroutine trace1d(q,dq,qm,qp,dx,dt,iu1,iu2,ju1,ju2,ku1,ku2,params)
            qm(i,j,k,iv,1) = v + dvx
            qm(i,j,k,iw,1) = w + dwx
            qm(i,j,k,ip,1) = p + dpx
-           if(qm(i,j,k,ir,1)<smallr)qm(i,j,k,ir,1)=q(i,j,k,ir)
            if(qm(i,j,k,ip,1)<smallp)qm(i,j,k,ip,1)=q(i,j,k,ip)
 #ifdef MHD
            qm(i,j,k,iA,1) = A
@@ -453,30 +472,18 @@ subroutine trace1d(q,dq,qm,qp,dx,dt,iu1,iu2,ju1,ju2,ku1,ku2,params)
               qm(i,j,k,ie+irad,1) = e(irad) + dex(irad)
            end do
 #endif
+           ! Take the cell's state, but its magnetic field, on a face below smallr
+           if(qp(i,j,k,ir,1)<smallr)then
+              qp(i,j,k,ir:ip,1)=q(i,j,k,ir:ip)
+              qp(i,j,k,ie+1:nprim,1)=q(i,j,k,ie+1:nprim)
+           endif
+           if(qm(i,j,k,ir,1)<smallr)then
+              qm(i,j,k,ir:ip,1)=q(i,j,k,ir:ip)
+              qm(i,j,k,ie+1:nprim,1)=q(i,j,k,ie+1:nprim)
+           endif
         end do
      end do
   end do
-
-#if NVAR>5+NENER
-  ! Passive scalars
-  do n = ie+nener+1, nprim
-     do k = klo, khi
-        do j = jlo, jhi
-           do i = ilo, ihi
-              r   = q(i,j,k,n)          ! Cell centered values
-              u   = q(i,j,k,iu)
-              drx = half*dq(i,j,k,n,1)  ! TVD slopes
-              sr0 = -u*drx              ! Source terms
-              r   = r + sr0*dtdx
-              qp(i,j,k,n,1) = r - drx   ! Right state
-              if(qp(i,j,k,n,1)<zero)qp(i,j,k,n,1)=q(i,j,k,n)
-              qm(i,j,k,n,1) = r + drx   ! Left state
-              if(qm(i,j,k,n,1)<zero)qm(i,j,k,n,1)=q(i,j,k,n)
-           end do
-        end do
-     end do
-  end do
-#endif
 
 end subroutine trace1d
 !###########################################################
@@ -514,6 +521,7 @@ subroutine trace2d(q,dq,qm,qp, &
 
   ! declare local variables
   integer::i, j, k
+  integer::idim
 #if NVAR>5+NENER
   integer::n
 #endif
@@ -567,6 +575,33 @@ subroutine trace2d(q,dq,qm,qp, &
      END DO
   END DO
 #endif
+#if NVAR>5+NENER
+  ! Passive scalars, first: the main loop puts the cell's on a face below smallr
+  do n = ie+nener+1, nprim
+     do k = klo, khi
+        do j = jlo, jhi
+           do i = ilo, ihi
+              r   = q(i,j,k,n)          ! Cell centered values
+              u   = q(i,j,k,iu)
+              v   = q(i,j,k,iv)
+              drx = half*dq(i,j,k,n,1)  ! TVD slopes
+              dry = half*dq(i,j,k,n,2)
+              sr0 = -u*drx-v*dry        ! Source terms
+              r   = r + sr0*dtdx
+              qp(i,j,k,n,1) = r - drx   ! Right state
+              if(qp(i,j,k,n,1)<zero)qp(i,j,k,n,1)=q(i,j,k,n)
+              qm(i,j,k,n,1) = r + drx   ! Left state
+              if(qm(i,j,k,n,1)<zero)qm(i,j,k,n,1)=q(i,j,k,n)
+              qp(i,j,k,n,2) = r - dry   ! Top state
+              if(qp(i,j,k,n,2)<zero)qp(i,j,k,n,2)=q(i,j,k,n)
+              qm(i,j,k,n,2) = r + dry   ! Bottom state
+              if(qm(i,j,k,n,2)<zero)qm(i,j,k,n,2)=q(i,j,k,n)
+           end do
+        end do
+     end do
+  end do
+#endif
+
   do k = klo, khi
      do j = jlo, jhi
         do i = ilo, ihi
@@ -692,7 +727,6 @@ subroutine trace2d(q,dq,qm,qp, &
            qp(i,j,k,iB,1) = B - dBx
            qp(i,j,k,iC,1) = C - dCx
 #endif
-           if(qp(i,j,k,ir,1)<smallr)qp(i,j,k,ir,1)=q(i,j,k,ir)
            if(qp(i,j,k,ip,1)<smallp)qp(i,j,k,ip,1)=q(i,j,k,ip)
 #if NENER>0
            do irad=1,nener
@@ -710,7 +744,6 @@ subroutine trace2d(q,dq,qm,qp, &
            qm(i,j,k,iB,1) = B + dBx
            qm(i,j,k,iC,1) = C + dCx
 #endif
-           if(qm(i,j,k,ir,1)<smallr)qm(i,j,k,ir,1)=q(i,j,k,ir)
            if(qm(i,j,k,ip,1)<smallp)qm(i,j,k,ip,1)=q(i,j,k,ip)
 #if NENER>0
            do irad=1,nener
@@ -728,7 +761,6 @@ subroutine trace2d(q,dq,qm,qp, &
            qp(i,j,k,iB,2) = BL
            qp(i,j,k,iC,2) = C - dCy
 #endif
-           if(qp(i,j,k,ir,2)<smallr)qp(i,j,k,ir,2)=q(i,j,k,ir)
            if(qp(i,j,k,ip,2)<smallp)qp(i,j,k,ip,2)=q(i,j,k,ip)
 #if NENER>0
            do irad=1,nener
@@ -746,7 +778,6 @@ subroutine trace2d(q,dq,qm,qp, &
            qm(i,j,k,iB,2) = BR
            qm(i,j,k,iC,2) = C + dCy
 #endif
-           if(qm(i,j,k,ir,2)<smallr)qm(i,j,k,ir,2)=q(i,j,k,ir)
            if(qm(i,j,k,ip,2)<smallp)qm(i,j,k,ip,2)=q(i,j,k,ip)
 #if NENER>0
            do irad=1,nener
@@ -819,36 +850,22 @@ subroutine trace2d(q,dq,qm,qp, &
            end do
 #endif
 #endif
+           ! Take the cell's state, but its magnetic field, on a face below smallr
+           if(min(minval(qp(i,j,k,ir,1:2)),minval(qm(i,j,k,ir,1:2)))<smallr)then
+              do idim=1,2
+                 if(qp(i,j,k,ir,idim)<smallr)then
+                    qp(i,j,k,ir:ip,idim)=q(i,j,k,ir:ip)
+                    qp(i,j,k,ie+1:nprim,idim)=q(i,j,k,ie+1:nprim)
+                 endif
+                 if(qm(i,j,k,ir,idim)<smallr)then
+                    qm(i,j,k,ir:ip,idim)=q(i,j,k,ir:ip)
+                    qm(i,j,k,ie+1:nprim,idim)=q(i,j,k,ie+1:nprim)
+                 endif
+              end do
+           endif
         end do
      end do
   end do
-
-#if NVAR>5+NENER
-  ! Passive scalars
-  do n = ie+nener+1, nprim
-     do k = klo, khi
-        do j = jlo, jhi
-           do i = ilo, ihi
-              r   = q(i,j,k,n)          ! Cell centered values
-              u   = q(i,j,k,iu)
-              v   = q(i,j,k,iv)
-              drx = half*dq(i,j,k,n,1)  ! TVD slopes
-              dry = half*dq(i,j,k,n,2)
-              sr0 = -u*drx-v*dry        ! Source terms
-              r   = r + sr0*dtdx
-              qp(i,j,k,n,1) = r - drx   ! Right state
-              if(qp(i,j,k,n,1)<zero)qp(i,j,k,n,1)=q(i,j,k,n)
-              qm(i,j,k,n,1) = r + drx   ! Left state
-              if(qm(i,j,k,n,1)<zero)qm(i,j,k,n,1)=q(i,j,k,n)
-              qp(i,j,k,n,2) = r - dry   ! Top state
-              if(qp(i,j,k,n,2)<zero)qp(i,j,k,n,2)=q(i,j,k,n)
-              qm(i,j,k,n,2) = r + dry   ! Bottom state
-              if(qm(i,j,k,n,2)<zero)qm(i,j,k,n,2)=q(i,j,k,n)
-           end do
-        end do
-     end do
-  end do
-#endif
 
 end subroutine trace2d
 #endif
@@ -889,6 +906,7 @@ subroutine trace3d(q,dq,qm,qp, &
 
   ! declare local variables
   integer::i, j, k
+  integer::idim
 #if NVAR>5+NENER
   integer::n
 #endif
@@ -963,6 +981,39 @@ subroutine trace3d(q,dq,qm,qp, &
      END DO
   END DO
 #endif
+#if NVAR>5+NENER
+  ! Passive scalars, first: the main loop puts the cell's on a face below smallr
+  do n = ie+nener+1, nprim
+     do k = klo, khi
+        do j = jlo, jhi
+           do i = ilo, ihi
+              r   = q(i,j,k,n)         ! Cell centered values
+              u   = q(i,j,k,iu)
+              v   = q(i,j,k,iv)
+              w   = q(i,j,k,iw)
+              drx = half*dq(i,j,k,n,1) ! TVD slopes
+              dry = half*dq(i,j,k,n,2)
+              drz = half*dq(i,j,k,n,3)
+              sr0 = -u*drx-v*dry-w*drz ! Source terms
+              r   = r + sr0*dtdx
+              qp(i,j,k,n,1) = r - drx  ! Right state
+              if(qp(i,j,k,n,1)<zero)qp(i,j,k,n,1)=q(i,j,k,n)
+              qm(i,j,k,n,1) = r + drx  ! Left state
+              if(qm(i,j,k,n,1)<zero)qm(i,j,k,n,1)=q(i,j,k,n)
+              qp(i,j,k,n,2) = r - dry  ! Bottom state
+              if(qp(i,j,k,n,2)<zero)qp(i,j,k,n,2)=q(i,j,k,n)
+              qm(i,j,k,n,2) = r + dry  ! Upper state
+              if(qm(i,j,k,n,2)<zero)qm(i,j,k,n,2)=q(i,j,k,n)
+              qp(i,j,k,n,3) = r - drz  ! Front state
+              if(qp(i,j,k,n,3)<zero)qp(i,j,k,n,3)=q(i,j,k,n)
+              qm(i,j,k,n,3) = r + drz  ! Back state
+              if(qm(i,j,k,n,3)<zero)qm(i,j,k,n,3)=q(i,j,k,n)
+           end do
+        end do
+     end do
+  end do
+#endif
+
   do k = klo, khi
      do j = jlo, jhi
         do i = ilo, ihi
@@ -1130,7 +1181,6 @@ subroutine trace3d(q,dq,qm,qp, &
            qp(i,j,k,iv,1) = v - dvx
            qp(i,j,k,iw,1) = w - dwx
            qp(i,j,k,ip,1) = p - dpx
-           if(qp(i,j,k,ir,1)<smallr)qp(i,j,k,ir,1)=q(i,j,k,ir)
            if(qp(i,j,k,ip,1)<smallp)qp(i,j,k,ip,1)=q(i,j,k,ip)
 #ifdef MHD
            qp(i,j,k,iA,1) = AL
@@ -1148,7 +1198,6 @@ subroutine trace3d(q,dq,qm,qp, &
            qm(i,j,k,iv,1) = v + dvx
            qm(i,j,k,iw,1) = w + dwx
            qm(i,j,k,ip,1) = p + dpx
-           if(qm(i,j,k,ir,1)<smallr)qm(i,j,k,ir,1)=q(i,j,k,ir)
            if(qm(i,j,k,ip,1)<smallp)qm(i,j,k,ip,1)=q(i,j,k,ip)
 #ifdef MHD
            qm(i,j,k,iA,1) = AR
@@ -1166,7 +1215,6 @@ subroutine trace3d(q,dq,qm,qp, &
            qp(i,j,k,iv,2) = v - dvy
            qp(i,j,k,iw,2) = w - dwy
            qp(i,j,k,ip,2) = p - dpy
-           if(qp(i,j,k,ir,2)<smallr)qp(i,j,k,ir,2)=q(i,j,k,ir)
            if(qp(i,j,k,ip,2)<smallp)qp(i,j,k,ip,2)=q(i,j,k,ip)
 #ifdef MHD
            qp(i,j,k,iA,2) = A - dAy
@@ -1184,7 +1232,6 @@ subroutine trace3d(q,dq,qm,qp, &
            qm(i,j,k,iv,2) = v + dvy
            qm(i,j,k,iw,2) = w + dwy
            qm(i,j,k,ip,2) = p + dpy
-           if(qm(i,j,k,ir,2)<smallr)qm(i,j,k,ir,2)=q(i,j,k,ir)
            if(qm(i,j,k,ip,2)<smallp)qm(i,j,k,ip,2)=q(i,j,k,ip)
 #ifdef MHD
            qm(i,j,k,iA,2) = A + dAy
@@ -1202,7 +1249,6 @@ subroutine trace3d(q,dq,qm,qp, &
            qp(i,j,k,iv,3) = v - dvz
            qp(i,j,k,iw,3) = w - dwz
            qp(i,j,k,ip,3) = p - dpz
-           if(qp(i,j,k,ir,3)<smallr)qp(i,j,k,ir,3)=q(i,j,k,ir)
            if(qp(i,j,k,ip,3)<smallp)qp(i,j,k,ip,3)=q(i,j,k,ip)
 #ifdef MHD
            qp(i,j,k,iA,3) = A - dAz
@@ -1220,7 +1266,6 @@ subroutine trace3d(q,dq,qm,qp, &
            qm(i,j,k,iv,3) = v + dvz
            qm(i,j,k,iw,3) = w + dwz
            qm(i,j,k,ip,3) = p + dpz
-           if(qm(i,j,k,ir,3)<smallr)qm(i,j,k,ir,3)=q(i,j,k,ir)
            if(qm(i,j,k,ip,3)<smallp)qm(i,j,k,ip,3)=q(i,j,k,ip)
 #ifdef MHD
            qm(i,j,k,iA,3) = A + dAz
@@ -1426,42 +1471,22 @@ subroutine trace3d(q,dq,qm,qp, &
            end do
 #endif
 #endif
+           ! Take the cell's state, but its magnetic field, on a face below smallr
+           if(min(minval(qp(i,j,k,ir,1:3)),minval(qm(i,j,k,ir,1:3)))<smallr)then
+              do idim=1,3
+                 if(qp(i,j,k,ir,idim)<smallr)then
+                    qp(i,j,k,ir:ip,idim)=q(i,j,k,ir:ip)
+                    qp(i,j,k,ie+1:nprim,idim)=q(i,j,k,ie+1:nprim)
+                 endif
+                 if(qm(i,j,k,ir,idim)<smallr)then
+                    qm(i,j,k,ir:ip,idim)=q(i,j,k,ir:ip)
+                    qm(i,j,k,ie+1:nprim,idim)=q(i,j,k,ie+1:nprim)
+                 endif
+              end do
+           endif
         end do
      end do
   end do
-
-#if NVAR>5+NENER
-  ! Passive scalars
-  do n = ie+nener+1, nprim
-     do k = klo, khi
-        do j = jlo, jhi
-           do i = ilo, ihi
-              r   = q(i,j,k,n)         ! Cell centered values
-              u   = q(i,j,k,iu)
-              v   = q(i,j,k,iv)
-              w   = q(i,j,k,iw)
-              drx = half*dq(i,j,k,n,1) ! TVD slopes
-              dry = half*dq(i,j,k,n,2)
-              drz = half*dq(i,j,k,n,3)
-              sr0 = -u*drx-v*dry-w*drz ! Source terms
-              r   = r + sr0*dtdx
-              qp(i,j,k,n,1) = r - drx  ! Right state
-              if(qp(i,j,k,n,1)<zero)qp(i,j,k,n,1)=q(i,j,k,n)
-              qm(i,j,k,n,1) = r + drx  ! Left state
-              if(qm(i,j,k,n,1)<zero)qm(i,j,k,n,1)=q(i,j,k,n)
-              qp(i,j,k,n,2) = r - dry  ! Bottom state
-              if(qp(i,j,k,n,2)<zero)qp(i,j,k,n,2)=q(i,j,k,n)
-              qm(i,j,k,n,2) = r + dry  ! Upper state
-              if(qm(i,j,k,n,2)<zero)qm(i,j,k,n,2)=q(i,j,k,n)
-              qp(i,j,k,n,3) = r - drz  ! Front state
-              if(qp(i,j,k,n,3)<zero)qp(i,j,k,n,3)=q(i,j,k,n)
-              qm(i,j,k,n,3) = r + drz  ! Back state
-              if(qm(i,j,k,n,3)<zero)qm(i,j,k,n,3)=q(i,j,k,n)
-           end do
-        end do
-     end do
-  end do
-#endif
 
 end subroutine trace3d
 #endif
