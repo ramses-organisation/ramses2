@@ -2237,7 +2237,8 @@ contains
     cell%velocity_z = cell%velocity_z + dtdx * source_term%velocity_z
     cell%pressure   = cell%pressure   + dtdx * source_term%pressure
 
-    ! Compute and write out the interface states
+    ! Compute and write out the interface states.  A face whose predicted density falls
+    ! below smallr takes the cell's whole state: first order on that face
 
     ! The right state at i-1/2
     if (i > 1 .and. (j > 1 .and. j < work_size) .and. (k > 1 .and. k < work_size)) then
@@ -2247,7 +2248,13 @@ contains
        right_interfaces_x%velocity_z(i-2, j-2, k-2) = cell%velocity_z - slopes_x%velocity_z
        right_interfaces_x%pressure  (i-2, j-2, k-2) = cell%pressure   - slopes_x%pressure
        ! Fallback to first order
-       if (right_interfaces_x%density (i-2, j-2, k-2) < smallr) right_interfaces_x%density (i-2, j-2, k-2) = local_subgrid%density (i, j, k)
+       if (right_interfaces_x%density (i-2, j-2, k-2) < smallr) then
+          right_interfaces_x%density   (i-2, j-2, k-2) = local_subgrid%density   (i, j, k)
+          right_interfaces_x%velocity_x(i-2, j-2, k-2) = local_subgrid%velocity_x(i, j, k)
+          right_interfaces_x%velocity_y(i-2, j-2, k-2) = local_subgrid%velocity_y(i, j, k)
+          right_interfaces_x%velocity_z(i-2, j-2, k-2) = local_subgrid%velocity_z(i, j, k)
+          right_interfaces_x%pressure  (i-2, j-2, k-2) = local_subgrid%pressure  (i, j, k)
+       end if
        if (right_interfaces_x%pressure(i-2, j-2, k-2) < smallp) right_interfaces_x%pressure(i-2, j-2, k-2) = local_subgrid%pressure(i, j, k)
     end if
 
@@ -2259,7 +2266,13 @@ contains
        left_interfaces_x%velocity_z(i-1, j-2, k-2) = cell%velocity_z + slopes_x%velocity_z
        left_interfaces_x%pressure  (i-1, j-2, k-2) = cell%pressure   + slopes_x%pressure
        ! Fallback to first order
-       if (left_interfaces_x%density (i-1, j-2, k-2) < smallr) left_interfaces_x%density (i-1, j-2, k-2) = local_subgrid%density (i, j, k)
+       if (left_interfaces_x%density (i-1, j-2, k-2) < smallr) then
+          left_interfaces_x%density   (i-1, j-2, k-2) = local_subgrid%density   (i, j, k)
+          left_interfaces_x%velocity_x(i-1, j-2, k-2) = local_subgrid%velocity_x(i, j, k)
+          left_interfaces_x%velocity_y(i-1, j-2, k-2) = local_subgrid%velocity_y(i, j, k)
+          left_interfaces_x%velocity_z(i-1, j-2, k-2) = local_subgrid%velocity_z(i, j, k)
+          left_interfaces_x%pressure  (i-1, j-2, k-2) = local_subgrid%pressure  (i, j, k)
+       end if
        if (left_interfaces_x%pressure(i-1, j-2, k-2) < smallp) left_interfaces_x%pressure(i-1, j-2, k-2) = local_subgrid%pressure(i, j, k)
     end if
 
@@ -2271,7 +2284,13 @@ contains
        right_interfaces_y%velocity_z(i-2, j-2, k-2) = cell%velocity_z - slopes_y%velocity_z
        right_interfaces_y%pressure  (i-2, j-2, k-2) = cell%pressure   - slopes_y%pressure
        ! Fallback to first order
-       if (right_interfaces_y%density (i-2, j-2, k-2) < smallr) right_interfaces_y%density (i-2, j-2, k-2) = local_subgrid%density (i, j, k)
+       if (right_interfaces_y%density (i-2, j-2, k-2) < smallr) then
+          right_interfaces_y%density   (i-2, j-2, k-2) = local_subgrid%density   (i, j, k)
+          right_interfaces_y%velocity_x(i-2, j-2, k-2) = local_subgrid%velocity_x(i, j, k)
+          right_interfaces_y%velocity_y(i-2, j-2, k-2) = local_subgrid%velocity_y(i, j, k)
+          right_interfaces_y%velocity_z(i-2, j-2, k-2) = local_subgrid%velocity_z(i, j, k)
+          right_interfaces_y%pressure  (i-2, j-2, k-2) = local_subgrid%pressure  (i, j, k)
+       end if
        if (right_interfaces_y%pressure(i-2, j-2, k-2) < smallp) right_interfaces_y%pressure(i-2, j-2, k-2) = local_subgrid%pressure(i, j, k)
     end if
 
@@ -2283,7 +2302,13 @@ contains
        left_interfaces_y%velocity_z(i-2, j-1, k-2) = cell%velocity_z + slopes_y%velocity_z
        left_interfaces_y%pressure  (i-2, j-1, k-2) = cell%pressure   + slopes_y%pressure
        ! Fallback to first order
-       if (left_interfaces_y%density (i-2, j-1, k-2) < smallr) left_interfaces_y%density (i-2, j-1, k-2) = local_subgrid%density (i, j, k)
+       if (left_interfaces_y%density (i-2, j-1, k-2) < smallr) then
+          left_interfaces_y%density   (i-2, j-1, k-2) = local_subgrid%density   (i, j, k)
+          left_interfaces_y%velocity_x(i-2, j-1, k-2) = local_subgrid%velocity_x(i, j, k)
+          left_interfaces_y%velocity_y(i-2, j-1, k-2) = local_subgrid%velocity_y(i, j, k)
+          left_interfaces_y%velocity_z(i-2, j-1, k-2) = local_subgrid%velocity_z(i, j, k)
+          left_interfaces_y%pressure  (i-2, j-1, k-2) = local_subgrid%pressure  (i, j, k)
+       end if
        if (left_interfaces_y%pressure(i-2, j-1, k-2) < smallp) left_interfaces_y%pressure(i-2, j-1, k-2) = local_subgrid%pressure(i, j, k)
     end if
 
@@ -2295,7 +2320,13 @@ contains
        right_interfaces_z%velocity_z(i-2, j-2, k-2) = cell%velocity_z - slopes_z%velocity_z
        right_interfaces_z%pressure  (i-2, j-2, k-2) = cell%pressure   - slopes_z%pressure
        ! Fallback to first order
-       if (right_interfaces_z%density (i-2, j-2, k-2) < smallr) right_interfaces_z%density (i-2, j-2, k-2) = local_subgrid%density (i, j, k)
+       if (right_interfaces_z%density (i-2, j-2, k-2) < smallr) then
+          right_interfaces_z%density   (i-2, j-2, k-2) = local_subgrid%density   (i, j, k)
+          right_interfaces_z%velocity_x(i-2, j-2, k-2) = local_subgrid%velocity_x(i, j, k)
+          right_interfaces_z%velocity_y(i-2, j-2, k-2) = local_subgrid%velocity_y(i, j, k)
+          right_interfaces_z%velocity_z(i-2, j-2, k-2) = local_subgrid%velocity_z(i, j, k)
+          right_interfaces_z%pressure  (i-2, j-2, k-2) = local_subgrid%pressure  (i, j, k)
+       end if
        if (right_interfaces_z%pressure(i-2, j-2, k-2) < smallp) right_interfaces_z%pressure(i-2, j-2, k-2) = local_subgrid%pressure(i, j, k)
     end if
 
@@ -2307,7 +2338,13 @@ contains
        left_interfaces_z%velocity_z(i-2, j-2, k-1) = cell%velocity_z + slopes_z%velocity_z
        left_interfaces_z%pressure  (i-2, j-2, k-1) = cell%pressure   + slopes_z%pressure
        ! Fallback to first order
-       if (left_interfaces_z%density (i-2, j-2, k-1) < smallr) left_interfaces_z%density (i-2, j-2, k-1) = local_subgrid%density (i, j, k)
+       if (left_interfaces_z%density (i-2, j-2, k-1) < smallr) then
+          left_interfaces_z%density   (i-2, j-2, k-1) = local_subgrid%density   (i, j, k)
+          left_interfaces_z%velocity_x(i-2, j-2, k-1) = local_subgrid%velocity_x(i, j, k)
+          left_interfaces_z%velocity_y(i-2, j-2, k-1) = local_subgrid%velocity_y(i, j, k)
+          left_interfaces_z%velocity_z(i-2, j-2, k-1) = local_subgrid%velocity_z(i, j, k)
+          left_interfaces_z%pressure  (i-2, j-2, k-1) = local_subgrid%pressure  (i, j, k)
+       end if
        if (left_interfaces_z%pressure(i-2, j-2, k-1) < smallp) left_interfaces_z%pressure(i-2, j-2, k-1) = local_subgrid%pressure(i, j, k)
     end if
   end subroutine trace_hydro_cell
@@ -2373,6 +2410,9 @@ contains
     integer :: work_size, nwork
 #ifndef MHD
     integer :: ncell, face_idx, face_work, face_i, face_j
+#endif
+#if NVAR>5
+    integer :: fb ! bit f set: face f (x right, x left, y right, ...) took the cell's state
 #endif
 #ifdef HYDRO_PAIR
     integer :: ncolumn
@@ -2700,7 +2740,11 @@ contains
        C = half*(CL+CR)
 #endif
 
-       ! Compute and write out the interface states
+       ! Compute and write out the interface states.  A face whose predicted density falls below smallr
+       ! takes the cell's whole state, its NENER energies and passive scalars included: first order
+#if NVAR>5
+       fb = 0
+#endif
 
        ! The right state at i-1/2
        if (i > 1 .and. (j > 1 .and. j < work_size) .and. (k > 1 .and. k < work_size)) then
@@ -2710,7 +2754,16 @@ contains
           right_interfaces_x%velocity_z(i-2, j-2, k-2) = cell%velocity_z - slopes_x%velocity_z
           right_interfaces_x%pressure  (i-2, j-2, k-2) = cell%pressure   - slopes_x%pressure
           ! Fallback to first order
-          if (right_interfaces_x%density (i-2, j-2, k-2) < smallr) right_interfaces_x%density (i-2, j-2, k-2) = local_subgrid%density (i, j, k)
+          if (right_interfaces_x%density (i-2, j-2, k-2) < smallr) then
+             right_interfaces_x%density   (i-2, j-2, k-2) = local_subgrid%density   (i, j, k)
+             right_interfaces_x%velocity_x(i-2, j-2, k-2) = local_subgrid%velocity_x(i, j, k)
+             right_interfaces_x%velocity_y(i-2, j-2, k-2) = local_subgrid%velocity_y(i, j, k)
+             right_interfaces_x%velocity_z(i-2, j-2, k-2) = local_subgrid%velocity_z(i, j, k)
+             right_interfaces_x%pressure  (i-2, j-2, k-2) = local_subgrid%pressure  (i, j, k)
+#if NVAR>5
+             fb = ibset(fb, 0)
+#endif
+          end if
           if (right_interfaces_x%pressure(i-2, j-2, k-2) < smallp) right_interfaces_x%pressure(i-2, j-2, k-2) = local_subgrid%pressure(i, j, k)
 #ifdef MHD
           right_interfaces_x%Bx(i-2, j-2, k-2) = AL
@@ -2732,7 +2785,16 @@ contains
           left_interfaces_x%velocity_z(i-1, j-2, k-2) = cell%velocity_z + slopes_x%velocity_z
           left_interfaces_x%pressure  (i-1, j-2, k-2) = cell%pressure   + slopes_x%pressure
           ! Fallback to first order
-          if (left_interfaces_x%density (i-1, j-2, k-2) < smallr) left_interfaces_x%density (i-1, j-2, k-2) = local_subgrid%density (i, j, k)
+          if (left_interfaces_x%density (i-1, j-2, k-2) < smallr) then
+             left_interfaces_x%density   (i-1, j-2, k-2) = local_subgrid%density   (i, j, k)
+             left_interfaces_x%velocity_x(i-1, j-2, k-2) = local_subgrid%velocity_x(i, j, k)
+             left_interfaces_x%velocity_y(i-1, j-2, k-2) = local_subgrid%velocity_y(i, j, k)
+             left_interfaces_x%velocity_z(i-1, j-2, k-2) = local_subgrid%velocity_z(i, j, k)
+             left_interfaces_x%pressure  (i-1, j-2, k-2) = local_subgrid%pressure  (i, j, k)
+#if NVAR>5
+             fb = ibset(fb, 1)
+#endif
+          end if
           if (left_interfaces_x%pressure(i-1, j-2, k-2) < smallp) left_interfaces_x%pressure(i-1, j-2, k-2) = local_subgrid%pressure(i, j, k)
 #ifdef MHD
           left_interfaces_x%Bx(i-1, j-2, k-2) = AR
@@ -2754,7 +2816,16 @@ contains
           right_interfaces_y%velocity_z(i-2, j-2, k-2) = cell%velocity_z - slopes_y%velocity_z
           right_interfaces_y%pressure  (i-2, j-2, k-2) = cell%pressure   - slopes_y%pressure
           ! Fallback to first order
-          if (right_interfaces_y%density (i-2, j-2, k-2) < smallr) right_interfaces_y%density (i-2, j-2, k-2) = local_subgrid%density (i, j, k)
+          if (right_interfaces_y%density (i-2, j-2, k-2) < smallr) then
+             right_interfaces_y%density   (i-2, j-2, k-2) = local_subgrid%density   (i, j, k)
+             right_interfaces_y%velocity_x(i-2, j-2, k-2) = local_subgrid%velocity_x(i, j, k)
+             right_interfaces_y%velocity_y(i-2, j-2, k-2) = local_subgrid%velocity_y(i, j, k)
+             right_interfaces_y%velocity_z(i-2, j-2, k-2) = local_subgrid%velocity_z(i, j, k)
+             right_interfaces_y%pressure  (i-2, j-2, k-2) = local_subgrid%pressure  (i, j, k)
+#if NVAR>5
+             fb = ibset(fb, 2)
+#endif
+          end if
           if (right_interfaces_y%pressure(i-2, j-2, k-2) < smallp) right_interfaces_y%pressure(i-2, j-2, k-2) = local_subgrid%pressure(i, j, k)
 #ifdef MHD
           right_interfaces_y%Bx(i-2, j-2, k-2) = A - dAy
@@ -2776,7 +2847,16 @@ contains
           left_interfaces_y%velocity_z(i-2, j-1, k-2) = cell%velocity_z + slopes_y%velocity_z
           left_interfaces_y%pressure  (i-2, j-1, k-2) = cell%pressure   + slopes_y%pressure
           ! Fallback to first order
-          if (left_interfaces_y%density (i-2, j-1, k-2) < smallr) left_interfaces_y%density (i-2, j-1, k-2) = local_subgrid%density (i, j, k)
+          if (left_interfaces_y%density (i-2, j-1, k-2) < smallr) then
+             left_interfaces_y%density   (i-2, j-1, k-2) = local_subgrid%density   (i, j, k)
+             left_interfaces_y%velocity_x(i-2, j-1, k-2) = local_subgrid%velocity_x(i, j, k)
+             left_interfaces_y%velocity_y(i-2, j-1, k-2) = local_subgrid%velocity_y(i, j, k)
+             left_interfaces_y%velocity_z(i-2, j-1, k-2) = local_subgrid%velocity_z(i, j, k)
+             left_interfaces_y%pressure  (i-2, j-1, k-2) = local_subgrid%pressure  (i, j, k)
+#if NVAR>5
+             fb = ibset(fb, 3)
+#endif
+          end if
           if (left_interfaces_y%pressure(i-2, j-1, k-2) < smallp) left_interfaces_y%pressure(i-2, j-1, k-2) = local_subgrid%pressure(i, j, k)
 #ifdef MHD
           left_interfaces_y%Bx(i-2, j-1, k-2) = A + dAy
@@ -2798,7 +2878,16 @@ contains
           right_interfaces_z%velocity_z(i-2, j-2, k-2) = cell%velocity_z - slopes_z%velocity_z
           right_interfaces_z%pressure  (i-2, j-2, k-2) = cell%pressure   - slopes_z%pressure
           ! Fallback to first order
-          if (right_interfaces_z%density (i-2, j-2, k-2) < smallr) right_interfaces_z%density (i-2, j-2, k-2) = local_subgrid%density (i, j, k)
+          if (right_interfaces_z%density (i-2, j-2, k-2) < smallr) then
+             right_interfaces_z%density   (i-2, j-2, k-2) = local_subgrid%density   (i, j, k)
+             right_interfaces_z%velocity_x(i-2, j-2, k-2) = local_subgrid%velocity_x(i, j, k)
+             right_interfaces_z%velocity_y(i-2, j-2, k-2) = local_subgrid%velocity_y(i, j, k)
+             right_interfaces_z%velocity_z(i-2, j-2, k-2) = local_subgrid%velocity_z(i, j, k)
+             right_interfaces_z%pressure  (i-2, j-2, k-2) = local_subgrid%pressure  (i, j, k)
+#if NVAR>5
+             fb = ibset(fb, 4)
+#endif
+          end if
           if (right_interfaces_z%pressure(i-2, j-2, k-2) < smallp) right_interfaces_z%pressure(i-2, j-2, k-2) = local_subgrid%pressure(i, j, k)
 #ifdef MHD
           right_interfaces_z%Bx(i-2, j-2, k-2) = A - dAz
@@ -2820,7 +2909,16 @@ contains
           left_interfaces_z%velocity_z(i-2, j-2, k-1) = cell%velocity_z + slopes_z%velocity_z
           left_interfaces_z%pressure  (i-2, j-2, k-1) = cell%pressure   + slopes_z%pressure
           ! Fallback to first order
-          if (left_interfaces_z%density (i-2, j-2, k-1) < smallr) left_interfaces_z%density (i-2, j-2, k-1) = local_subgrid%density (i, j, k)
+          if (left_interfaces_z%density (i-2, j-2, k-1) < smallr) then
+             left_interfaces_z%density   (i-2, j-2, k-1) = local_subgrid%density   (i, j, k)
+             left_interfaces_z%velocity_x(i-2, j-2, k-1) = local_subgrid%velocity_x(i, j, k)
+             left_interfaces_z%velocity_y(i-2, j-2, k-1) = local_subgrid%velocity_y(i, j, k)
+             left_interfaces_z%velocity_z(i-2, j-2, k-1) = local_subgrid%velocity_z(i, j, k)
+             left_interfaces_z%pressure  (i-2, j-2, k-1) = local_subgrid%pressure  (i, j, k)
+#if NVAR>5
+             fb = ibset(fb, 5)
+#endif
+          end if
           if (left_interfaces_z%pressure(i-2, j-2, k-1) < smallp) left_interfaces_z%pressure(i-2, j-2, k-1) = local_subgrid%pressure(i, j, k)
 #ifdef MHD
           left_interfaces_z%Bx(i-2, j-2, k-1) = A + dAz
@@ -3121,6 +3219,31 @@ contains
              if (left_interfaces_z%scalar(i-2,j-2,k-1,n) < 0.0_dp) left_interfaces_z%scalar(i-2,j-2,k-1,n) = scalar_sub(i,j,k,n)
           end if
        end do
+#endif
+#if NVAR>5
+       ! Faces that took the cell's state take its non-thermal energies and passive scalars too
+       if (fb /= 0) then
+#if NENER>0
+          do irad = 1, nener
+             if (btest(fb, 0)) right_interfaces_x%prad(i-2, j-2, k-2, irad) = prad_sub(i, j, k, irad)
+             if (btest(fb, 1)) left_interfaces_x%prad(i-1, j-2, k-2, irad) = prad_sub(i, j, k, irad)
+             if (btest(fb, 2)) right_interfaces_y%prad(i-2, j-2, k-2, irad) = prad_sub(i, j, k, irad)
+             if (btest(fb, 3)) left_interfaces_y%prad(i-2, j-1, k-2, irad) = prad_sub(i, j, k, irad)
+             if (btest(fb, 4)) right_interfaces_z%prad(i-2, j-2, k-2, irad) = prad_sub(i, j, k, irad)
+             if (btest(fb, 5)) left_interfaces_z%prad(i-2, j-2, k-1, irad) = prad_sub(i, j, k, irad)
+          end do
+#endif
+#if NVAR>5+NENER
+          do n = 1, nscalar
+             if (btest(fb, 0)) right_interfaces_x%scalar(i-2,j-2,k-2,n) = scalar_sub(i,j,k,n)
+             if (btest(fb, 1)) left_interfaces_x%scalar(i-1,j-2,k-2,n) = scalar_sub(i,j,k,n)
+             if (btest(fb, 2)) right_interfaces_y%scalar(i-2,j-2,k-2,n) = scalar_sub(i,j,k,n)
+             if (btest(fb, 3)) left_interfaces_y%scalar(i-2,j-1,k-2,n) = scalar_sub(i,j,k,n)
+             if (btest(fb, 4)) right_interfaces_z%scalar(i-2,j-2,k-2,n) = scalar_sub(i,j,k,n)
+             if (btest(fb, 5)) left_interfaces_z%scalar(i-2,j-2,k-1,n) = scalar_sub(i,j,k,n)
+          end do
+#endif
+       end if
 #endif
     end do
 
@@ -8478,12 +8601,16 @@ contains
           if (ix >= 3 .and. ix <= m+2 .and. iy >= 3 .and. iy <= m+2) then
              do ivar = 1, nvar
                 qR(ix,iy,ivar) = qdt(ix,iy,ifwd(ivar,3)) - hdx * qds(ix,iy,ifwd(ivar,3),3)
-                if (ivar == i_rho) then
-                   if (qR(ix,iy,i_rho) < smallr) qR(ix,iy,i_rho) = q_storage(ix,iy,i_rho,ic)
-                else if (ivar == i_ene) then
+                if (ivar == i_ene) then
                    if (qR(ix,iy,i_ene) < smallp) qR(ix,iy,i_ene) = q_storage(ix,iy,i_ene,ic)
                 end if
              end do
+             ! A face below smallr takes the cell's whole state: first order on that face
+             if (qR(ix,iy,i_rho) < smallr) then
+                do ivar = 1, nvar
+                   qR(ix,iy,ivar) = q_storage(ix,iy,ifwd(ivar,3),ic)
+                end do
+             end if
           end if
           !call syncthreads()
 
@@ -8548,14 +8675,21 @@ contains
              do ivar = 1, nvar
                 qL(ix,iy,ivar) = qdt(ix-1,iy,ivar) + hdx * qds(ix-1,iy,ivar,1)
                 qR(ix,iy,ivar) = qdt(ix  ,iy,ivar) - hdx * qds(ix  ,iy,ivar,1)
-                if (ivar == i_rho) then
-                   if (qL(ix,iy,i_rho) < smallr) qL(ix,iy,i_rho) = q_storage(ix-1,iy,i_rho,ic)
-                   if (qR(ix,iy,i_rho) < smallr) qR(ix,iy,i_rho) = q_storage(ix,iy,i_rho,ic)
-                else if (ivar == i_ene) then
+                if (ivar == i_ene) then
                    if (qL(ix,iy,i_ene) < smallp) qL(ix,iy,i_ene) = q_storage(ix-1,iy,i_ene,ic)
                    if (qR(ix,iy,i_ene) < smallp) qR(ix,iy,i_ene) = q_storage(ix,iy,i_ene,ic)
                 end if
              end do
+             if (qL(ix,iy,i_rho) < smallr) then
+                do ivar = 1, nvar
+                   qL(ix,iy,ivar) = q_storage(ix-1,iy,ivar,ic)
+                end do
+             end if
+             if (qR(ix,iy,i_rho) < smallr) then
+                do ivar = 1, nvar
+                   qR(ix,iy,ivar) = q_storage(ix,iy,ivar,ic)
+                end do
+             end if
           end if
           !call syncthreads()
 
@@ -8603,14 +8737,21 @@ contains
              do ivar = 1, nvar
                 qL(ix,iy,ivar) = qdt(ix,iy-1,ifwd(ivar,2)) + hdx * qds(ix,iy-1,ifwd(ivar,2),2)
                 qR(ix,iy,ivar) = qdt(ix,iy  ,ifwd(ivar,2)) - hdx * qds(ix,iy  ,ifwd(ivar,2),2)
-                if (ivar == i_rho) then
-                   if (qL(ix,iy,i_rho) < smallr) qL(ix,iy,i_rho) = q_storage(ix,iy-1,i_rho,ic)
-                   if (qR(ix,iy,i_rho) < smallr) qR(ix,iy,i_rho) = q_storage(ix,iy,i_rho,ic)
-                else if (ivar == i_ene) then
+                if (ivar == i_ene) then
                    if (qL(ix,iy,i_ene) < smallp) qL(ix,iy,i_ene) = q_storage(ix,iy-1,i_ene,ic)
                    if (qR(ix,iy,i_ene) < smallp) qR(ix,iy,i_ene) = q_storage(ix,iy,i_ene,ic)
                 end if
              end do
+             if (qL(ix,iy,i_rho) < smallr) then
+                do ivar = 1, nvar
+                   qL(ix,iy,ivar) = q_storage(ix,iy-1,ifwd(ivar,2),ic)
+                end do
+             end if
+             if (qR(ix,iy,i_rho) < smallr) then
+                do ivar = 1, nvar
+                   qR(ix,iy,ivar) = q_storage(ix,iy,ifwd(ivar,2),ic)
+                end do
+             end if
           end if
           !call syncthreads()
 
@@ -8659,12 +8800,15 @@ contains
           if (ix >= 3 .and. ix <= m+3 .and. iy >= 3 .and. iy <= m+3) then
              do ivar = 1, nvar
                 qL(ix,iy,ivar) = qdt(ix,iy,ifwd(ivar,3)) + hdx * qds(ix,iy,ifwd(ivar,3),3)
-                if (ivar == i_rho) then
-                   if (qL(ix,iy,i_rho) < smallr) qL(ix,iy,i_rho) = q_storage(ix,iy,i_rho,ic)
-                else if (ivar == i_ene) then
+                if (ivar == i_ene) then
                    if (qL(ix,iy,i_ene) < smallp) qL(ix,iy,i_ene) = q_storage(ix,iy,i_ene,ic)
                 end if
              end do
+             if (qL(ix,iy,i_rho) < smallr) then
+                do ivar = 1, nvar
+                   qL(ix,iy,ivar) = q_storage(ix,iy,ifwd(ivar,3),ic)
+                end do
+             end if
           end if
           !call syncthreads()
        end if
