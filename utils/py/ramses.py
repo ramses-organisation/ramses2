@@ -6,6 +6,7 @@ from astropy.io import ascii
 import os
 import re
 import glob
+import itertools
 
 import time
 
@@ -318,14 +319,6 @@ def rd_part(nout,**kwargs):
     nlevelmax = i.nlevelmax
     boxlen = i.boxlen
 
-    #if ( not (center is None)  and not (radius is None) ):
-    #    info = rd_info(nout)
-    #    cpulist = get_cpu_list(info,**kwargs)
-    #    print("Will open only",len(cpulist),"files")
-    #else:
-    #    cpulist = range(1,ncpu+1)
-    cpulist = range(1,ncpu+1)
-
     if(backup):
         outdir = path+"/backup_"+car1
     else:
@@ -333,14 +326,33 @@ def rd_part(nout,**kwargs):
 
     fields = rd_part_fields(outdir+"/"+prefix+"_header.txt")
 
+    # Segments (first, count) of each file to read, from the index file if any
+    seg = None
+    indexfile = outdir+"/"+prefix+".hilbert"
+    if ( not (center is None)  and not (radius is None) and os.path.exists(indexfile) ):
+        index = rd_hilbert(indexfile)
+        seg = get_part_segments(index,hilbert_boxes(center,radius,boxlen,ndim))
+        cpulist = [icpu for icpu in range(1,ncpu+1) if len(seg[icpu-1]) > 0]
+        if silent==False:
+            print("Will open only",len(cpulist),"files")
+    else:
+        cpulist = range(1,ncpu+1)
+
     prefix2="/"+prefix+"."
-    npart = 0
+    npart_file = np.zeros(ncpu,dtype=np.int64)
     for icpu in cpulist:
         car2 = str(icpu).zfill(5)
         filename = outdir+prefix2+car2
 
-        npart2 = int(np.fromfile(filename,dtype=np.int32,count=1,offset=4)[0])
-        npart = npart + npart2
+        npart_file[icpu-1] = int(np.fromfile(filename,dtype=np.int32,count=1,offset=4)[0])
+
+    if seg is None:
+        seg = [[(0,npart_file[icpu-1])] for icpu in range(1,ncpu+1)]
+
+    npart = 0
+    for icpu in cpulist:
+        for first, count in seg[icpu-1]:
+            npart = npart + count
 
     if silent==False:
         txt = "Found "+str(npart)+" particles"
@@ -355,21 +367,24 @@ def rd_part(nout,**kwargs):
         car2 = str(icpu).zfill(5)
         filename = outdir+prefix2+car2
 
-        npart2 = int(np.fromfile(filename,dtype=np.int32,count=1,offset=4)[0])
+        npart2 = npart_file[icpu-1]
 
         offset = np.int64(8) # prevent overflow
 
         for name, dtype, ncomp in fields:
             data = getattr(p,name)
             for icomp in range(0,ncomp):
-                xp = np.fromfile(filename,dtype=dtype,count=npart2,offset=offset)
+                jpart = ipart
+                for first, count in seg[icpu-1]:
+                    xp = np.fromfile(filename,dtype=dtype,count=count,offset=offset+first*dtype.itemsize)
+                    if(name in part_vector_fields):
+                        data[icomp,jpart:jpart+count] = xp
+                    else:
+                        data[jpart:jpart+count] = xp
+                    jpart = jpart + count
                 offset = offset + npart2*dtype.itemsize
-                if(name in part_vector_fields):
-                    data[icomp,ipart:ipart+npart2] = xp
-                else:
-                    data[ipart:ipart+npart2] = xp
 
-        ipart = ipart + npart2
+        ipart = jpart
 
     if(peak):
         prefix2="/peak_"+prefix+"."
@@ -378,19 +393,20 @@ def rd_part(nout,**kwargs):
             car2 = str(icpu).zfill(5)
             filename = path+"/output_"+car1+prefix2+car2
             npart2 = int(np.fromfile(filename,dtype=np.int32,count=1,offset=4)[0])
-            offset = np.int64(8)
 
-            # read particle halo id
-            hid = np.fromfile(filename,dtype=np.int32,count=npart2,offset=offset)
-            p.halo_id[ipart:ipart+npart2] = hid
-            offset = offset + npart2*4
+            for first, count in seg[icpu-1]:
+                offset = np.int64(8)
 
-            # read particle peak id
-            pid = np.fromfile(filename,dtype=np.int32,count=npart2,offset=offset)
-            p.peak_id[ipart:ipart+npart2] = pid
-            offset = offset + npart2*4
+                # read particle halo id
+                hid = np.fromfile(filename,dtype=np.int32,count=count,offset=offset+first*4)
+                p.halo_id[ipart:ipart+count] = hid
+                offset = offset + npart2*4
 
-            ipart = ipart + npart2
+                # read particle peak id
+                pid = np.fromfile(filename,dtype=np.int32,count=count,offset=offset+first*4)
+                p.peak_id[ipart:ipart+count] = pid
+
+                ipart = ipart + count
 
     # Filtering particles within the input sphere
     if ( not (center is None)  and not (radius is None) ):
@@ -449,13 +465,11 @@ def rd_amr(nout,**kwargs):
     print("Time=",i.texp)
     print("Reading grid data...")
 
-    #if ( not (center is None)  and not (radius is None) ):
-    #    info = rd_info(nout)
-    #    cpulist = get_cpu_list(info,**kwargs)
-    #    print("Will open only",len(cpulist),"files")
-    #else:
-    #    cpulist = range(1,ncpu+1)
-    cpulist = range(1,ncpu+1)
+    if(backup):
+        outdir = path+"/backup_"+car1
+    else:
+        outdir = path+"/output_"+car1
+    seg, cpulist = get_cell_segments(outdir,i,center,radius)
 
     amr=[]
     for ilevel in range(0,nlevelmax):
@@ -480,7 +494,13 @@ def rd_amr(nout,**kwargs):
         for ilevel in range(levelmin-1,nlevelmax):
             offset = skip+4*(ilevel+1-levelmin)
             numbl[ilevel,icpu-1] = np.fromfile(filename,dtype=np.int32,count=1,offset=offset)[0]
-            amr[ilevel].ngrid = amr[ilevel].ngrid + numbl[ilevel,icpu-1]
+
+    if seg is None:
+        seg = [[[(0,numbl[ilevel,icpu-1])] for ilevel in range(levelmin-1,nlevelmax)] for icpu in range(1,ncpu+1)]
+    for icpu in cpulist:
+        for ilevel in range(levelmin-1,nlevelmax):
+            for first, count in seg[icpu-1][ilevel+1-levelmin]:
+                amr[ilevel].ngrid = amr[ilevel].ngrid + count
 
     # Allocating memory
     for ilevel in range(0,nlevelmax):
@@ -502,23 +522,24 @@ def rd_amr(nout,**kwargs):
 
         offset = 12 + 4*(nlevelmax+1-levelmin)
         for ilevel in range(levelmin-1,nlevelmax):
-            ncache = numbl[ilevel,icpu-1]
+            for first, ncache in seg[icpu-1][ilevel+1-levelmin]:
 
-            transfer = np.fromfile(filename,dtype=np.int32,count=nvar*ncache,offset=offset)
-            transfer = np.reshape(transfer,(ncache,nvar))
-            transfer = np.transpose(transfer)
+                transfer = np.fromfile(filename,dtype=np.int32,count=nvar*ncache,offset=offset+first*nvar*4)
+                transfer = np.reshape(transfer,(ncache,nvar))
+                transfer = np.transpose(transfer)
 
-            # Store grid Cartesian index
-            for idim in range(0,ndim):
-                amr[ilevel].xg[idim,iskip[ilevel]:iskip[ilevel]+ncache] = transfer[idim]
+                # Store grid Cartesian index
+                for idim in range(0,ndim):
+                    amr[ilevel].xg[idim,iskip[ilevel]:iskip[ilevel]+ncache] = transfer[idim]
 
-            # Store cell refinement map
-            refined_int = transfer[ndim]
-            for ind in range(0,2**ndim):
-                amr[ilevel].refined[ind,iskip[ilevel]:iskip[ilevel]+ncache] = (refined_int >> ind) & 1
+                # Store cell refinement map
+                refined_int = transfer[ndim]
+                for ind in range(0,2**ndim):
+                    amr[ilevel].refined[ind,iskip[ilevel]:iskip[ilevel]+ncache] = (refined_int >> ind) & 1
 
-            offset = offset + ncache*nvar*4
-            iskip[ilevel] = iskip[ilevel] + ncache
+                iskip[ilevel] = iskip[ilevel] + ncache
+
+            offset = offset + numbl[ilevel,icpu-1]*nvar*4
 
     return amr
 
@@ -545,20 +566,15 @@ def rd_hydro(nout,**kwargs):
     levelmin = i.levelmin
     nlevelmax = i.nlevelmax
 
-    #if ( not (center is None)  and not (radius is None) ):
-    #    info = rd_info(nout)
-    #    cpulist = get_cpu_list(info,**kwargs)
-    #    print("Will open only",len(cpulist),"files")
-    #else:
-    #    cpulist = range(1,ncpu+1)
-    cpulist = range(1,ncpu+1)
+    if(backup):
+        outdir = path+"/backup_"+car1
+    else:
+        outdir = path+"/output_"+car1
+    seg, cpulist = get_cell_segments(outdir,i,center,radius)
 
     # Get number of hydro variables
     car1 = str(nout).zfill(5)
-    if(backup):
-        filename = path+"/backup_"+car1+"/"+prefix+".00001"
-    else:
-        filename = path+"/output_"+car1+"/"+prefix+".00001"
+    filename = outdir+"/"+prefix+"."+str(cpulist[0]).zfill(5)
 
     nvar = np.fromfile(filename,dtype=np.int32,count=1,offset=4)[0]
 
@@ -586,7 +602,13 @@ def rd_hydro(nout,**kwargs):
         for ilevel in range(levelmin-1,nlevelmax):
             offset = skip+4*(ilevel+1-levelmin)
             numbl[ilevel,icpu-1] = np.fromfile(filename,dtype=np.int32,count=1,offset=offset)[0]
-            hydro[ilevel].ngrid = hydro[ilevel].ngrid + numbl[ilevel,icpu-1]
+
+    if seg is None:
+        seg = [[[(0,numbl[ilevel,icpu-1])] for ilevel in range(levelmin-1,nlevelmax)] for icpu in range(1,ncpu+1)]
+    for icpu in cpulist:
+        for ilevel in range(levelmin-1,nlevelmax):
+            for first, count in seg[icpu-1][ilevel+1-levelmin]:
+                hydro[ilevel].ngrid = hydro[ilevel].ngrid + count
 
     # Allocating memory
     for ilevel in range(0,nlevelmax):
@@ -608,27 +630,27 @@ def rd_hydro(nout,**kwargs):
         offset = 16 + 4*(nlevelmax+1-levelmin)
 
         for ilevel in range(levelmin-1,nlevelmax):
-            ncache = numbl[ilevel,icpu-1]
+            for first, ncache in seg[icpu-1][ilevel+1-levelmin]:
+
+                if(backup):
+                    transfer = np.fromfile(filename,dtype=np.float64,count=nvartot*ncache,offset=offset+first*nvartot*8)
+                else:
+                    transfer = np.fromfile(filename,dtype=np.float32,count=nvartot*ncache,offset=offset+first*nvartot*4)
+
+                transfer = np.reshape(transfer,(ncache,nvar,2**ndim))
+                transfer = np.transpose(transfer,(1,2,0))
+
+                # Store cell hydro variables
+                for ivar in range(0,nvar):
+                    for ind in range(0,2**ndim):
+                        hydro[ilevel].u[ivar,ind,iskip[ilevel]:iskip[ilevel]+ncache] = transfer[ivar,ind]
+
+                iskip[ilevel] = iskip[ilevel] + ncache
 
             if(backup):
-                transfer = np.fromfile(filename,dtype=np.float64,count=nvartot*ncache,offset=offset)
+                offset = offset + numbl[ilevel,icpu-1]*nvartot*8
             else:
-                transfer = np.fromfile(filename,dtype=np.float32,count=nvartot*ncache,offset=offset)
-
-            transfer = np.reshape(transfer,(ncache,nvar,2**ndim))
-            transfer = np.transpose(transfer,(1,2,0))
-
-            # Store cell hydro variables
-            for ivar in range(0,nvar):
-                for ind in range(0,2**ndim):
-                    hydro[ilevel].u[ivar,ind,iskip[ilevel]:iskip[ilevel]+ncache] = transfer[ivar,ind]
-
-            if(backup):
-                offset = offset + ncache*nvartot*8
-            else:
-                offset = offset + ncache*nvartot*4
-
-            iskip[ilevel] = iskip[ilevel] + ncache
+                offset = offset + numbl[ilevel,icpu-1]*nvartot*4
 
     return hydro
 
@@ -959,18 +981,18 @@ def rd_cell(nout,**kwargs):
             c.x[idim] = xx+center[idim]
         if geom == "circle":
             if ndim==1:
-                r = np.sqrt((c.x[0]-center[0])**2) - dx
+                r = np.sqrt((c.x[0]-center[0])**2) - c.dx
             elif ndim==2:
-                r = np.sqrt((c.x[0]-center[0])**2+(c.x[1]-center[1])**2) - dx
+                r = np.sqrt((c.x[0]-center[0])**2+(c.x[1]-center[1])**2) - c.dx
             elif ndim==3:
-                r = np.sqrt((c.x[0]-center[0])**2+(c.x[1]-center[1])**2+(c.x[2]-center[2])**2) - dx
+                r = np.sqrt((c.x[0]-center[0])**2+(c.x[1]-center[1])**2+(c.x[2]-center[2])**2) - c.dx
         elif geom == "square":
             if ndim==1:
-                r = np.abs(c.x[0]-center[0]) - dx
+                r = np.abs(c.x[0]-center[0]) - c.dx
             elif ndim==2:
-                r = np.maximum.reduce([np.abs(c.x[0]-center[0]), np.abs(c.x[1]-center[1])]) - dx
+                r = np.maximum.reduce([np.abs(c.x[0]-center[0]), np.abs(c.x[1]-center[1])]) - c.dx
             elif ndim==3:
-                r = np.maximum.reduce([np.abs(c.x[0]-center[0]), np.abs(c.x[1]-center[1]), np.abs(c.x[2]-center[2])]) - dx
+                r = np.maximum.reduce([np.abs(c.x[0]-center[0]), np.abs(c.x[1]-center[1]), np.abs(c.x[2]-center[2])]) - c.dx
         c.ncell = np.count_nonzero(r < radius)
         c.u  = c.u[:,r < radius]
         c.x  = c.x[:,r < radius]
@@ -1345,64 +1367,194 @@ def hilbert2d(x,y,bit_length):
 
     return order
 
-def get_cpu_list(info,**kwargs):
+class HilbertIndex:
+    pass
 
-    center = kwargs.get("center")
-    radius = kwargs.get("radius")
-    center = np.array(center)
-    radius = float(radius)
+def rd_hilbert(filename):
+    """Read a RAMSES Hilbert index file (amr.hilbert, part.hilbert, star.hilbert, ...).
 
-    for ilevel in range(0,info.nlevelmax):
-        dx = 1/2**ilevel
-        if (dx < 2*radius/info.boxlen):
-            break
+    Returns a HilbertIndex object h with the header values h.ndim, h.nhilbert,
+    h.levelmin, h.nlevelmax, h.nfile and h.chunk. For file ifile (0-based) and
+    level ilevel, h.kfirst[ifile][ilevel-h.levelmin] is the array of the first
+    keys of the chunks of that level block, and likewise h.klast, h.istart (0-based
+    item index in the level block) and h.ncount. h.lstart[ifile][ilevel-h.levelmin]
+    is the index of the first item of that level block in the file (particle files).
+    """
+    h = HilbertIndex()
+    with open(filename,"rb") as f:
+        h.ndim, h.nhilbert, h.levelmin, h.nlevelmax, h.nfile, h.chunk = [int(v) for v in np.fromfile(f,dtype=np.int32,count=6)]
+        if(h.nhilbert != 1):
+            raise ValueError(filename+" has nhilbert="+str(h.nhilbert)+", only nhilbert=1 is supported")
+        nlev = h.nlevelmax-h.levelmin+1
+        h.nchunk = np.fromfile(f,dtype=np.int64,count=nlev*h.nfile).reshape(h.nfile,nlev)
+        h.kfirst = []
+        h.klast = []
+        h.istart = []
+        h.ncount = []
+        h.lstart = []
+        for ifile in range(0,h.nfile):
+            h.kfirst.append([])
+            h.klast.append([])
+            h.istart.append([])
+            h.ncount.append([])
+            h.lstart.append([])
+            lstart = 0
+            for ilev in range(0,nlev):
+                n = int(h.nchunk[ifile,ilev])
+                h.kfirst[ifile].append(np.fromfile(f,dtype=np.int64,count=n))
+                h.klast[ifile].append(np.fromfile(f,dtype=np.int64,count=n))
+                h.istart[ifile].append(np.fromfile(f,dtype=np.int64,count=n))
+                h.ncount[ifile].append(np.fromfile(f,dtype=np.int32,count=n).astype(np.int64))
+                h.lstart[ifile].append(lstart)
+                lstart = lstart + int(np.sum(h.ncount[ifile][ilev]))
+    return h
 
-    levelmin = np.max([ilevel,1])
-    bit_length = levelmin-1
-    nmax = 2**bit_length
-    ndim = info.ndim
-    ncpu = info.ncpu
-    nlevelmax = info.nlevelmax
-    dkey = 2**(ndim*(nlevelmax+1-bit_length))
-    ibound = [0, 0, 0, 0, 0, 0]
-    if(bit_length > 0):
-        ibound[0:3] = (center-radius)*nmax/info.boxlen
-        ibound[3:6] = (center+radius)*nmax/info.boxlen
-        ibound[0:3] = np.array(ibound[0:3]).astype(int)
-        ibound[3:6] = np.array(ibound[3:6]).astype(int)
-        ndom = 8
-        idom = [ibound[0], ibound[3], ibound[0], ibound[3], ibound[0], ibound[3], ibound[0], ibound[3]]
-        jdom = [ibound[1], ibound[1], ibound[4], ibound[4], ibound[1], ibound[1], ibound[4], ibound[4]]
-        kdom = [ibound[2], ibound[2], ibound[2], ibound[2], ibound[5], ibound[5], ibound[5], ibound[5]]
-        order_min = hilbert3d(idom,jdom,kdom,bit_length)
-    else:
-        ndom = 1
-        order_min = np.array([0.])
+def hilbert_key(ix,nbit,ndim):
+    """Hilbert keys of the cells of integer coordinates ix[0:ndim,:] on a grid
+    of 2**nbit cells per dimension, as hilbert_key(ix,nbit) in amr/hilbert.f90
+    (ndim*nbit <= 63). Returns an int64 array."""
+    state3d = np.array([ 1, 2, 3, 2, 4, 5, 3, 5,   0, 1, 3, 2, 7, 6, 4, 5,
+                         2, 6, 0, 7, 8, 8, 0, 7,   0, 7, 1, 6, 3, 4, 2, 5,
+                         0, 9,10, 9, 1, 1,11,11,   0, 3, 7, 4, 1, 2, 6, 5,
+                         6, 0, 6,11, 9, 0, 9, 8,   2, 3, 1, 0, 5, 4, 6, 7,
+                        11,11, 0, 7, 5, 9, 0, 7,   4, 3, 5, 2, 7, 0, 6, 1,
+                         4, 4, 8, 8, 0, 6,10, 6,   6, 5, 1, 2, 7, 4, 0, 3,
+                         5, 7, 5, 3, 1, 1,11,11,   4, 7, 3, 0, 5, 6, 2, 1,
+                         6, 1, 6,10, 9, 4, 9,10,   6, 7, 5, 4, 1, 0, 2, 3,
+                        10, 3, 1, 1,10, 3, 5, 9,   2, 5, 3, 4, 1, 6, 0, 7,
+                         4, 4, 8, 8, 2, 7, 2, 3,   2, 1, 5, 6, 3, 0, 4, 7,
+                         7, 2,11, 2, 7, 5, 8, 5,   4, 5, 7, 6, 3, 2, 0, 1,
+                        10, 3, 2, 6,10, 3, 4, 4,   6, 1, 7, 0, 5, 2, 4, 3 ]).reshape((8,2,12),order='F')
+    state2d = np.array([ 1, 0, 2, 0,   0, 1, 3, 2,   0, 3, 1, 1,   0, 3, 1, 2,
+                         2, 2, 0, 3,   2, 1, 3, 0,   3, 1, 3, 2,   2, 3, 1, 0 ]).reshape((4,2,4),order='F')
 
-    bounding_min = order_min*dkey
-    bounding_max = (order_min+1)*dkey
+    ix = np.asarray(ix,dtype=np.int64).reshape(ndim,-1)
+    key = np.zeros(ix.shape[1],dtype=np.int64)
+    cstate = np.zeros(ix.shape[1],dtype=np.int64)
+    for i in range(nbit-1,-1,-1):
+        bit = (ix >> i) & 1
+        if ndim==3:
+            sdigit = 4*bit[0]+2*bit[1]+bit[2]
+            hdigit = state3d[sdigit,1,cstate]
+            cstate = state3d[sdigit,0,cstate]
+        elif ndim==2:
+            sdigit = 2*bit[0]+bit[1]
+            hdigit = state2d[sdigit,1,cstate]
+            cstate = state2d[sdigit,0,cstate]
+        else:
+            hdigit = bit[0]
+        key = (key << ndim) + hdigit
+    return key
 
-    cpu_min = np.zeros(ndom, dtype=int)
-    cpu_max = np.zeros(ndom, dtype=int)
-    for icpu in range(0,ncpu):
-        for idom in range(0,ndom):
-            if( (info.bound_key[icpu] <= bounding_min[idom]) and (info.bound_key[icpu+1] > bounding_min[idom]) ):
-                cpu_min[idom] = icpu+1
-            if( (info.bound_key[icpu] < bounding_max[idom]) and (info.bound_key[icpu+1] >= bounding_max[idom]) ):
-                cpu_max[idom] = icpu+1
+def hilbert_boxes(center,radius,boxlen,ndim):
+    """The cube [center-radius,center+radius] of the periodic domain, in units
+    of the box size, as a list of up to 2**ndim boxes inside [0,1]. Each box is
+    an array box[0:2,0:ndim] of lower and upper bounds."""
+    ranges = []
+    for idim in range(0,ndim):
+        lo = (center[idim]-radius)/boxlen
+        hi = (center[idim]+radius)/boxlen
+        if hi-lo >= 1:
+            ranges.append([(0.,1.)])
+        elif lo < 0:
+            ranges.append([(lo+1,1.),(0.,hi)])
+        elif hi > 1:
+            ranges.append([(lo,1.),(0.,hi-1)])
+        else:
+            ranges.append([(lo,hi)])
+    return [np.array(piece).T for piece in itertools.product(*ranges)]
 
+def get_segments(index,ilevel,boxes):
+    """Segments of the level-ilevel blocks to read to get all items in the boxes
+    (from hilbert_boxes), as get_segments in utils/f90/hilbert_index.f90.
 
-    ncpu_read = 0
-    cpu_read = np.zeros(ncpu, dtype=bool)
-    cpu_list = []
-    for idom in range(0,ndom):
-        for icpu in range(cpu_min[idom]-1,cpu_max[idom]):
-            if ( not cpu_read[icpu] ):
-                cpu_list.append(icpu+1)
-                ncpu_read = ncpu_read+1
-                cpu_read[icpu] = True
+    Returns a list over files (0-based) of lists of segments (first, count):
+    the items first to first+count-1 (0-based) of the level-ilevel block of the file.
+    """
+    ndim = index.ndim
+    if ilevel < index.levelmin or ilevel > index.nlevelmax:
+        return [[] for ifile in range(0,index.nfile)]
 
-    return cpu_list
+    # Key intervals at level ilevel of the cells of level b touching each box,
+    # b being the coarsest level with cells at least as large as the box
+    int_lo = []
+    int_hi = []
+    for box in boxes:
+        dmax = np.max(box[1]-box[0])
+        b = 0
+        while b < ilevel-1 and 0.5**(b+1) >= dmax:
+            b = b+1
+        i0 = np.clip((box[0]*2.0**b).astype(np.int64),0,2**b-1)
+        i1 = np.clip((box[1]*2.0**b).astype(np.int64),0,2**b-1)
+        ix = np.zeros([ndim,2**ndim],dtype=np.int64)
+        for icorner in range(0,2**ndim):
+            for idim in range(0,ndim):
+                ix[idim,icorner] = i1[idim] if (icorner >> idim) & 1 else i0[idim]
+        kc = hilbert_key(ix,b,ndim)
+        int_lo.append(kc << (ndim*(ilevel-1-b)))
+        int_hi.append(((kc+1) << (ndim*(ilevel-1-b)))-1)
+    int_lo = np.concatenate(int_lo)
+    int_hi = np.concatenate(int_hi)
+
+    # Keep the chunks meeting an interval, merge neighbours in the same file
+    seg = []
+    for ifile in range(0,index.nfile):
+        ilev = ilevel-index.levelmin
+        kfirst = index.kfirst[ifile][ilev]
+        klast = index.klast[ifile][ilev]
+        istart = index.istart[ifile][ilev]
+        ncount = index.ncount[ifile][ilev]
+        keep = np.any((kfirst[:,None] <= int_hi[None,:]) & (klast[:,None] >= int_lo[None,:]),axis=1)
+        edge = np.diff(np.concatenate(([0],keep.astype(np.int8),[0])))
+        jstart = np.flatnonzero(edge == 1)
+        jend = np.flatnonzero(edge == -1)
+        seg.append([(int(istart[j0]),int(np.sum(ncount[j0:j1]))) for j0, j1 in zip(jstart,jend)])
+    return seg
+
+def get_part_segments(index,boxes):
+    """Segments of the particle files to read to get all particles in the boxes
+    (from hilbert_boxes), as get_part_segments in utils/f90/hilbert_index.f90.
+
+    Returns a list over files (0-based) of lists of segments (first, count):
+    the particles first to first+count-1 (0-based) of the file, in file order.
+    """
+    # Particle files store single precision positions, while the keys of the
+    # index come from double precision ones: widen the boxes so that particles
+    # rounded onto a face of a box are kept.
+    wboxes = [box+np.array([[-1e-6],[1e-6]]) for box in boxes]
+
+    seg = [[] for ifile in range(0,index.nfile)]
+    for ilevel in range(index.levelmin,index.nlevelmax+1):
+        lseg = get_segments(index,ilevel,wboxes)
+        for ifile in range(0,index.nfile):
+            lstart = index.lstart[ifile][ilevel-index.levelmin]
+            seg[ifile] += [(lstart+first,count) for first, count in lseg[ifile]]
+    return seg
+
+def get_cell_segments(outdir,info,center,radius):
+    """Segments of the oct-based files (amr, hydro, grav, rt, cr) of directory
+    outdir to read with center and radius, from amr.hilbert.
+
+    Returns (seg, cpulist): seg[icpu-1][ilevel-levelmin] is the list of segments
+    (first, count) of the level-ilevel block of file icpu (first is 0-based) and
+    cpulist lists the files with at least one segment. Without center and radius
+    or without amr.hilbert, seg is None and cpulist lists all files.
+    """
+    indexfile = outdir+"/amr.hilbert"
+    if ( center is None or radius is None or not os.path.exists(indexfile) ):
+        return None, range(1,info.ncpu+1)
+
+    index = rd_hilbert(indexfile)
+    seg = [[] for icpu in range(1,info.ncpu+1)]
+    for ilevel in range(index.levelmin,index.nlevelmax+1):
+        # rd_cell keeps the cells whose center is closer than radius plus their size
+        boxes = hilbert_boxes(center,radius+info.boxlen/2**ilevel,info.boxlen,info.ndim)
+        lseg = get_segments(index,ilevel,boxes)
+        for icpu in range(1,info.ncpu+1):
+            seg[icpu-1].append(lseg[icpu-1])
+    cpulist = [icpu for icpu in range(1,info.ncpu+1) if any(len(s) > 0 for s in seg[icpu-1])]
+    print("Will open only",len(cpulist),"files")
+    return seg, cpulist
 
 def visu(x,y,dx,v,**kwargs):
     '''The simple visualization function visu() make a 2D scatter plot from RAMSES AMR data.
