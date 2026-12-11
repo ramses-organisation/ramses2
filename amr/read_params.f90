@@ -956,7 +956,7 @@ subroutine m_read_params(pst)
      write(*,*)'Error: output_sort must be none or hilbert'
      nml_ok=.false.
   endif
-  if(hilbert_chunk<1)then
+  if(output_sort=='hilbert'.and.hilbert_chunk<1)then
      write(*,*)'Error: hilbert_chunk must be >= 1'
      nml_ok=.false.
   endif

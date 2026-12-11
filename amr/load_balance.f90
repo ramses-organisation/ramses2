@@ -1954,9 +1954,8 @@ end subroutine balance_part
 subroutine balance_hilbert_key_bisection(s,p,ilevel,domain_part)
   use amr_parameters, only: nhilbert, ndim
   use pm_commons, only: part_t
-  use ramses_commons, only: ramses_t
+  use ramses_commons, only: ramses_t, sort_hilbert
   use domain_m, only: domain_t
-  use rho_fine_module, only: sort_hilbert
   use hilbert
   use mpi
   implicit none
@@ -2126,9 +2125,8 @@ end subroutine balance_hilbert_key_bisection
 subroutine balance_hilbert_key_sort(s,p,ilevel,domain_part)
   use amr_parameters, only: nhilbert, ndim, twotondim
   use pm_commons, only: part_t
-  use ramses_commons, only: ramses_t
+  use ramses_commons, only: ramses_t, sort_hilbert
   use domain_m, only: domain_t
-  use rho_fine_module, only: sort_hilbert
   use nbors_utils
   use cache_commons
   use cache
