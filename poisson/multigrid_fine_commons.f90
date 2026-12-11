@@ -432,15 +432,12 @@ subroutine build_mg(s,m,ifinelevel)
   type(mesh_t)::m
   integer,intent(in)::ifinelevel
 
-  integer::icoarselevel,igrid,inbor,idim,ichild,grid_cpu,ind,ifather
-  integer(kind=8),dimension(0:ndim)::hash_key,hash_father,hash_nbor
+  integer::icoarselevel,igrid,ichild,grid_cpu,ind,ifather
+  integer(kind=8),dimension(0:ndim)::hash_father
   integer(kind=4),dimension(1:ndim)::cart_key
-  integer,dimension(1:3,1:8),save::shift_oct=reshape(&
-       & (/-1,-1,-1,+1,-1,-1,-1,+1,-1,+1,+1,-1,&
-       &   -1,-1,+1,+1,-1,+1,-1,+1,+1,+1,+1,+1/),(/3,8/))
   integer(kind=8),dimension(1:nhilbert)::hk
   integer(kind=8),dimension(1:ndim)::ix
-  logical::in_rank,in_domain
+  logical::in_rank
   type(msg_small_realdp)::dummy_small_realdp
 
   associate(r=>s%r,g=>s%g,m_mg=>s%m_mg,mdl=>s%mdl)
@@ -456,116 +453,90 @@ subroutine build_mg(s,m,ifinelevel)
   ! Loop over fine grids
   do igrid=m%head(ifinelevel),m%tail(ifinelevel)
 
-     hash_key(1:ndim)=m%grid(igrid)%ckey(1:ndim)
-
-     ! Gather twotondim neighboring father grids
-     do inbor=1,twotondim
-
 #ifndef WITHOUTMPI
-        ! If counter is good, check on incoming messages and perform actions
-        if(mdl%mail_counter==32)then
-           call check_mail(mdl,MPI_REQUEST_NULL)
-           mdl%mail_counter=0
-        endif
-        mdl%mail_counter=mdl%mail_counter+1
+     ! If counter is good, check on incoming messages and perform actions
+     if(mdl%mail_counter==32)then
+        call check_mail(mdl,MPI_REQUEST_NULL)
+        mdl%mail_counter=0
+     endif
+     mdl%mail_counter=mdl%mail_counter+1
 #endif
-        ! Get neighboring grid
-        hash_nbor(1:ndim)=hash_key(1:ndim)+shift_oct(1:ndim,inbor)
+     ! Father grid only: octs outside the fathers are fully masked (mask=-1),
+     ! which is the same as a missing oct for the multigrid solver
+     hash_father(1:ndim)=m%grid(igrid)%ckey(1:ndim)/2
 
-        ! Periodic boundary conditions
-        do idim=1,ndim
-           if(r%periodic(idim))then
-              if(hash_nbor(idim)< m%box_ckey_min(idim,ifinelevel))hash_nbor(idim)=m%box_ckey_max(idim,ifinelevel)-1
-              if(hash_nbor(idim)>=m%box_ckey_max(idim,ifinelevel))hash_nbor(idim)=m%box_ckey_min(idim,ifinelevel)
-           endif
-        enddo
-        hash_father(1:ndim)=hash_nbor(1:ndim)/2
+     ! Access hash table
+     ifather=hash_getp(m_mg%grid_dict,hash_father)
 
-        in_domain = .true.
-        do idim = 1, ndim
-           in_domain = in_domain .and. hash_father(idim) .ge. m_mg%box_ckey_min(idim,icoarselevel) &
-                &                .and. hash_father(idim) .lt. m_mg%box_ckey_max(idim,icoarselevel)
-        end do
+     ! If grid does not exist, create it in memory
+     if(ifather<=0)then
 
-        if(in_domain)then
+        ! Compute Cartesian keys of new oct
+        cart_key(1:ndim)=int(hash_father(1:ndim),kind=4)
 
-           ! Access hash table
-           ifather=hash_getp(m_mg%grid_dict,hash_father)
+        ! Compute Hilbert keys of new octs
+        ix(1:ndim)=cart_key(1:ndim)
+        hk(1:nhilbert)=hilbert_key(ix,icoarselevel-1)
 
-           ! If grid does not exist, create it in memory
-           if(ifather<=0)then
+        ! Check if grid sits inside processor boundaries
+        in_rank = ge_keys(hk,m_mg%domain(icoarselevel)%b(1:nhilbert,mdl_self(mdl)-1)).and. &
+             &    gt_keys(m_mg%domain(icoarselevel)%b(1:nhilbert,mdl_self(mdl)),hk)
 
-              ! Compute Cartesian keys of new oct
-              cart_key(1:ndim)=int(hash_father(1:ndim),kind=4)
+        if(in_rank)then
 
-              ! Compute Hilbert keys of new octs
-              ix(1:ndim)=cart_key(1:ndim)
-              hk(1:nhilbert)=hilbert_key(ix,icoarselevel-1)
-
-              ! Check if grid sits inside processor boundaries
-              in_rank = ge_keys(hk,m_mg%domain(icoarselevel)%b(1:nhilbert,mdl_self(mdl)-1)).and. &
-                   &    gt_keys(m_mg%domain(icoarselevel)%b(1:nhilbert,mdl_self(mdl)),hk)
-
-              if(in_rank)then
-
-                 ! Set grid index to a virtual grid in local main memory
-                 ichild=m_mg%ifree
-                 ! Go to next main memory free line
-                 m_mg%ifree=m_mg%ifree+1
-                 if(m_mg%ifree.GT.m_mg%ngridmax)then
-                    write(*,*)'No more free memory'
-                    write(*,*)'in multigrid'
-                    write(*,*)'Increase ngridmax_mg'
-                    call mdl_abort(mdl)
-                 end if
-                 ! Insert new grid in hash table
-                 call hash_setp(m_mg%grid_dict,hash_father,ichild)
-
-              else
-
-                 ! Otherwise, determine parent processor and use the cache
-                 grid_cpu = m_mg%domain(icoarselevel)%get_rank(hk)
-                 ! If next cache line is occupied, free it.
-                 if(m_mg%occupied(m_mg%free_cache))call destage(mdl,m_mg%ngridmax+m_mg%free_cache)
-                 ! Set grid index to a virtual grid in local cache memory
-                 ichild=m_mg%ngridmax+m_mg%free_cache
-                 m_mg%occupied(m_mg%free_cache)=.true.
-                 m_mg%parent_cpu(m_mg%free_cache)=grid_cpu
-                 m_mg%dirty(m_mg%free_cache)=.true.
-                 m_mg%ghost_parent_grid(m_mg%free_cache)=0
-                 m_mg%ghost_parent_cell(m_mg%free_cache)=0
-                 ! Go to next free cache line
-                 m_mg%free_cache=m_mg%free_cache+1
-                 m_mg%ncache=m_mg%ncache+1
-                 if(m_mg%free_cache.GT.m_mg%ncachemax)m_mg%free_cache=1
-                 if(m_mg%ncache.GT.m_mg%ncachemax)m_mg%ncache=m_mg%ncachemax
-                 ! Insert new grid in hash table
-                 call hash_setp(m_mg%grid_dict,hash_father,ichild)
-
-              endif
-
-              ! Set oct properties
-              m_mg%grid(ichild)%lev=icoarselevel
-              m_mg%grid(ichild)%ckey(1:ndim)=cart_key(1:ndim)
-              m_mg%grid(ichild)%hkey(1:nhilbert)=hk(1:nhilbert)
-              m_mg%grid(ichild)%refined(1:twotondim)=.true.
-
-              ! Set flag arrays
-              m_mg%flag1(1:twotondim,ichild)=0
-              m_mg%flag2(1:twotondim,ichild)=0
-
-              ! Intitialize gravity variables
-              do ind=1,twotondim
-                 m_mg%f(ind,1:ndim,ichild)=0
-                 m_mg%phi(ind,ichild)=0
-              enddo
-
+           ! Set grid index to a virtual grid in local main memory
+           ichild=m_mg%ifree
+           ! Go to next main memory free line
+           m_mg%ifree=m_mg%ifree+1
+           if(m_mg%ifree.GT.m_mg%ngridmax)then
+              write(*,*)'No more free memory'
+              write(*,*)'in multigrid'
+              write(*,*)'Increase ngridmax_mg'
+              call mdl_abort(mdl)
            end if
+           ! Insert new grid in hash table
+           call hash_setp(m_mg%grid_dict,hash_father,ichild)
 
-        end if
+        else
 
-     end do
-     ! End loop over coarse neighbors
+           ! Otherwise, determine parent processor and use the cache
+           grid_cpu = m_mg%domain(icoarselevel)%get_rank(hk)
+           ! If next cache line is occupied, free it.
+           if(m_mg%occupied(m_mg%free_cache))call destage(mdl,m_mg%ngridmax+m_mg%free_cache)
+           ! Set grid index to a virtual grid in local cache memory
+           ichild=m_mg%ngridmax+m_mg%free_cache
+           m_mg%occupied(m_mg%free_cache)=.true.
+           m_mg%parent_cpu(m_mg%free_cache)=grid_cpu
+           m_mg%dirty(m_mg%free_cache)=.true.
+           m_mg%ghost_parent_grid(m_mg%free_cache)=0
+           m_mg%ghost_parent_cell(m_mg%free_cache)=0
+           ! Go to next free cache line
+           m_mg%free_cache=m_mg%free_cache+1
+           m_mg%ncache=m_mg%ncache+1
+           if(m_mg%free_cache.GT.m_mg%ncachemax)m_mg%free_cache=1
+           if(m_mg%ncache.GT.m_mg%ncachemax)m_mg%ncache=m_mg%ncachemax
+           ! Insert new grid in hash table
+           call hash_setp(m_mg%grid_dict,hash_father,ichild)
+
+        endif
+
+        ! Set oct properties
+        m_mg%grid(ichild)%lev=icoarselevel
+        m_mg%grid(ichild)%ckey(1:ndim)=cart_key(1:ndim)
+        m_mg%grid(ichild)%hkey(1:nhilbert)=hk(1:nhilbert)
+        m_mg%grid(ichild)%refined(1:twotondim)=.true.
+
+        ! Set flag arrays
+        m_mg%flag1(1:twotondim,ichild)=0
+        m_mg%flag2(1:twotondim,ichild)=0
+
+        ! Intitialize gravity variables
+        do ind=1,twotondim
+           m_mg%f(ind,1:ndim,ichild)=0
+           m_mg%phi(ind,ichild)=0
+        enddo
+
+     end if
 
   end do
   ! End loop over grids
