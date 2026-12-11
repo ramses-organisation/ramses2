@@ -385,7 +385,8 @@ subroutine output_peak_part(s,p,filename)
   use amr_parameters, only: ndim,i8b,flen
   use ramses_commons, only: ramses_t,open_part_file,close_part_file
   use pm_commons, only: part_t
-  use posix_io, only: pio_t,pio_open,pio_write_array,pio_close
+  use posix_io, only: pio_t,pio_open,pio_close
+  use output_part_module, only: hilbert_sort_part,write_part_column
   implicit none
   type(ramses_t)::s
   type(part_t)::p
@@ -398,8 +399,16 @@ subroutine output_peak_part(s,p,filename)
   integer(kind=8)::offset
   integer,allocatable,dimension(:)::id
   type(pio_t)::f
+  integer(kind=8),dimension(s%r%levelmin:s%r%nlevelmax)::ishift
+  integer(kind=8),allocatable,dimension(:,:)::hrec
 
   associate(r=>s%r,g=>s%g)
+
+  ! Same particle order as the particle files (see output_part)
+  if(r%output_sort=='hilbert')then
+     call hilbert_sort_part(s,p,hrec,ishift)
+     deallocate(hrec)
+  endif
 
   call open_part_file(s,p,filename,nskip,ilun)
   call pio_open(f,ilun)
@@ -411,14 +420,14 @@ subroutine output_peak_part(s,p,filename)
      id(i)=p%hid(i)
   end do
   offset=nskip(1)-1
-  call pio_write_array(f,id,offset)
+  call write_part_column(s,p,f,id,offset,ishift)
 
   ! Write peak id
   do i=1,p%npart
      id(i)=p%pid(i)
   end do
   offset=nskip(2)-1
-  call pio_write_array(f,id,offset)
+  call write_part_column(s,p,f,id,offset,ishift)
 
   deallocate(id)
 

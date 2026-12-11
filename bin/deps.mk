@@ -97,7 +97,7 @@ neq_cooling_module.o: amr_commons.o amr_parameters.o constants.o coolrates_modul
 newdt_fine.o: amr_commons.o amr_parameters.o constants.o courant_fine.o cr_init_flow_fine.o mdl.o mdl_commons.o pm_commons.o pm_parameters.o ramses_commons.o
 oct_commons.o: amr_parameters.o
 output_amr.o: amr_commons.o amr_parameters.o constants.o cooling_module.o gadgetreadfile.o hydro_commons.o mdl.o mdl_commons.o output_cr.o output_hydro.o output_part.o output_poisson.o output_rt.o pm_commons.o posix_io.o ramses_commons.o rt_spectra.o turb_commons.o
-output_clump.o: amr_commons.o amr_parameters.o clfind_commons.o clump_merger.o mdl.o mdl_commons.o pm_commons.o posix_io.o ramses_commons.o
+output_clump.o: amr_commons.o amr_parameters.o clfind_commons.o clump_merger.o mdl.o mdl_commons.o output_part.o pm_commons.o posix_io.o ramses_commons.o
 output_cr.o: amr_commons.o amr_parameters.o constants.o cr_parameters.o mdl.o mdl_commons.o posix_io.o ramses_commons.o
 output_hydro.o: amr_commons.o amr_parameters.o hydro_parameters.o mdl.o mdl_commons.o posix_io.o ramses_commons.o
 output_part.o: amr_commons.o amr_parameters.o hilbert.o mdl.o mdl_commons.o pm_commons.o posix_io.o ramses_commons.o

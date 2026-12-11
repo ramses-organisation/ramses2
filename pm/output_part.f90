@@ -97,8 +97,7 @@ end subroutine r_output_part
 !#######################################################
 subroutine output_part(s,p,filename)
   use amr_parameters, only: ndim,i8b,flen,nhilbert
-  use ramses_commons, only: ramses_t,open_part_file,close_part_file,sort_hilbert, &
-       & hilbert_index_records,write_hilbert_index
+  use ramses_commons, only: ramses_t,open_part_file,close_part_file,write_hilbert_index
   use hilbert, only: hilbert_key
   use pm_commons, only: part_t
   use posix_io, only: pio_t,pio_open,pio_close
@@ -118,28 +117,17 @@ subroutine output_part(s,p,filename)
   type(pio_t)::f
   integer::ilevel,ipart
   integer(kind=8)::k
-  integer,dimension(1:ndim)::ix
   integer(kind=8),dimension(1:ndim)::ix8
-  integer(kind=8),dimension(s%r%levelmin:s%r%nlevelmax)::npart_lev,ishift
+  integer(kind=8),dimension(s%r%levelmin:s%r%nlevelmax)::ishift
   integer(kind=8),allocatable,dimension(:,:)::hrec
   real(kind=8)::ckey_factor
   character(LEN=flen)::fileidx
 
   associate(r=>s%r,g=>s%g,m=>s%m)
 
-  ! Sort the particles of each level by Hilbert key into p%sortp, which
-  ! is scratch until the next rho_fine. The particle arrays are not
-  ! touched: each column is written level by level in that order.
+  ! Sort the particles of each level by Hilbert key into p%sortp
   if(r%output_sort=='hilbert')then
-     do ilevel=r%levelmin,r%nlevelmax
-        npart_lev(ilevel)=p%tailp(ilevel)-p%headp(ilevel)+1
-        do i=p%headp(ilevel),p%tailp(ilevel)
-           p%sortp(i)=i
-        end do
-        ix=0
-        call sort_hilbert(r,g,m,p,p%headp(ilevel),p%tailp(ilevel),ix,0,1,ilevel-1)
-     end do
-     call hilbert_index_records(s,npart_lev,hrec,ishift)
+     call hilbert_sort_part(s,p,hrec,ishift)
   endif
 
   call open_part_file(s,p,filename,nskip,ilun)
@@ -346,6 +334,48 @@ subroutine output_part(s,p,filename)
   end associate
 
 end subroutine output_part
+!#######################################################
+!#######################################################
+!#######################################################
+!#######################################################
+subroutine hilbert_sort_part(s,p,hrec,ishift)
+  use amr_parameters, only: ndim
+  use ramses_commons, only: ramses_t,sort_hilbert,hilbert_index_records
+  use pm_commons, only: part_t
+  implicit none
+  type(ramses_t)::s
+  type(part_t)::p
+  integer(kind=8),allocatable,dimension(:,:),intent(out)::hrec
+  integer(kind=8),dimension(s%r%levelmin:s%r%nlevelmax),intent(out)::ishift
+  !-----------------------------------------------------------
+  ! Sort the particles of each level by Hilbert key into p%sortp,
+  ! which is scratch until the next rho_fine. The particle arrays
+  ! are not touched: each column is written level by level in that
+  ! order by write_part_column. Returns the index records and the
+  ! level offsets of hilbert_index_records. Used by output_part and
+  ! output_peak_part, so that both files list particles in the same order.
+  !-----------------------------------------------------------
+  integer::ilevel,i
+  integer,dimension(1:ndim)::ix
+  integer(kind=8),dimension(s%r%levelmin:s%r%nlevelmax)::npart_lev
+
+  associate(r=>s%r,g=>s%g,m=>s%m)
+
+  if(r%output_sort=='hilbert')then
+     do ilevel=r%levelmin,r%nlevelmax
+        npart_lev(ilevel)=p%tailp(ilevel)-p%headp(ilevel)+1
+        do i=p%headp(ilevel),p%tailp(ilevel)
+           p%sortp(i)=i
+        end do
+        ix=0
+        call sort_hilbert(r,g,m,p,p%headp(ilevel),p%tailp(ilevel),ix,0,1,ilevel-1)
+     end do
+     call hilbert_index_records(s,npart_lev,hrec,ishift)
+  endif
+
+  end associate
+
+end subroutine hilbert_sort_part
 !#######################################################
 !#######################################################
 !#######################################################
