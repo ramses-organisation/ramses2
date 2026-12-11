@@ -11,6 +11,12 @@ module hilbert_index
   ! (seg_first is 0-based). Files without a segment need not be opened.
   ! nseg=-1 means there is no index file (output_sort='none'): read everything.
   !
+  ! call get_part_segments(indexfile,box,nseg,seg_file,seg_first,seg_count)
+  !
+  ! Same for particle files, over all levels at once: seg_first is counted
+  ! from the first particle of the file (its level blocks follow each other),
+  ! and the segments are sorted by file, then by position in the file.
+  !
   ! The box is covered by at most 2**ndim cells at the coarsest level whose
   ! cell size is at least the box size. All octs (or particles) of level
   ! ilevel in such a cell have keys in one interval, so a chunk of the index
@@ -18,12 +24,12 @@ module hilbert_index
   !--------------------------------------------------------------------------
   implicit none
   private
-  public::get_segments,hilbert_key
+  public::get_segments,get_part_segments,hilbert_key
 
   ! Content of the last index file read
   character(len=512)::current=' '
   integer::ndim,nhilbert,levelmin,nlevelmax,nfile,hchunk
-  integer(kind=8),allocatable,dimension(:,:)::nchunk,ichunk
+  integer(kind=8),allocatable,dimension(:,:)::nchunk,ichunk,lstart
   integer(kind=8),allocatable,dimension(:)::kfirst,klast,istart
   integer,allocatable,dimension(:)::ncount
 
@@ -107,12 +113,66 @@ contains
 
   end subroutine get_segments
   !==========================================================================
+  subroutine get_part_segments(indexfile,box,nseg,seg_file,seg_first,seg_count)
+    character(len=*),intent(in)::indexfile
+    real(kind=8),dimension(1:2,1:3),intent(in)::box
+    integer,intent(out)::nseg
+    integer,allocatable,dimension(:),intent(out)::seg_file
+    integer(kind=8),allocatable,dimension(:),intent(out)::seg_first,seg_count
+
+    integer::ilevel,nl,k,ifile,nall
+    integer,allocatable,dimension(:)::lfile,afile
+    integer(kind=8),allocatable,dimension(:)::lfirst,lcount,afirst,acount
+    real(kind=8),dimension(1:2,1:3)::wbox
+    logical::ok
+
+    inquire(file=indexfile,exist=ok)
+    if(.not.ok)then
+       nseg=-1
+       return
+    endif
+    if(indexfile/=current)call read_index(indexfile)
+
+    ! Particle files store single precision positions, while the keys of the
+    ! index come from double precision ones: widen the box so that particles
+    ! rounded onto a face of the box are kept.
+    wbox(1,:)=box(1,:)-1d-6
+    wbox(2,:)=box(2,:)+1d-6
+
+    ! Segments of all levels, positions counted from the start of the file
+    allocate(afile(sum(nchunk)),afirst(sum(nchunk)),acount(sum(nchunk)))
+    nall=0
+    do ilevel=levelmin,nlevelmax
+       call get_segments(indexfile,ilevel,wbox,nl,lfile,lfirst,lcount)
+       do k=1,nl
+          nall=nall+1
+          afile(nall)=lfile(k)
+          afirst(nall)=lstart(ilevel,lfile(k))+lfirst(k)
+          acount(nall)=lcount(k)
+       end do
+    end do
+
+    ! Sort by file (positions already increase with level within a file)
+    allocate(seg_file(nall),seg_first(nall),seg_count(nall))
+    nseg=0
+    do ifile=1,nfile
+       do k=1,nall
+          if(afile(k)/=ifile)cycle
+          nseg=nseg+1
+          seg_file(nseg)=afile(k)
+          seg_first(nseg)=afirst(k)
+          seg_count(nseg)=acount(k)
+       end do
+    end do
+
+  end subroutine get_part_segments
+  !==========================================================================
   subroutine read_index(indexfile)
     character(len=*),intent(in)::indexfile
     integer::ilun,ifile,ilevel
     integer(kind=8)::n,ntot
 
-    if(allocated(nchunk))deallocate(nchunk,ichunk,kfirst,klast,istart,ncount)
+    if(allocated(nchunk))deallocate(nchunk,ichunk,lstart,kfirst,klast,istart,ncount)
     open(newunit=ilun,file=indexfile,access='stream',action='read',form='unformatted')
     read(ilun)ndim,nhilbert,levelmin,nlevelmax,nfile,hchunk
     if(nhilbert/=1)then
@@ -120,6 +180,7 @@ contains
        stop 'get_segments: only nhilbert=1 is supported'
     endif
     allocate(nchunk(levelmin:nlevelmax,1:nfile),ichunk(levelmin:nlevelmax,1:nfile))
+    allocate(lstart(levelmin:nlevelmax,1:nfile))
     read(ilun)nchunk
     ntot=sum(nchunk)
     allocate(kfirst(ntot),klast(ntot),istart(ntot),ncount(ntot))
@@ -133,6 +194,12 @@ contains
           read(ilun)istart(ntot+1:ntot+n)
           read(ilun)ncount(ntot+1:ntot+n)
           ntot=ntot+n
+       end do
+       ! First item of each level block in the file (level-major files)
+       lstart(levelmin,ifile)=0
+       do ilevel=levelmin+1,nlevelmax
+          lstart(ilevel,ifile)=lstart(ilevel-1,ifile) &
+               & +sum(int(ncount(ichunk(ilevel-1,ifile)+1:ichunk(ilevel-1,ifile)+nchunk(ilevel-1,ifile)),kind=8))
        end do
     end do
     close(ilun)

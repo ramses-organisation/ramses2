@@ -3,7 +3,9 @@ program part2map
   ! This code projects RAMSES data onto a map.
   ! This is based in the MINI-RAMSES prototype.
   ! R. Teyssier, Princeton, February 2nd 2023
+  ! Compile with: gfortran hilbert_index.f90 part2map.f90 -o part2map
   !--------------------------------------------------------------------------
+  use hilbert_index, only: get_part_segments
   implicit none
 
   integer,parameter::flen=200
@@ -37,6 +39,12 @@ program part2map
   real(KIND=4),dimension(:,:),allocatable::toto
   real(KIND=4),dimension(:,:),allocatable::x
   real(KIND=4),dimension(:),allocatable::m
+
+  ! Parts of the files to read (see hilbert_index.f90)
+  integer::nseg,iseg,iopen,kdim,npart_seg
+  integer,dimension(:),allocatable::seg_file
+  integer(kind=8),dimension(:),allocatable::seg_first,seg_count
+  real(KIND=8),dimension(1:2,1:3)::box
 
   type params
      integer::ndim
@@ -135,22 +143,53 @@ program part2map
   allocate(map(0:nx,0:ny))
   map=0.0d0
 
-  do icpu=1,nfile
-     call title(icpu,ncharcpu)
-     file_part=TRIM(repository)//'/'//TRIM(prefix)//'.'//TRIM(ncharcpu)
-     open(unit=10,file=file_part,access="stream",action="read",form='unformatted')
-     ipos=1
-     read(10,POS=ipos)ndim_file
-     ipos=5
-     read(10,POS=ipos)npart_file
-     allocate(x(1:npart_file,1:ndim_file))
-     allocate(m(1:npart_file))
-     ipos=9
-     read(10,POS=ipos)x
-     ipos=9+4*int(npart_file,kind=8)*2*int(ndim_file,kind=8)
+  ! Parts of the files overlapping the box
+  box(1,1:3)=(/xmin,ymin,zmin/)/p%boxlen
+  box(2,1:3)=(/xmax,ymax,zmax/)/p%boxlen
+  call get_part_segments(TRIM(repository)//'/'//TRIM(prefix)//'.hilbert',box,nseg,seg_file,seg_first,seg_count)
+
+  ! No index file: one segment per file with all its particles
+  if(nseg<0)then
+     nseg=nfile
+     allocate(seg_file(nseg),seg_first(nseg),seg_count(nseg))
+     do icpu=1,nfile
+        call title(icpu,ncharcpu)
+        file_part=TRIM(repository)//'/'//TRIM(prefix)//'.'//TRIM(ncharcpu)
+        open(unit=10,file=file_part,access="stream",action="read",form='unformatted')
+        read(10,POS=5)npart_file
+        close(10)
+        seg_file(icpu)=icpu
+        seg_first(icpu)=0
+        seg_count(icpu)=npart_file
+     end do
+  endif
+
+  ! Loop over segments, sorted by file
+  iopen=0
+  do iseg=1,nseg
+     icpu=seg_file(iseg)
+     if(icpu/=iopen)then
+        if(iopen>0)close(10)
+        call title(icpu,ncharcpu)
+        file_part=TRIM(repository)//'/'//TRIM(prefix)//'.'//TRIM(ncharcpu)
+        open(unit=10,file=file_part,access="stream",action="read",form='unformatted')
+        ipos=1
+        read(10,POS=ipos)ndim_file
+        ipos=5
+        read(10,POS=ipos)npart_file
+        iopen=icpu
+     endif
+     npart_seg=int(seg_count(iseg))
+     allocate(x(1:npart_seg,1:ndim_file))
+     allocate(m(1:npart_seg))
+     do kdim=1,ndim_file
+        ipos=9+4*int(npart_file,kind=8)*(kdim-1)+4*seg_first(iseg)
+        read(10,POS=ipos)x(:,kdim)
+     end do
+     ipos=9+4*int(npart_file,kind=8)*2*int(ndim_file,kind=8)+4*seg_first(iseg)
      read(10,POS=ipos)m
 
-     do i=1,npart_file
+     do i=1,npart_seg
         ok_part=(x(i,1)>=xmin.and.x(i,1)<=xmax.and.&
      &           x(i,2)>=ymin.and.x(i,2)<=ymax.and.&
      &           x(i,3)>=zmin.and.x(i,3)<=zmax)
@@ -189,8 +228,8 @@ program part2map
      end do
 
      deallocate(x,m)
-     close(10)
   end do
+  if(iopen>0)close(10)
 
   write(*,*)'Data read and projected.'
   write(*,*)'Total number of part=',npart_actual
