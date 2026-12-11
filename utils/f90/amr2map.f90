@@ -3,7 +3,9 @@ program amr2map
   ! This code projects RAMSES data onto a map.
   ! This is based in the MINI-RAMSES prototype.
   ! R. Teyssier, Princeton, February 2nd 2023
+  ! Compile with: gfortran hilbert_index.f90 amr2map.f90 -o amr2map
   !--------------------------------------------------------------------------
+  use hilbert_index, only: get_segments
   implicit none
 
   integer,parameter::flen=200
@@ -13,7 +15,7 @@ program amr2map
   integer::ivar,lmax=0
   integer::ilevel,idim,jdim,kdim,ldim,icell
   integer::nlevel
-  integer::ind,icpu,ncpu_read
+  integer::ind,icpu
 
   integer::nx_sample=0,ny_sample=0
   integer::imin,imax,jmin,jmax,kmin,kmax
@@ -39,7 +41,13 @@ program amr2map
   logical::check_ramses_exist
 
   real(KIND=4),dimension(:,:),allocatable::filemap
-  integer,dimension(:),allocatable::cpu_list
+
+  ! Parts of the files to read (see hilbert_index.f90)
+  integer::nseg,iseg
+  integer,dimension(:),allocatable::seg_file
+  integer(kind=8),dimension(:),allocatable::seg_first,seg_count
+  real(KIND=8),dimension(1:2,1:3)::box
+  logical,dimension(:),allocatable::oct_ok
 
   integer,dimension(:),allocatable::ckey,cart_key
   integer::refined_int
@@ -156,7 +164,8 @@ program amr2map
   !-----------------------------------------------
   ! Compute projected variables
   !----------------------------------------------
-  allocate(cpu_list(1:p%ncpu))
+  box(1,1:3)=(/xmin,ymin,zmin/)
+  box(2,1:3)=(/xmax,ymax,zmax/)
   allocate(ckey(1:ndim),cart_key(1:ndim))
   allocate(refined(1:twotondim))
   if(backup_file)then
@@ -176,14 +185,15 @@ program amr2map
 
 !     write(*,*)'ilevel=',ilevel,dx,zmax
 
-     ! Get cpu list within bounding box
-!     call cmp_cpu_list(xmin,xmax,ymin,ymax,zmin,zmax,ilevel,ncpu_read,cpu_list)
-     ncpu_read=p%ncpu
-     cpu_list(1)=1
+     ! Parts of the files overlapping the box (nseg=-1: no index, read all)
+     call get_segments(TRIM(repository)//'/amr.hilbert',ilevel,box,nseg,seg_file,seg_first,seg_count)
 
      ! Loop over processor files
-     do k=1,ncpu_read
-        icpu=k !cpu_list(k)
+     do k=1,p%ncpu
+        icpu=k
+        if(nseg>=0)then
+           if(.not.any(seg_file(1:nseg)==icpu))cycle
+        endif
         call title(icpu,ncharcpu)
 
         ! Prepare reading the AMR file
@@ -222,8 +232,16 @@ program amr2map
            open(unit=12,file=file_rho,access="stream",action="read",form='unformatted')
            iskip_rho=17+4*(p%nlevelmax-p%levelmin+1)+(4*twotondim*nvar_hydro)*noct_skip
         endif
+        ! Octs of this file to read
+        allocate(oct_ok(1:noct_file))
+        oct_ok=(nseg<0)
+        do iseg=1,nseg
+           if(seg_file(iseg)==icpu)oct_ok(seg_first(iseg)+1:seg_first(iseg)+seg_count(iseg))=.true.
+        end do
+
         ! Loop over useful octs in file
         do i=1,noct_file
+           if(.not.oct_ok(i))cycle
 
            ! Read values from files
            ipos=iskip_amr+(4*ndim+4)*(i-1)
@@ -376,6 +394,7 @@ program amr2map
         close(10)
         close(11)
         if(do_rt_mass)close(12)
+        deallocate(oct_ok)
 
      end do
      ! End loop over cpu
@@ -785,118 +804,6 @@ subroutine title(n,nchar)
 
 
 end subroutine title
-
-!!$subroutine cmp_cpu_list(xmin,xmax,ymin,ymax,zmin,zmax,ilevel,ncpu_read,cpu_list)
-!!$  use amr_parameters, only: ndim,nhilbert,flen
-!!$  implicit none
-!!$  real(dp)::xmin,xmax,ymin,ymax,zmin,zmax
-!!$  integer::ilevel,ncpu_read
-!!$  integer,dimension(1:1)::cpu_list
-!!$  !----------------------------------------------
-!!$  ! Set up Hilbert key for optimal file reading
-!!$  !----------------------------------------------
-!!$  logical,dimension(1:ncpu)::cpu_read
-!!$  integer(kind=4),dimension(1:nvector),save::dummy_state
-!!$  integer(kind=8),dimension(1:nvector,1:ndim)::ix
-!!$  integer(kind=8),dimension(1:nvector,1:nhilbert)::hk
-!!$  integer(kind=8),dimension(1:nhilbert)::one_key,order_min,order_max
-!!$  integer(kind=8),dimension(1:nhilbert,1:8)::bounding_min,bounding_max
-!!$  integer,dimension(1:8)::idom,jdom,kdom,cpu_min,cpu_max
-!!$  real(dp)::dmax,dx,maxdom
-!!$  integer::i,j,ilev,lmin,imin,imax,jmin,jmax,kmin,kmax,bit_length,ndom,impi
-!!$  logical::ok1,ok2
-!!$
-!!$  ncpu_read=1 !ncpu
-!!$  do i=1,ncpu
-!!$     cpu_list(i)=i
-!!$  end do
-!!$  return
-!!$
-!!$  dmax=max(xmax-xmin,ymax-ymin,zmax-zmin)
-!!$  do ilev=1,nlevelmax
-!!$     dx=0.5d0**ilev
-!!$     if(dx.lt.dmax)exit
-!!$  end do
-!!$  lmin=MIN(ilev,ilevel)
-!!$  bit_length=lmin-1
-!!$  maxdom=2**bit_length
-!!$  imin=0; imax=0; jmin=0; jmax=0; kmin=0; kmax=0
-!!$  if(bit_length>0)then
-!!$     imin=int(xmin*dble(maxdom))
-!!$     imax=imin+1
-!!$     jmin=int(ymin*dble(maxdom))
-!!$     jmax=jmin+1
-!!$     kmin=int(zmin*dble(maxdom))
-!!$     kmax=kmin+1
-!!$  endif
-!!$
-!!$  ndom=1
-!!$  if(bit_length>0)ndom=8
-!!$  idom(1)=imin; idom(2)=imax
-!!$  idom(3)=imin; idom(4)=imax
-!!$  idom(5)=imin; idom(6)=imax
-!!$  idom(7)=imin; idom(8)=imax
-!!$  jdom(1)=jmin; jdom(2)=jmin
-!!$  jdom(3)=jmax; jdom(4)=jmax
-!!$  jdom(5)=jmin; jdom(6)=jmin
-!!$  jdom(7)=jmax; jdom(8)=jmax
-!!$  kdom(1)=kmin; kdom(2)=kmin
-!!$  kdom(3)=kmin; kdom(4)=kmin
-!!$  kdom(5)=kmax; kdom(6)=kmax
-!!$  kdom(7)=kmax; kdom(8)=kmax
-!!$
-!!$  one_key=0
-!!$  one_key(1)=1
-!!$  do i=1,ndom
-!!$     if(bit_length>0)then
-!!$        ix(1,1)=idom(i)
-!!$        if(ndim>1)ix(1,2)=jdom(i)
-!!$        if(ndim>2)ix(1,3)=kdom(i)
-!!$        call hilbert_key(ix,hk,dummy_state,0,bit_length,1)
-!!$        order_min(1:nhilbert)=hk(1,1:nhilbert)
-!!$     else
-!!$        order_min(1:nhilbert)=0
-!!$     endif
-!!$     bounding_min(1:nhilbert,i)=order_min
-!!$     bounding_max(1:nhilbert,i)=order_min+one_key
-!!$  end do
-!!$
-!!$  if(ilevel>bit_length+1)then
-!!$     do ilev=bit_length+1,ilevel
-!!$        do i=1,ndom
-!!$           bounding_min(1:nhilbert,i)=refine_key(bounding_min(1:nhilbert,i),ilevel)
-!!$        end do
-!!$     end do
-!!$  endif
-!!$
-!!$  cpu_min=0; cpu_max=0
-!!$  do impi=1,ncpu
-!!$     do i=1,ndom
-!!$        ok1=ge_keys(bounding_min(1:nhilbert,i),bound_key_level(1:nhilbert,impi-1,ilevel))
-!!$        ok2=gt_keys(bound_key_level(1:nhilbert,impi,ilevel),bounding_min(1:nhilbert,i))
-!!$        if(ok1.and.ok2)then
-!!$           cpu_min(i)=impi
-!!$        endif
-!!$        ok1=gt_keys(bounding_max(1:nhilbert,i),bound_key_level(1:nhilbert,impi-1,ilevel))
-!!$        ok2=ge_keys(bound_key_level(1:nhilbert,impi,ilevel),bounding_max(1:nhilbert,i))
-!!$        if(ok1.and.ok2)then
-!!$           cpu_max(i)=impi
-!!$        endif
-!!$     end do
-!!$  end do
-!!$
-!!$  ncpu_read=0
-!!$  do i=1,ndom
-!!$     do j=cpu_min(i),cpu_max(i)
-!!$        if(.not. cpu_read(j))then
-!!$           ncpu_read=ncpu_read+1
-!!$           cpu_list(ncpu_read)=j
-!!$           cpu_read(j)=.true.
-!!$        endif
-!!$     enddo
-!!$  enddo
-!!$
-!!$end subroutine cmp_cpu_list
 !================================================================
 !================================================================
 !================================================================
