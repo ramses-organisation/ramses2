@@ -606,8 +606,8 @@ end subroutine r_output_amr
 !#########################################################################
 !#########################################################################
 subroutine output_amr(s,filename)
-  use amr_parameters, only: ndim,flen,twotondim,nbuf_io
-  use ramses_commons, only: ramses_t,open_file,close_file
+  use amr_parameters, only: ndim,flen,twotondim,nbuf_io,nhilbert
+  use ramses_commons, only: ramses_t,open_file,close_file,hilbert_index_records,write_hilbert_index
   use posix_io, only: pio_t,pio_open,pio_write,pio_close
   use iso_c_binding, only: c_loc
   use mdl_module
@@ -622,6 +622,10 @@ subroutine output_amr(s,filename)
   integer(kind=8)::offset,nbyte
   integer(kind=4),allocatable,dimension(:,:),target::ibuf
   type(pio_t)::f
+  integer(kind=8)::k
+  integer(kind=8),dimension(s%r%levelmin:s%r%nlevelmax)::noct
+  integer(kind=8),allocatable,dimension(:,:)::hrec
+  character(LEN=flen)::fileidx
 
   associate(r=>s%r,g=>s%g,m=>s%m)
 
@@ -656,6 +660,18 @@ subroutine output_amr(s,filename)
   call close_file(s,filename,nskip,ilun)
 
   deallocate(ibuf)
+
+  ! Write the Hilbert index of the oct-based files (amr, hydro, grav, rt, cr)
+  if(r%output_sort=='hilbert')then
+     noct=int(m%noct(r%levelmin:r%nlevelmax),kind=8)
+     call hilbert_index_records(s,noct,hrec)
+     do k=1,size(hrec,2)
+        hrec(5:4+nhilbert,k)=m%grid(m%head(hrec(1,k))+hrec(2,k)-1)%hkey
+     end do
+     fileidx=TRIM(filename)//'hilbert'
+     call write_hilbert_index(s,fileidx,hrec)
+     deallocate(hrec)
+  endif
 
   end associate
 
