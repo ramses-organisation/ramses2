@@ -613,7 +613,98 @@ end subroutine close_part_file
 !#########################################################################
 !#########################################################################
 !#########################################################################
-subroutine write_hilbert_index(s,filename,level_major,nitem,hkey_chunk)
+subroutine hilbert_index_records(s,nitem,hrec)
+  use amr_parameters, only: nhilbert
+#ifndef WITHOUTMPI
+  use mpi
+#endif
+  type(ramses_t)::s
+  integer(kind=8),dimension(s%r%levelmin:s%r%nlevelmax),intent(in)::nitem
+  integer(kind=8),allocatable,dimension(:,:),intent(out)::hrec
+  !------------------------------------------------------------------
+  ! First half of the Hilbert index of one output family (see
+  ! write_hilbert_index). In each file, the items of each level form
+  ! one block, cut into chunks of hilbert_chunk items at fixed positions
+  ! of that block, whatever the number of ranks. Each rank gives its
+  ! number of items per level, nitem(L), and gets the records of the
+  ! chunk ends it holds:
+  !   hrec(1,k)            level
+  !   hrec(2,k)            1-based index of the item in this rank's level
+  !   hrec(3,k)            1: first item of a chunk, 2: last item
+  !   hrec(4,k)            0-based position of the item in the level block
+  !   hrec(5:4+nhilbert,k) Hilbert key of the item, filled by the caller
+  !------------------------------------------------------------------
+#ifndef WITHOUTMPI
+  integer::info
+#endif
+  integer,dimension(1:s%r%nfile+1)::istart
+  integer::i,ifile,ilevel,ncpufile,nremain,nlev,ipass
+  integer(kind=8)::nrec,ioff,ntot,ic,ifirst,ilast
+  integer(kind=8),dimension(s%r%levelmin:s%r%nlevelmax,1:s%g%ncpu)::nitem_all
+
+  associate(r=>s%r,g=>s%g)
+
+  if(r%output_sort=='hilbert')then
+
+  nlev=r%nlevelmax-r%levelmin+1
+#ifndef WITHOUTMPI
+  call MPI_ALLGATHER(nitem,nlev,MPI_INTEGER8,nitem_all,nlev,MPI_INTEGER8,MPI_COMM_WORLD,info)
+#else
+  nitem_all(:,1)=nitem
+#endif
+
+  ! Same rank to file split as open_file
+  ncpufile=g%ncpu/r%nfile
+  nremain=g%ncpu-r%nfile*ncpufile
+  istart(1)=1
+  do i=1,r%nfile
+     if(i.LE.nremain)then
+        istart(i+1)=istart(i)+ncpufile+1
+     else
+        istart(i+1)=istart(i)+ncpufile
+     endif
+  end do
+  ifile=1
+  do i=1,r%nfile
+     if(g%myid.GE.istart(i).AND.g%myid.LT.istart(i+1))then
+        ifile=i
+        exit
+     end if
+  end do
+
+  ! Count the records, then fill them
+  do ipass=1,2
+     nrec=0
+     do ilevel=r%levelmin,r%nlevelmax
+        if(nitem(ilevel)==0)cycle
+        ioff=sum(nitem_all(ilevel,istart(ifile):g%myid-1))
+        ntot=sum(nitem_all(ilevel,istart(ifile):istart(ifile+1)-1))
+        do ic=ioff/r%hilbert_chunk,(ioff+nitem(ilevel)-1)/r%hilbert_chunk
+           ifirst=ic*r%hilbert_chunk
+           ilast=min(ifirst+r%hilbert_chunk,ntot)-1
+           if(ifirst>=ioff)then
+              nrec=nrec+1
+              if(ipass==2)hrec(1:4,nrec)=(/int(ilevel,kind=8),ifirst-ioff+1,1_8,ifirst/)
+           endif
+           if(ilast<ioff+nitem(ilevel))then
+              nrec=nrec+1
+              if(ipass==2)hrec(1:4,nrec)=(/int(ilevel,kind=8),ilast-ioff+1,2_8,ilast/)
+           endif
+        end do
+     end do
+     if(ipass==1)allocate(hrec(1:4+nhilbert,1:nrec))
+  end do
+
+  endif
+
+  end associate
+
+end subroutine hilbert_index_records
+!#########################################################################
+!#########################################################################
+!#########################################################################
+!#########################################################################
+subroutine write_hilbert_index(s,filename,hrec)
   use amr_parameters, only: ndim,flen,nhilbert
   use mdl_module, only: mdl_abort
 #ifndef WITHOUTMPI
@@ -621,43 +712,33 @@ subroutine write_hilbert_index(s,filename,level_major,nitem,hkey_chunk)
 #endif
   type(ramses_t)::s
   character(len=flen),intent(in)::filename
-  logical,intent(in)::level_major
-  integer(kind=8),dimension(s%r%levelmin:s%r%nlevelmax),intent(in)::nitem
-  integer(kind=8),dimension(1:,1:,1:,s%r%levelmin:),intent(in)::hkey_chunk
+  integer(kind=8),dimension(:,:),intent(in)::hrec
   !------------------------------------------------------------------
   ! Write the Hilbert index file of one output family (amr.hilbert,
   ! part.hilbert, star.hilbert...), used by readers to load only the
-  ! chunks of items that overlap a sub-box.
-  ! Each rank gives its number of items per level, nitem(L), and the
-  ! Hilbert keys of its chunks, hkey_chunk(1:nhilbert,1:2,j,L): first (1)
-  ! and last (2) key of chunk j of level L, which holds the items
-  ! (j-1)*hilbert_chunk+1 to min(j*hilbert_chunk,nitem(L)) of that level.
-  ! Only j=1 to (nitem(L)+hilbert_chunk-1)/hilbert_chunk are used.
-  ! level_major=.true. : each file is written level by level, with the
-  !                      ranks concatenated inside each level (amr, hydro...)
-  ! level_major=.false.: each file is written rank by rank, levels in
-  !                      order inside each rank (particles)
+  ! chunks of items that overlap a sub-box. hrec comes from
+  ! hilbert_index_records, with the keys filled in by the caller.
+  ! Chunk j of a level block holds the items (j-1)*hilbert_chunk to
+  ! min(j*hilbert_chunk,ntot)-1 of that block, so only the last chunk
+  ! of each block can be shorter than hilbert_chunk.
   ! File format (stream, native byte order, written by rank 1):
   !   int4 ndim,nhilbert,levelmin,nlevelmax,nfile,hilbert_chunk
   !   int8 nchunk(levelmin:nlevelmax,1:nfile)
   !   for ifile=1,nfile, for ilevel=levelmin,nlevelmax:
   !     int8 hkey_first(1:nhilbert,nchunk)  inclusive
   !     int8 hkey_last(1:nhilbert,nchunk)   inclusive
-  !     int8 istart(nchunk)  0-based item index in the level block of
-  !                          the file (level_major) or in the file
+  !     int8 istart(nchunk)  0-based item index in the level block of the file
   !     int4 ncount(nchunk)
   !------------------------------------------------------------------
 #ifndef WITHOUTMPI
   integer::info
 #endif
   integer,dimension(1:s%r%nfile+1)::istart
-  integer::i,icpu,ifile,ilevel,ncpufile,nremain,ilun,nlev
-  integer(kind=8)::nchunk_loc,ntot,n,j,k,ioff,iitem
-  integer,dimension(1:s%g%ncpu)::recvcounts,displs
-  integer(kind=8),dimension(s%r%levelmin:s%r%nlevelmax,1:s%g%ncpu)::nitem_all,nch,ich
-  integer(kind=8),dimension(s%r%levelmin:s%r%nlevelmax,1:s%r%nfile)::nchunk
-  integer(kind=8),allocatable,dimension(:,:,:)::hkey_send,hkey_all
-  integer(kind=8),allocatable,dimension(:,:)::kfirst,klast
+  integer::i,icpu,ifile,ilevel,ncpufile,nremain,ilun,nw,nrec_loc
+  integer(kind=8)::nrec_tot,nchunk_tot,k,ic
+  integer,dimension(1:s%g%ncpu)::nrec_all,recvcounts,displs
+  integer(kind=8),dimension(s%r%levelmin:s%r%nlevelmax,1:s%r%nfile)::nchunk,ichunk
+  integer(kind=8),allocatable,dimension(:,:)::hrec_all,kfirst,klast
   integer(kind=8),allocatable,dimension(:)::ist
   integer,allocatable,dimension(:)::nc
 
@@ -665,56 +746,36 @@ subroutine write_hilbert_index(s,filename,level_major,nitem,hkey_chunk)
 
   if(r%output_sort=='hilbert')then
 
-  nlev=r%nlevelmax-r%levelmin+1
+  nw=4+nhilbert
+  nrec_loc=size(hrec,2)
 
-  ! Pack the used chunk keys of this rank, level by level
-  nchunk_loc=sum((nitem+r%hilbert_chunk-1)/r%hilbert_chunk)
-  allocate(hkey_send(1:nhilbert,1:2,1:nchunk_loc))
-  k=0
-  do ilevel=r%levelmin,r%nlevelmax
-     do j=1,(nitem(ilevel)+r%hilbert_chunk-1)/r%hilbert_chunk
-        k=k+1
-        hkey_send(:,:,k)=hkey_chunk(:,:,j,ilevel)
-     end do
-  end do
-
-  ! Gather the item counts on rank 1
+  ! Gather the records on rank 1
 #ifndef WITHOUTMPI
-  call MPI_GATHER(nitem,nlev,MPI_INTEGER8,nitem_all,nlev,MPI_INTEGER8,0,MPI_COMM_WORLD,info)
+  call MPI_GATHER(nrec_loc,1,MPI_INTEGER,nrec_all,1,MPI_INTEGER,0,MPI_COMM_WORLD,info)
 #else
-  nitem_all(:,1)=nitem
+  nrec_all(1)=nrec_loc
 #endif
-
-  ! Chunks per rank and level, and 0-based global chunk offsets
   if(g%myid==1)then
-     nch=(nitem_all+r%hilbert_chunk-1)/r%hilbert_chunk
-     ntot=0
-     do icpu=1,g%ncpu
-        do ilevel=r%levelmin,r%nlevelmax
-           ich(ilevel,icpu)=ntot
-           ntot=ntot+nch(ilevel,icpu)
-        end do
-     end do
-     if(2*nhilbert*ntot>2147483647_8)then
+     nrec_tot=sum(int(nrec_all,kind=8))
+     if(nw*nrec_tot>2147483647_8)then
         write(*,*)'Too many chunks in ',TRIM(filename)
         write(*,*)'Increase hilbert_chunk=',r%hilbert_chunk
         call mdl_abort(s%mdl)
      endif
+     displs(1)=0
      do icpu=1,g%ncpu
-        recvcounts(icpu)=int(2*nhilbert*sum(nch(:,icpu)))
-        displs(icpu)=int(2*nhilbert*ich(r%levelmin,icpu))
+        recvcounts(icpu)=nw*nrec_all(icpu)
+        if(icpu>1)displs(icpu)=displs(icpu-1)+recvcounts(icpu-1)
      end do
-     allocate(hkey_all(1:nhilbert,1:2,1:ntot))
+     allocate(hrec_all(1:nw,1:nrec_tot))
   else
-     allocate(hkey_all(1:nhilbert,1:2,1:0))
+     allocate(hrec_all(1:nw,1:0))
   endif
-
-  ! Gather the chunk keys on rank 1
 #ifndef WITHOUTMPI
-  call MPI_GATHERV(hkey_send,int(2*nhilbert*nchunk_loc),MPI_INTEGER8, &
-       & hkey_all,recvcounts,displs,MPI_INTEGER8,0,MPI_COMM_WORLD,info)
+  call MPI_GATHERV(hrec,nw*nrec_loc,MPI_INTEGER8, &
+       & hrec_all,recvcounts,displs,MPI_INTEGER8,0,MPI_COMM_WORLD,info)
 #else
-  hkey_all=hkey_send
+  hrec_all=hrec
 #endif
 
   if(g%myid==1)then
@@ -731,9 +792,48 @@ subroutine write_hilbert_index(s,filename,level_major,nitem,hkey_chunk)
         endif
      end do
 
+     ! Number of chunks per (level, file), from the chunk starts
+     nchunk=0
+     k=0
+     do ifile=1,r%nfile
+        do icpu=istart(ifile),istart(ifile+1)-1
+           do i=1,nrec_all(icpu)
+              k=k+1
+              if(hrec_all(3,k)==1)then
+                 ilevel=int(hrec_all(1,k))
+                 nchunk(ilevel,ifile)=max(nchunk(ilevel,ifile),hrec_all(4,k)/r%hilbert_chunk+1)
+              endif
+           end do
+        end do
+     end do
+
+     ! Offset of each (level, file) block in the chunk arrays
+     nchunk_tot=0
      do ifile=1,r%nfile
         do ilevel=r%levelmin,r%nlevelmax
-           nchunk(ilevel,ifile)=sum(nch(ilevel,istart(ifile):istart(ifile+1)-1))
+           ichunk(ilevel,ifile)=nchunk_tot
+           nchunk_tot=nchunk_tot+nchunk(ilevel,ifile)
+        end do
+     end do
+     allocate(kfirst(1:nhilbert,1:nchunk_tot),klast(1:nhilbert,1:nchunk_tot))
+     allocate(ist(1:nchunk_tot),nc(1:nchunk_tot))
+
+     ! Place each record in its chunk
+     k=0
+     do ifile=1,r%nfile
+        do icpu=istart(ifile),istart(ifile+1)-1
+           do i=1,nrec_all(icpu)
+              k=k+1
+              ilevel=int(hrec_all(1,k))
+              ic=ichunk(ilevel,ifile)+hrec_all(4,k)/r%hilbert_chunk+1
+              if(hrec_all(3,k)==1)then
+                 kfirst(:,ic)=hrec_all(5:nw,k)
+                 ist(ic)=hrec_all(4,k)
+              else
+                 klast(:,ic)=hrec_all(5:nw,k)
+                 nc(ic)=int(mod(hrec_all(4,k),int(r%hilbert_chunk,kind=8)))+1
+              endif
+           end do
         end do
      end do
 
@@ -741,44 +841,21 @@ subroutine write_hilbert_index(s,filename,level_major,nitem,hkey_chunk)
           & form='unformatted',status='replace')
      write(ilun)ndim,nhilbert,r%levelmin,r%nlevelmax,r%nfile,r%hilbert_chunk
      write(ilun)nchunk
-
      do ifile=1,r%nfile
         do ilevel=r%levelmin,r%nlevelmax
-           n=nchunk(ilevel,ifile)
-           allocate(kfirst(1:nhilbert,1:n),klast(1:nhilbert,1:n),ist(1:n),nc(1:n))
-           k=0
-           iitem=0
-           do icpu=istart(ifile),istart(ifile+1)-1
-              if(level_major)then
-                 ! Offset inside the level block of this file
-                 ioff=iitem
-                 iitem=iitem+nitem_all(ilevel,icpu)
-              else
-                 ! Offset inside this file: previous ranks, then lower levels
-                 ioff=sum(nitem_all(:,istart(ifile):icpu-1)) &
-                      & +sum(nitem_all(r%levelmin:ilevel-1,icpu))
-              endif
-              do j=1,nch(ilevel,icpu)
-                 k=k+1
-                 kfirst(:,k)=hkey_all(:,1,ich(ilevel,icpu)+j)
-                 klast(:,k)=hkey_all(:,2,ich(ilevel,icpu)+j)
-                 ist(k)=ioff+(j-1)*r%hilbert_chunk
-                 nc(k)=int(min(int(r%hilbert_chunk,kind=8),nitem_all(ilevel,icpu)-(j-1)*r%hilbert_chunk))
-              end do
-           end do
-           write(ilun)kfirst
-           write(ilun)klast
-           write(ilun)ist
-           write(ilun)nc
-           deallocate(kfirst,klast,ist,nc)
+           write(ilun)kfirst(:,ichunk(ilevel,ifile)+1:ichunk(ilevel,ifile)+nchunk(ilevel,ifile))
+           write(ilun)klast(:,ichunk(ilevel,ifile)+1:ichunk(ilevel,ifile)+nchunk(ilevel,ifile))
+           write(ilun)ist(ichunk(ilevel,ifile)+1:ichunk(ilevel,ifile)+nchunk(ilevel,ifile))
+           write(ilun)nc(ichunk(ilevel,ifile)+1:ichunk(ilevel,ifile)+nchunk(ilevel,ifile))
         end do
      end do
-
      close(ilun)
+
+     deallocate(kfirst,klast,ist,nc)
 
   endif
 
-  deallocate(hkey_send,hkey_all)
+  deallocate(hrec_all)
 
   endif
 
