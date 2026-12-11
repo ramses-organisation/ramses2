@@ -129,7 +129,7 @@ function worker_init(mdl) result(pst)
                             r_cic_multipole,r_cic_part,r_reset_rho
   use phi_fine_cg_module, only: r_cmp_pAp_cg,r_cmp_r2_cg,r_cmp_residual_cg,r_cmp_rhs_norm,&
                                 r_make_initial_phi,r_recurrence_on_p,r_recurrence_x_and_r
-  use multigrid_fine_commons, only: r_init_mg,r_build_mg,r_cleanup_mg,r_make_mask,r_make_bc_rhs,&
+  use multigrid_fine_commons, only: r_init_mg,r_build_mg,r_cleanup_mg,r_noct_used_mg_max,r_make_mask,r_make_bc_rhs,&
                                 r_cmp_rhs_norm2
   use multigrid_fine_coarse, only: r_restrict_mask,r_cmp_residual_mg,r_cmp_residual_norm2,r_restrict_residual,&
                                 r_reset_correction,r_set_scan_flag,r_gauss_seidel_mg,r_interpolate_and_correct
@@ -309,6 +309,7 @@ function worker_init(mdl) result(pst)
   call mdl_add_service(pst%s%mdl,MDL_INIT_MG,                pst,C_FUNLOC(r_init_mg),1,0,"init_mg")
   call mdl_add_service(pst%s%mdl,MDL_BUILD_MG,               pst,C_FUNLOC(r_build_mg),1,0,"build_mg")
   call mdl_add_service(pst%s%mdl,MDL_CLEANUP_MG,             pst,C_FUNLOC(r_cleanup_mg),1,0,"cleanup_mg")
+  call mdl_add_service(pst%s%mdl,MDL_NOCT_USED_MG_MAX,       pst,C_FUNLOC(r_noct_used_mg_max),1,1,"noct_used_mg_max")
   call mdl_add_service(pst%s%mdl,MDL_MAKE_MASK,              pst,C_FUNLOC(r_make_mask),4,0,"make_mask")
   call mdl_add_service(pst%s%mdl,MDL_MAKE_BC_RHS,            pst,C_FUNLOC(r_make_bc_rhs),2,0,"make_bc_rhs")
   call mdl_add_service(pst%s%mdl,MDL_RESTRICT_MASK,          pst,C_FUNLOC(r_restrict_mask),1,1,"restrict_mask")
@@ -837,7 +838,12 @@ subroutine check_mail(mdl,comm_id)
                        m%ifree=m%ifree+1
                        if(m%ifree.GT.m%ngridmax)then
                           write(*,*)'No more free memory'
-                          write(*,*)'Increase ngridmax'
+                          if(m%multigrid)then
+                             write(*,*)'in multigrid'
+                             write(*,*)'Increase ngridmax_mg'
+                          else
+                             write(*,*)'Increase ngridmax'
+                          endif
                           call mdl_abort(mdl)
                        endif
                        m%grid(child)%hkey(1:nhilbert)=hk(1:nhilbert)

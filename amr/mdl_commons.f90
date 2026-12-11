@@ -106,6 +106,7 @@ module mdl_parameters
      enumerator::MDL_INIT_MG
      enumerator::MDL_BUILD_MG
      enumerator::MDL_CLEANUP_MG
+     enumerator::MDL_NOCT_USED_MG_MAX
      enumerator::MDL_MAKE_MASK
      enumerator::MDL_MAKE_BC_RHS
      enumerator::MDL_RESTRICT_MASK

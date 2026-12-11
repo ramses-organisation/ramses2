@@ -57,6 +57,7 @@ subroutine multigrid(pst,ilevel,icount)
   real(kind=8),parameter :: SAFE_FACTOR = 0.5
 
   integer :: igrid, ifine, i, iter, allmasked
+  integer :: noct_used_mg_max
   integer,dimension(1:4) :: output_array
   real(kind=8) :: res_norm2, i_res_norm2, rhs_norm2
   real(kind=8) :: err, last_err
@@ -223,7 +224,9 @@ subroutine multigrid(pst,ilevel,icount)
 
   end do main_iteration_loop
 
-  print '(A,I0,A,I0,A,1pE10.3)','   ==> Level ',ilevel,' Step ',iter,' Error=',err
+  call r_noct_used_mg_max(pst,ilevel,1,noct_used_mg_max,1)
+  print '(A,I0,A,I0,A,1pE10.3,A,0pF0.1,A)','   ==> Level ',ilevel,' Step ',iter,' Error=',err,&
+       & ' mem=',real(100.0D0*dble(noct_used_mg_max)/dble(pst%s%m_mg%ngridmax)),'%'
   if(iter==MAXITER) print *,'WARN: Fine multigrid Poisson failed to converge...'
 
   ! ---------------------------------------------------------------------
@@ -668,6 +671,31 @@ recursive subroutine r_cleanup_mg(pst)
   endif
 
 end subroutine r_cleanup_mg
+
+recursive subroutine r_noct_used_mg_max(pst,ilevel,input_size,noct_used_mg_max,output_size)
+  use mdl_module
+  use ramses_commons, only: pst_t
+  use mdl_parameters
+  implicit none
+  type(pst_t)::pst
+  integer,VALUE::input_size
+  integer::output_size
+  integer::ilevel
+  integer::noct_used_mg_max
+
+  integer::next_noct_used_mg_max
+  integer::rID
+
+  if(pst%nLower>0)then
+     rID = mdl_send_request(pst%s%mdl,MDL_NOCT_USED_MG_MAX,pst%iUpper+1,input_size,output_size,ilevel)
+     call r_noct_used_mg_max(pst%pLower,ilevel,input_size,noct_used_mg_max,output_size)
+     call mdl_get_reply(pst%s%mdl,rID,output_size,next_noct_used_mg_max)
+     noct_used_mg_max=MAX(noct_used_mg_max,next_noct_used_mg_max)
+  else
+     noct_used_mg_max=maxval(pst%s%m_mg%tail)
+  endif
+
+end subroutine r_noct_used_mg_max
 
 subroutine cleanup_mg(m)
   use amr_commons, only: mesh_t

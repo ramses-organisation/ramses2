@@ -843,6 +843,8 @@ module amr_commons
 
      ! Size of the oct array
      integer(kind=4)::ngridmax
+     ! True for the multigrid mesh
+     logical::multigrid=.false.
 
      ! Persistent array for the grid
      type(oct),allocatable,dimension(:)::grid

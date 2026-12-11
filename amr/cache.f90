@@ -210,7 +210,12 @@ subroutine close_cache(mdl)
                  m%ifree=m%ifree+1
                  if(m%ifree.GT.m%ngridmax)then
                     write(*,*)'No more free memory'
-                    write(*,*)'Increase ngridmax'
+                    if(m%multigrid)then
+                       write(*,*)'in multigrid'
+                       write(*,*)'Increase ngridmax_mg'
+                    else
+                       write(*,*)'Increase ngridmax'
+                    endif
                     call mdl_abort(mdl)
                  endif
                  m%grid(child)%hkey(1:nhilbert)=hk(1:nhilbert)
