@@ -122,6 +122,8 @@ subroutine m_read_params(pst)
   logical::output_grav=.true. ! Output gravity data in regular dumps (default: true)
   logical::output_hydro=.true.! Output hydro data in regular dumps (default: true)
   logical::output_amr=.true.  ! Output AMR data in regular dumps (default: true)
+  character(LEN=10)::output_sort='none' ! Output sort: none or hilbert
+  integer::hilbert_chunk=65536 ! Octs or particles per chunk in .hilbert index files
 
   ! Output times
   real(kind=8),dimension(1:MAXOUT)::aout=1.1  ! Output expansion factors
@@ -626,7 +628,8 @@ subroutine m_read_params(pst)
   namelist/output_params/foutput,aout,tout,nlanding,output_mode &
        & ,tend,delta_tout,aend,delta_aout,gadget_output &
        & ,run_time_hrs,bkp_time_hrs,bkp_last_min,bkp_modulo,nfile &
-       & ,output_part,output_grav,output_hydro,output_amr
+       & ,output_part,output_grav,output_hydro,output_amr &
+       & ,output_sort,hilbert_chunk
   ! Trajectory output parameters
   namelist/traj_params/ntrajectories,trajectories
   ! AMR grid basic parameters
@@ -949,6 +952,14 @@ subroutine m_read_params(pst)
      write(*,*)'levelmax should not be lower than levelmin'
      nml_ok=.false.
   end if
+  if(output_sort/='none'.and.output_sort/='hilbert')then
+     write(*,*)'Error: output_sort must be none or hilbert'
+     nml_ok=.false.
+  endif
+  if(hilbert_chunk<1)then
+     write(*,*)'Error: hilbert_chunk must be >= 1'
+     nml_ok=.false.
+  endif
   if(da_over_a_max<=0d0)then
      write(*,*)'Error in the namelist:'
      write(*,*)'da_over_a_max should be positive'
@@ -1736,6 +1747,8 @@ subroutine m_read_params(pst)
   s%r%output_grav=output_grav
   s%r%output_hydro=output_hydro
   s%r%output_amr=output_amr
+  s%r%output_sort=output_sort
+  s%r%hilbert_chunk=hilbert_chunk
 
   s%r%levelmin=levelmin
   s%r%nlevelmax=nlevelmax

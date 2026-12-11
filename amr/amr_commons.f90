@@ -63,6 +63,8 @@ module amr_commons
      logical::output_grav=.true. ! Output gravity data in dumps
      logical::output_hydro=.true.! Output hydro data in dumps
      logical::output_amr=.true.  ! Output AMR data in dumps
+     character(LEN=10)::output_sort='none' ! Output sort: none or hilbert
+     integer::hilbert_chunk=65536 ! Octs or particles per chunk in .hilbert index files
 
      ! Trajectory output parameters (per-step particle traces)
      integer::ntrajectories=0
