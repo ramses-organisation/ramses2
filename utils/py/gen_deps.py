@@ -26,6 +26,12 @@ SRCDIRS = [
 ]
 EXTS = ('.f90', '.cuf')
 
+# Patch directories (make PATCH=...) replace standard source files of the same
+# name. Their USE statements are merged into the rules of the standard objects,
+# so that a patch file using a module defined in another patch file (e.g.
+# vecpotentialinit.f90 using a module of condinit.f90) builds in parallel.
+PATCHDIR = 'patch'
+
 BASENAME_OVERRIDE = {
     'cub_inclusive_scan':    'cub_inclusive_scan_f',
     'cub_module_radix_sort': 'cub_module_radix_sort_f',
@@ -98,6 +104,7 @@ def main():
     mod_to_obj = {}
     gpu_only   = set()  # objects that come from .cuf files
     metal_only = set()  # objects that come from metal/ directory
+    std_objs   = set()  # all objects of the standard source directories
 
     for d in SRCDIRS:
         if not os.path.isdir(d):
@@ -107,6 +114,7 @@ def main():
                 continue
             base = re.sub(r'\.(f90|cuf)$', '', fname)
             obj = BASENAME_OVERRIDE.get(base, base)
+            std_objs.add(obj)
             if fname.endswith('.cuf'):
                 gpu_only.add(obj)
             if d == 'metal':
@@ -119,6 +127,20 @@ def main():
 
     # C wrapper objects (compiled by nvcc, not nvfortran, also NVHPC-only)
     gpu_only.update(['cub_inclusive_scan_c', 'cub_module_radix_sort_c'])
+
+    # Patch files: only those replacing a standard object are used. Modules
+    # they define map to that object, unless a standard file defines them.
+    patch_files = []
+    for root, _, files in sorted(os.walk(PATCHDIR)):
+        for fname in sorted(files):
+            if fname.endswith('.f90') and fname[:-4] in std_objs:
+                patch_files.append((os.path.join(root, fname), fname[:-4]))
+    for path, obj in patch_files:
+        with open(path) as f:
+            for line in f:
+                m = re.match(r'^\s*module\s+(\w+)\s*$', line, re.IGNORECASE)
+                if m and m.group(1).lower() not in mod_to_obj:
+                    mod_to_obj[m.group(1).lower()] = obj
 
     # Pass 2: collect (obj, guard) -> set of dep objects
     deps = defaultdict(set)
@@ -142,6 +164,14 @@ def main():
                 else:
                     guard = src_guard
                 deps[(obj, guard)].add(dep_obj)
+    for path, obj in patch_files:
+        for mod, src_guard in parse_uses(path):
+            if mod not in mod_to_obj or mod_to_obj[mod] == obj:
+                continue
+            dep_obj = mod_to_obj[mod]
+            if dep_obj in gpu_only or dep_obj in metal_only:
+                continue
+            deps[(obj, src_guard)].add(dep_obj)
 
     # Emit Makefile rules grouped by guard
     print("# Auto-generated Fortran module dependency rules for parallel make.")

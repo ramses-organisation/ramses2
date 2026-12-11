@@ -613,7 +613,7 @@ end subroutine close_part_file
 !#########################################################################
 !#########################################################################
 !#########################################################################
-subroutine hilbert_index_records(s,nitem,hrec)
+subroutine hilbert_index_records(s,nitem,hrec,ishift)
   use amr_parameters, only: nhilbert
 #ifndef WITHOUTMPI
   use mpi
@@ -621,6 +621,7 @@ subroutine hilbert_index_records(s,nitem,hrec)
   type(ramses_t)::s
   integer(kind=8),dimension(s%r%levelmin:s%r%nlevelmax),intent(in)::nitem
   integer(kind=8),allocatable,dimension(:,:),intent(out)::hrec
+  integer(kind=8),dimension(s%r%levelmin:s%r%nlevelmax),intent(out),optional::ishift
   !------------------------------------------------------------------
   ! First half of the Hilbert index of one output family (see
   ! write_hilbert_index). In each file, the items of each level form
@@ -633,13 +634,16 @@ subroutine hilbert_index_records(s,nitem,hrec)
   !   hrec(3,k)            1: first item of a piece, 2: last item
   !   hrec(4,k)            0-based position of the item in the level block
   !   hrec(5:4+nhilbert,k) Hilbert key of the item, filled by the caller
+  ! Optionally, for level-major files whose ranks get their start position
+  ! in rank-major order (open_part_file), ishift(L) is the position of this
+  ! rank's level-L items relative to that start, in items.
   !------------------------------------------------------------------
 #ifndef WITHOUTMPI
   integer::info
 #endif
   integer,dimension(1:s%r%nfile+1)::istart
   integer::i,ifile,ilevel,ncpufile,nremain,nlev,ipass
-  integer(kind=8)::nrec,ioff,ic,ifirst,ilast
+  integer(kind=8)::nrec,ioff,ic,ifirst,ilast,nprev,nbefore
   integer(kind=8),dimension(s%r%levelmin:s%r%nlevelmax,1:s%g%ncpu)::nitem_all
 
   associate(r=>s%r,g=>s%g)
@@ -690,6 +694,15 @@ subroutine hilbert_index_records(s,nitem,hrec)
      end do
      if(ipass==1)allocate(hrec(1:4+nhilbert,1:nrec))
   end do
+
+  if(present(ishift))then
+     nprev=sum(nitem_all(:,istart(ifile):g%myid-1))
+     nbefore=0
+     do ilevel=r%levelmin,r%nlevelmax
+        ishift(ilevel)=nbefore+sum(nitem_all(ilevel,istart(ifile):g%myid-1))-nprev
+        nbefore=nbefore+sum(nitem_all(ilevel,istart(ifile):istart(ifile+1)-1))
+     end do
+  endif
 
   endif
 
