@@ -10,7 +10,7 @@ contains
     character(LEN=5) :: nchar
     integer :: dummy(1)
     integer, dimension(1:flen/4) :: input_array
-    character(LEN=flen) :: filedir
+    character(LEN=flen) :: filedir, filename
     real(kind=8) :: z1, z2
 
     associate(r=>pst%s%r, g=>pst%s%g, mdl=>pst%s%mdl)
@@ -26,7 +26,8 @@ contains
     call mdl_mkdir(mdl, filedir)
 
     ! Pass step number instead of full filename
-    input_array = transfer(nchar, input_array)
+    filename = nchar
+    input_array = transfer(filename, input_array)
     call r_output_lightcone(pst, input_array, flen/4, dummy, 0)
 
     end associate
