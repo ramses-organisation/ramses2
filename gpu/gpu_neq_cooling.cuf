@@ -1,4 +1,4 @@
-!> Non-equilibrium chemistry on the GPU: the split update of neq_solve_cooling, one cell per thread.
+!> Non-equilibrium chemistry on the GPU: the split and coupled updates of neq_solve_cooling, one cell per thread.
 module neq_cooling_device
 #ifndef DO_RTZ
   use amr_parameters, only: dp, ndim, twotondim, MAXLEVEL
@@ -23,6 +23,36 @@ module neq_cooling_device
   real(kind=8),parameter::Np_min=1d-13, Np_frac=0.2
   real(kind=8),parameter::Fp_frac=0.5
   integer,parameter::iIR=1
+  ! Coupled update (neq_coupled): divisor of the T and x limits of the trial
+  ! split sub-step, absorbable ionizing photons per H atom below which a cell
+  ! is dark, ROS3 relative tolerance, and attempts before the split update
+  real(kind=8),parameter::neq_first_div=10d0
+  real(kind=8),parameter::neq_dark_eps=1d-5
+  real(kind=8),parameter::neq_ros_rtol=1d-3
+  integer,parameter::neq_ros_maxstep=10000
+  ! Coupled unknowns: T2, xH2, xHI, xHII, xHeI, xHeII, xHeIII, then Np
+  integer,parameter::neq_nz=7
+  ! ROS3 (Sandu et al. 1997, Atmos. Environ. 31, 3459): three stages, order
+  ! three, L-stable, embedded order-two error estimate; a21=a31=1, a32=0
+  real(kind=8),parameter::ros_g1 = 0.43586652150845899941601945119356d0
+  real(kind=8),parameter::ros_c21=-0.10156171083877702091975600115545d+01
+  real(kind=8),parameter::ros_c31= 0.40759956452537699824805835358067d+01
+  real(kind=8),parameter::ros_c32= 0.92076794298330791242156818474003d+01
+  real(kind=8),parameter::ros_m1 = 1d0
+  real(kind=8),parameter::ros_m2 = 0.61697947043828245592553615689730d+01
+  real(kind=8),parameter::ros_m3 =-0.42772256543218573326238373806514d0
+  real(kind=8),parameter::ros_e1 = 0.5d0
+  real(kind=8),parameter::ros_e2 =-0.29079558716805469821718236208017d+01
+  real(kind=8),parameter::ros_e3 = 0.22354069897811569627360909276199d0
+  ! Step-size control (KPP's): bounds of the step factor, safety factor,
+  ! factors after two rejections in a row and after a singular matrix,
+  ! local order of the error estimate
+  real(kind=8),parameter::ros_facmin = 0.2d0
+  real(kind=8),parameter::ros_facmax = 6d0
+  real(kind=8),parameter::ros_facsafe= 0.9d0
+  real(kind=8),parameter::ros_facrej = 0.1d0
+  real(kind=8),parameter::ros_facsing= 0.5d0
+  real(kind=8),parameter::ros_elo    = 3d0
 #endif
 
   !> Table index and interpolation factors of a temperature
@@ -39,13 +69,15 @@ module neq_cooling_device
   !> Host-side flag: have the device copies been made yet?
   logical, save :: neq_tables_uploaded = .false.
 
-  !> Sub-step caps of the passes; the cells still unfinished at the cap of a pass
-  !> are solved again from scratch in the next pass, the last pass has no cap
+  !> Sub-step caps of the passes, pass 1 taking one sub-step with the coupled update; the cells
+  !> still unfinished at a cap are solved again from scratch after it, the last pass has no cap
   integer, parameter :: neq_npass = 3
   integer, parameter, dimension(1:neq_npass) :: neq_maxloop = (/ 8, 64, huge(0) /)
 
   !> Lists of the unfinished cells, as (oct - head)*twotondim + cell - 1, used in turn:
-  !> pass 1 fills list 1, pass 2 reads list 1 and fills list 2, pass 3 reads list 2
+  !> pass 1 fills list 1, pass 2 reads list 1 and fills list 2, pass 3 reads list 2;
+  !> with the coupled update, the coupled step reads list 1 and fills list 2, pass 2 reads
+  !> list 2 and fills list 1, pass 3 reads list 1
   integer(kind=4), device, allocatable :: neq_list1_d(:), neq_list2_d(:)
   integer(kind=4), device :: neq_nlist_d
 
@@ -68,6 +100,13 @@ module neq_cooling_device
   !> Host sums per level: calls, finished cells, their sub-steps, sum of warp max sub-steps
   integer(kind=8), save :: neq_lev(1:4,1:MAXLEVEL) = 0
   integer(kind=4), save :: neq_lev_max(1:MAXLEVEL) = 0
+#ifdef DO_RT
+  !> Cells of the coupled step (diagnostic): coupled successes, dark cells
+  integer(kind=8), device :: neq_cstat_d(1:2)
+  !> Host sums of the coupled update: calls, cells of the coupled step, coupled successes,
+  !> dark cells, coupled failures
+  integer(kind=8), save :: neq_cstat(1:5) = 0
+#endif
 
 contains
 
@@ -88,6 +127,73 @@ contains
     neq_tables_uploaded = .true.
 
   end subroutine gpu_upload_neq_tables
+
+#ifdef DO_RT
+  !> Whether the coupled update can act, as neq_coupled_applies of neq_cooling_module: photons are
+  !> transported, with no IR groups, photoelectric heating, radiation temperature or isotropic pressure
+  logical function neq_coupled_applies(r)
+    implicit none
+    type(run_t) :: r
+    neq_coupled_applies = r%rt .and. r%rt_advect &
+         & .and. .not. (r%rt_isIR .or. r%is_kIR_T .or. r%rt_T_rad &
+         & .or. r%iPEH_group .gt. 0 .or. r%rt_isoPress)
+  end function neq_coupled_applies
+#endif
+
+  !> Legal state of one cell before its update, as neq_solve_cooling sets it for each of its cells
+  attributes(device) subroutine neq_legal_cell(r, tables, T2c, xionc &
+#ifdef DO_RT
+       & , Npc, Fpc, ilevel &
+#endif
+       & )
+    implicit none
+    type(run_t):: r
+    type(neq_cooling_t):: tables
+    real(kind=8):: T2c
+    real(kind=8),dimension(1:nion):: xionc
+#ifdef DO_RT
+    real(kind=8),dimension(1:nrtgrp):: Npc
+    real(kind=8),dimension(1:ndim, 1:nrtgrp):: Fpc
+    integer::ilevel
+    !--------------------------------------------------------
+    integer::ig
+#endif
+
+    associate(ixHI=>r%ixHi, ixHII=>r%ixHII, ixHeII=>r%ixHeII, ixHeIII=>r%ixHeIII)
+
+    ! Ensure all state vars are legal:
+    T2c = MAX(T2c, T2_min_fix)
+    xionc(1:nion) = MIN(MAX(xionc(1:nion), x_MIN),1d0)
+    if(r%isH2) then
+       ! Ensure the total hydrogen fraction is 1:
+       if(xionc(ixHI)+xionc(ixHII) .gt. 1d0) then
+          if(xionc(ixHI) .gt. xionc(ixHII)) then
+             xionc(ixHI)=1d0-xionc(ixHII)
+          else
+             xionc(ixHII)=1d0-xionc(ixHI)
+          endif
+       endif ! total hydrogen fraction
+    endif ! isH2
+    if(r%isHe) then                                        ! Helium species
+       ! Ensure the total helium fraction is 1:
+       if(xionc(ixHeII)+xionc(ixHeIII) .gt. 1d0) then
+          if(xionc(ixHeII) .gt. xionc(ixHeIII)) then
+             xionc(ixHeII)=1d0-xionc(ixHeIII)
+          else
+             xionc(ixHeIII)=1d0-xionc(ixHeII)
+          endif
+       endif
+    endif ! isHe
+#ifdef DO_RT
+    do ig=1,nrtgrp
+       Npc(ig) = MAX(smallNp, Npc(ig))
+       call reduce_flux(Fpc(:,ig),Npc(ig)*tables%rt_c_cgs(ilevel))
+    end do
+#endif
+
+    end associate
+
+  end subroutine neq_legal_cell
 
   !> Sub-steps of the chemistry of one cell over dt, as neq_solve_cooling does for each of its cells
   attributes(device) subroutine neq_solve_cell(r, tables, T2c, xionc, nHc, Zsolarc, &
@@ -119,46 +225,19 @@ contains
     real(kind=8):: dT2
     real(kind=8),dimension(nion):: dXion
 #ifdef DO_RT
-    integer::ig
     real(kind=8),dimension(1:ndim):: dp_gas
     real(kind=8),dimension(nrtgrp):: dNp
     real(kind=8),dimension(1:ndim, 1:nrtgrp):: dFp
 #endif
 
-    associate(ixHI=>r%ixHi, ixHII=>r%ixHII, ixHeII=>r%ixHeII, ixHeIII=>r%ixHeIII)
-
     tleft = dt                         !         Time left in dt for the cell
     ddtc = dt                          !  First guess at sub-timestep length
 
-    ! Ensure all state vars are legal:
-    T2c = MAX(T2c, T2_min_fix)
-    xionc(1:nion) = MIN(MAX(xionc(1:nion), x_MIN),1d0)
-    if(r%isH2) then
-       ! Ensure the total hydrogen fraction is 1:
-       if(xionc(ixHI)+xionc(ixHII) .gt. 1d0) then
-          if(xionc(ixHI) .gt. xionc(ixHII)) then
-             xionc(ixHI)=1d0-xionc(ixHII)
-          else
-             xionc(ixHII)=1d0-xionc(ixHI)
-          endif
-       endif ! total hydrogen fraction
-    endif ! isH2
-    if(r%isHe) then                                        ! Helium species
-       ! Ensure the total helium fraction is 1:
-       if(xionc(ixHeII)+xionc(ixHeIII) .gt. 1d0) then
-          if(xionc(ixHeII) .gt. xionc(ixHeIII)) then
-             xionc(ixHeII)=1d0-xionc(ixHeIII)
-          else
-             xionc(ixHeIII)=1d0-xionc(ixHeII)
-          endif
-       endif
-    endif ! isHe
+    call neq_legal_cell(r, tables, T2c, xionc &
 #ifdef DO_RT
-    do ig=1,nrtgrp
-       Npc(ig) = MAX(smallNp, Npc(ig))
-       call reduce_flux(Fpc(:,ig),Npc(ig)*tables%rt_c_cgs(ilevel))
-    end do
+         & , Npc, Fpc, ilevel &
 #endif
+         & )
 
     ! Sub-step until the whole dt is done, with at least one attempt
     loopcnt=0
@@ -198,8 +277,6 @@ contains
        ddtc=min(dt_rec,tleft)          ! Use recommended dt from cool_step
     end do
     done = finished
-
-    end associate
 
   end subroutine neq_solve_cell
 
@@ -800,11 +877,13 @@ contains
 
   end subroutine cool_step_cell
 
-  !> Metal cooling and its temperature derivative, as neq_cmp_metals of neq_cooling_module
-  attributes(device) subroutine neq_cmp_metals(tables, T2, nH, mu, metal_tot, metal_prime)
+  !> Metal cooling and its temperature derivative, as neq_cmp_metals of neq_cooling_module;
+  !> dmetal_dTT (optional) is the derivative of metal_tot in T2*mu of the interpolation itself
+  attributes(device) subroutine neq_cmp_metals(tables, T2, nH, mu, metal_tot, metal_prime, dmetal_dTT)
     implicit none
     type(neq_cooling_t)::tables
     real(kind=8) ::T2, nH, mu, metal_tot, metal_prime
+    real(kind=8),optional ::dmetal_dTT
     ! Cloudy at solar metallicity
     real(kind=8),dimension(1:91),parameter :: temperature_cc07 = (/ &
          & 3.9684,4.0187,4.0690,4.1194,4.1697,4.2200,4.2703, &
@@ -853,8 +932,10 @@ contains
     real(kind=8)::TT,lTT,deltaT,lcool1,lcool2,lcool1_prime,lcool2_prime
     real(kind=8),parameter::c1=0.4,c2=10.0,TT0=1d5,TTC=1d6,alpha1=0.15
     real(kind=8)::ux,g_courty,f_courty,g_courty_prime,f_courty_prime
+    real(kind=8)::s1
     integer::iT
     !-------------------------------------------------------------------------
+    if(present(dmetal_dTT)) dmetal_dTT=0d0
     TT=T2*mu
     lTT=log10(TT)
     ux=1d-4*tables%phi/nH
@@ -889,6 +970,13 @@ contains
        metal_tot=10d0**lcool1+10d0**lcool2
        metal_prime=(10d0**lcool1*lcool1_prime+10d0**lcool2*lcool2_prime)/metal_tot
        metal_prime=metal_prime*f_courty+metal_tot*f_courty_prime
+       if(present(dmetal_dTT)) then
+          s1=0d0                          ! Slope of the lcool1 interpolation
+          if(lTT.ge.temperature_cc07(1)) s1 = &
+               (excess_cooling_cc07(iT+1)-excess_cooling_cc07(iT))/deltaT
+          dmetal_dTT=((10d0**lcool1*s1+10d0**lcool2*lcool2_prime)/TT*f_courty &
+               &     +metal_tot*f_courty_prime)*nH**2
+       endif
        metal_tot=metal_tot*f_courty
     else
        metal_tot=0d0 !1d-100
@@ -1110,46 +1198,1119 @@ contains
 
   end function compCoolrate
 
-  !> The neq_chem part of cooling_fine for one leaf cell: unpack uold, solve, pack uold
-  attributes(device) subroutine neq_cool_cell(r, tables, uold, bold, icell, ioct, &
-       & scale_nH, scale_T2, dtcool, nH_eos, X_cool, &
 #ifdef DO_RT
-       & rtuold, rtunew, do_smooth, ilevel, scale_d, scale_v, scale_Np, scale_Fp, &
-       & emissivity, do_emis, scale_t, &
-#endif
-       & loopcnt, maxloop, done, nrej, ilim)
+  !> Whether a cell can absorb fewer than neq_dark_eps ionizing photons per H atom in dt, held and
+  !> injected, as neq_dark_cell of neq_cooling_module
+  attributes(device) logical function neq_dark_cell(r, tables, ilevel, nHc, Npc, dNpdtc, dt)
+    implicit none
+    type(run_t):: r
+    type(neq_cooling_t):: tables
+    integer:: ilevel
+    real(kind=8):: nHc, dt
+    real(kind=8),dimension(nrtgrp):: Npc, dNpdtc
+    !-------------------------------------------------------------------------
+    real(kind=8):: ion
+    integer:: ig
+    logical:: ionizing
+    !-------------------------------------------------------------------------
+    ion = 0d0
+    do ig=1,nrtgrp
+       ionizing = tables%signc(ig,r%ixHII,ilevel) .gt. 0d0
+       if(r%isHe) ionizing = ionizing                                        &
+            .or. tables%signc(ig,r%ixHeII,ilevel) .gt. 0d0                    &
+            .or. tables%signc(ig,r%ixHeIII,ilevel) .gt. 0d0
+       if(ionizing) ion = ion + Npc(ig) + dt*MAX(dNpdtc(ig),0d0)
+    end do
+    neq_dark_cell = r%rt_otsa .and. ion .lt. neq_dark_eps*nHc
+  end function neq_dark_cell
+
+  !> Cell state as the coupled unknowns y, as neq_coupled_pack of neq_cooling_module
+  attributes(device) subroutine neq_coupled_pack(r, T2c, xionc, Npc, y)
+    implicit none
+    type(run_t):: r
+    real(kind=8):: T2c
+    real(kind=8),dimension(nion):: xionc
+    real(kind=8),dimension(nrtgrp):: Npc
+    real(kind=8),dimension(neq_nz+nrtgrp):: y
+    !-------------------------------------------------------------------------
+    y(1) = T2c
+    y(4) = xionc(r%ixHII)
+    if(r%isH2) then
+       y(3) = xionc(r%ixHI)
+       y(2) = (1d0-xionc(r%ixHI)-xionc(r%ixHII))/2d0
+    else
+       y(3) = 1d0-xionc(r%ixHII)
+       y(2) = 0d0
+    endif
+    if(r%isHe) then
+       y(6) = xionc(r%ixHeII)
+       y(7) = xionc(r%ixHeIII)
+       y(5) = 1d0-xionc(r%ixHeII)-xionc(r%ixHeIII)
+    else
+       y(5:7) = 0d0
+    endif
+    y(neq_nz+1:neq_nz+nrtgrp) = Npc(1:nrtgrp)
+  end subroutine neq_coupled_pack
+
+  !> Legal state at the end of the coupled step, as neq_coupled_clip of neq_cooling_module
+  attributes(device) subroutine neq_coupled_clip(r, y)
+    implicit none
+    type(run_t):: r
+    real(kind=8),dimension(neq_nz+nrtgrp):: y
+    !-------------------------------------------------------------------------
+    real(kind=8):: x_tot
+    integer:: i
+    !-------------------------------------------------------------------------
+    y(1) = MAX(y(1), T2_min_fix)
+    y(3) = MAX(y(3), x_min)
+    y(4) = MAX(y(4), x_min)
+    if(r%isH2) y(2) = MAX(y(2), x_min)
+    x_tot = 2d0*y(2) + y(3) + y(4)
+    y(2) = y(2)/x_tot
+    y(3) = y(3)/x_tot
+    y(4) = y(4)/x_tot
+    if(r%isHe) then
+       do i=5,7
+          y(i) = MAX(y(i), x_min)
+       end do
+       x_tot = y(5) + y(6) + y(7)
+       y(5) = y(5)/x_tot
+       y(6) = y(6)/x_tot
+       y(7) = y(7)/x_tot
+    endif
+    do i=neq_nz+1,neq_nz+nrtgrp
+       y(i) = MAX(y(i), smallNp)
+    end do
+  end subroutine neq_coupled_clip
+
+  !> Photon absorption rate per group [s-1] at the legal state of y, as neq_coupled_kabs of
+  !> neq_cooling_module
+  attributes(device) subroutine neq_coupled_kabs(r, tables, ilevel, y, nHc, Zsolarc, kabs)
+    implicit none
+    type(run_t):: r
+    type(neq_cooling_t):: tables
+    integer:: ilevel
+    real(kind=8),dimension(neq_nz+nrtgrp):: y
+    real(kind=8):: nHc, Zsolarc
+    real(kind=8),dimension(nrtgrp):: kabs
+    !-------------------------------------------------------------------------
+    real(kind=8),dimension(nion):: nN
+    real(kind=8):: nHe, f_dust, rho
+    integer:: igroup
+    !-------------------------------------------------------------------------
+    nHe = 0.25*nHc*r%Y_He/r%X_H
+    nN = 0d0
+    if(r%isH2) nN(r%ixHI) = nHc * MIN(MAX(y(2),x_min),0.5d0)
+    nN(r%ixHII) = nHc * MIN(MAX(y(3),x_min),1d0)
+    if(r%isHe) then
+       nN(r%ixHeII)  = nHe * MIN(MAX(y(5),x_min),1d0)
+       nN(r%ixHeIII) = nHe * MIN(MAX(y(6),x_min),1d0)
+    endif
+    f_dust = (1.-MIN(MAX(y(4),x_min),1d0))
+    rho = nHc / r%X_H * mH
+    do igroup=1,nrtgrp
+       kabs(igroup) = SUM(nN(:)*tables%signc(igroup,:,ilevel)*r%ssh2(igroup)) &
+                    + r%kappaAbs(igroup)*rho*Zsolarc*f_dust*tables%rt_c_cgs(ilevel)
+    end do
+  end subroutine neq_coupled_kabs
+
+  !> Right-hand side f = dy/dt of the cool_step_cell update at the state y, the absorption rates kabs,
+  !> and with jmode 1 the exact Jacobian blocks, as neq_coupled_rhs of neq_cooling_module;
+  !> each term repeats one of cool_step_cell's, with its derivative for the Jacobian: a change to a term
+  !> in cool_step_cell needs the same change here
+  attributes(device) subroutine neq_coupled_rhs(r, tables, ilevel, y, nHc, Zsolarc, dNpdtc, f, kabs, &
+       jmode, Jzz, JzN, JNz, JNN)
+    implicit none
+    type(run_t):: r
+    type(neq_cooling_t):: tables
+    integer:: ilevel, jmode
+    real(kind=8),dimension(neq_nz+nrtgrp):: y, f
+    real(kind=8):: nHc, Zsolarc
+    real(kind=8),dimension(nrtgrp):: dNpdtc, kabs
+    real(kind=8),dimension(neq_nz,neq_nz):: Jzz
+    real(kind=8),dimension(neq_nz,nrtgrp):: JzN
+    real(kind=8),dimension(nrtgrp,neq_nz):: JNz
+    real(kind=8),dimension(nrtgrp):: JNN
+    !-------------------------------------------------------------------------
+    real(kind=8),dimension(nion):: xion, nN, nI, alpha, beta
+    real(kind=8),dimension(nrtgrp):: Np, recRad
+    real(kind=8):: T2, mu, TK, ne, nHe, xHI, xH2, xHeI, f_dust, ss_factor
+    real(kind=8):: Hrate, Crate, dCdT2, metal_tot, metal_prime, dmetal, X_nHkb
+    real(kind=8):: cdex, ncr, aR, pump, photoRate, deH2, crHI, deHI, gHI
+    real(kind=8):: deHeI, gHeI, gHeII, deHeII
+    real(kind=8):: bHm, fHm, bcmb, lyr, Cpeebles, Crec, gcmb
+    ! Photon columns: whether each Np is above its clip, and the slopes of
+    ! Hrate and of the H2 destruction rate deH2 in Np
+    real(kind=8),dimension(nrtgrp):: hN, dHdN, ddeH2dN
+    ! Slopes of the clipped unknowns (cT, c2..c7); for jmode 1, gradients in
+    ! (T2, xH2, xHI, xHII, xHeI, xHeII, xHeIII) of mu, TK, ne, f_dust, Hrate,
+    ! alpha(ixHI), deH2, fHm, Cpeebles, alpha(ixHII) and the CMB
+    ! photoionization rate; gw is scratch; (vA,dA) and the like are a rate
+    ! and its slope in TK
+    real(kind=8),dimension(neq_nz):: gmu, gTK, gne, gfd, gH, galHI, gdeH2
+    real(kind=8),dimension(neq_nz):: gfHm, gC, galHII, ggcmb, gw
+    real(kind=8):: cT, c2, c3, c4, c5, c6, c7, smu, mu0
+    real(kind=8):: vA, dA, vB, dB, vZ, dZ, vGP, dGP, vH3, dH3, w1, dw1, w2, dw2
+    real(kind=8):: ju, jq, cA, cB, dcA, dcB, Cn, Gn, dCn, dGn, den_n, X3, Y3
+    real(kind=8):: dbHm, dbcmb, dlyr, dgam, u, den, fC
+    real(kind=8):: dC_dT, dC_dne
+    real(kind=8),dimension(nion):: dC_dnN, dC_dnI
+    logical:: Tsnap
+    integer:: igroup, ig
+    type(rate_index_t):: idxT              ! Table index and factors of TK
+    real(kind=8):: prime
+    !-------------------------------------------------------------------------
+    associate(ixHI=>r%ixHi,ixHII=>r%ixHII,ixHeII=>r%ixHeII,ixHeIII=>r%ixHeIII)
+
+    f(:) = 0d0
+    if(jmode .eq. 1) then
+       JzN(:,:) = 0d0
+       JNN(:) = 0d0
+       dHdN(:) = 0d0 ; ddeH2dN(:) = 0d0
+    endif
+    ! Legal state
+    T2 = MAX(y(1), T2_min_fix)
+    xion(ixHII) = MIN(MAX(y(4),x_min),1d0)
+    if(r%isH2) xion(ixHI) = MIN(MAX(y(3),x_min),1d0)
+    if(r%isHe) then
+       xion(ixHeII)  = MIN(MAX(y(6),x_min),1d0)
+       xion(ixHeIII) = MIN(MAX(y(7),x_min),1d0)
+    endif
+    Np(1:nrtgrp) = MAX(y(neq_nz+1:neq_nz+nrtgrp), 0d0)
+    nHe = 0.25*nHc*r%Y_He/r%X_H
+    xHI = MIN(MAX(y(3),x_min),1d0)
+    xH2 = 0d0 ; xHeI = 0d0
+    if(r%isH2) xH2 = MIN(MAX(y(2),x_min),0.5d0)
+    if(r%isHe) xHeI = MIN(MAX(y(5),x_min),1d0)
+    nN = 0d0
+    if(r%isH2) nN(ixHI) = nHc * xH2                                    !      nH2
+    nN(ixHII) = nHc * xHI                                              !      nHI
+    if(r%isHe) nN(ixHeII)  = nHe * xHeI                                !     nHeI
+    if(r%isHe) nN(ixHeIII) = nHe * xion(ixHeII)                        !    nHeII
+    nI = 0d0
+    if(r%isH2) nI(ixHI)  = nN(ixHII)                                   !      nHI
+    nI(ixHII) = nHc * xion(ixHII)                                      !     nHII
+    if(r%isHe) nI(ixHeII)  = nN(ixHeIII)                               !    nHeII
+    if(r%isHe) nI(ixHeIII) = nHe * xion(ixHeIII)                       !   nHeIII
+    f_dust = (1.-xion(ixHII))
+    mu = getMu(r, xion)
+    TK = T2 * mu
+    if(r%neq_isTconst) TK = r%neq_Tconst
+    idxT = get_rate_index(tables, TK)
+    ne = nHc*xion(ixHII)
+    if(r%isHe) ne = ne + nHe*(xion(ixHeII)+2.*xion(ixHeIII))
+    ss_factor = 1d0
+    if(r%self_shielding) ss_factor = exp(-nHc/1d-2)
+    ! Slope 1 for an unknown inside its range (its edges included), else 0
+    cT = 0d0 ; c2 = 0d0 ; c3 = 0d0 ; c4 = 0d0 ; c5 = 0d0 ; c6 = 0d0 ; c7 = 0d0
+    if(.not. r%neq_isTconst .and. y(1) .ge. T2_min_fix) cT = 1d0
+    if(r%isH2 .and. y(2) .ge. x_min .and. y(2) .le. 0.5d0) c2 = 1d0
+    if(y(3) .ge. x_min .and. y(3) .le. 1d0) c3 = 1d0
+    if(y(4) .ge. x_min .and. y(4) .le. 1d0) c4 = 1d0
+    if(r%isHe) then
+       if(y(5) .ge. x_min .and. y(5) .le. 1d0) c5 = 1d0
+       if(y(6) .ge. x_min .and. y(6) .le. 1d0) c6 = 1d0
+       if(y(7) .ge. x_min .and. y(7) .le. 1d0) c7 = 1d0
+    endif
+    do igroup=1,nrtgrp
+       hN(igroup) = 0d0
+       if(y(neq_nz+igroup) .ge. 0d0) hN(igroup) = 1d0
+    end do
+    Tsnap = log10(TK) .lt. tables%T_lookup(1)     ! Rates held below the tables
+    if(jmode .eq. 1) then
+       Jzz(:,:) = 0d0 ; JNz(:,:) = 0d0
+       gH(:) = 0d0 ; galHI(:) = 0d0 ; gdeH2(:) = 0d0 ; gfHm(:) = 0d0
+       ! mu as getMu forms it, and TK = T2 mu
+       gw(:) = 0d0                                       ! Gradient of 1/mu
+       if(r%isH2) then
+          smu = r%X_H*(0.5+0.5*xion(ixHI)+1.5*xion(ixHII))
+          gw(3) = r%X_H*0.5*c3
+          gw(4) = r%X_H*1.5*c4
+       else
+          smu = r%X_H*(0.5+0.5*(1.-xion(ixHII))+1.5*xion(ixHII))
+          gw(4) = r%X_H*(1.5-0.5)*c4
+       endif
+       if(r%isHe) then
+          smu = smu + 0.25*r%Y_He*(1.+xion(ixHeII)+2.*xion(ixHeIII))
+          gw(6) = 0.25*r%Y_He*c6
+          gw(7) = 0.25*r%Y_He*2.*c7
+       else
+          smu = smu + 0.25*r%Y_He
+       endif
+       mu0 = 1./smu
+       gmu(:) = -mu0**2*gw(:)
+       gTK(:) = 0d0
+       if(.not. r%neq_isTconst) then
+          gTK(:) = T2*gmu(:)
+          gTK(1) = gTK(1) + mu*cT
+       endif
+       gne(:) = 0d0
+       gne(4) = nHc*c4
+       if(r%isHe) then
+          gne(6) = nHe*c6
+          gne(7) = nHe*2.*c7
+       endif
+       gfd(:) = 0d0
+       gfd(4) = -c4
+    endif
+
+    ! PHOTONS: injection, recombination radiation, absorption ****************
+    call neq_coupled_kabs(r, tables, ilevel, y, nHc, Zsolarc, kabs)
+    if(r%rt_advect) then
+       recRad(:) = 0d0
+       if(.not. r%rt_otsa) then         ! H2 emits no recombination radiation
+          aR = inp_coolrates_table(tables,idxT,tables%tbl_alphaA_HII%rates, &
+               & tables%tbl_alphaA_HII%primes,TK,.false.,.false.,prime) &
+             - inp_coolrates_table(tables,idxT,tables%tbl_alphaB_HII%rates, &
+                  & tables%tbl_alphaB_HII%primes,TK,.false.,.false.,prime)
+          if(r%spec2group(ixHII) .gt. 0) recRad(r%spec2group(ixHII)) =       &
+               recRad(r%spec2group(ixHII)) + aR * nHc * y(4) * ne
+          if(r%isHe) then
+             aR = MAX(0d0,inp_coolrates_table(tables,idxT,tables%tbl_alphaA_HeII%rates, &
+                  & tables%tbl_alphaA_HeII%primes,TK,.false.,.false.,prime) &
+                         -inp_coolrates_table(tables,idxT,tables%tbl_alphaB_HeII%rates, &
+                              & tables%tbl_alphaB_HeII%primes,TK,.false.,.false.,prime))
+             if(r%spec2group(ixHeII) .gt. 0) recRad(r%spec2group(ixHeII)) =  &
+                  recRad(r%spec2group(ixHeII)) + aR * nHe * y(6) * ne
+             aR = inp_coolrates_table(tables,idxT,tables%tbl_alphaA_HeIII%rates, &
+                  & tables%tbl_alphaA_HeIII%primes,TK,.false.,.false.,prime) &
+                - inp_coolrates_table(tables,idxT,tables%tbl_alphaB_HeIII%rates, &
+                     & tables%tbl_alphaB_HeIII%primes,TK,.false.,.false.,prime)
+             if(r%spec2group(ixHeIII) .gt. 0) recRad(r%spec2group(ixHeIII)) = &
+                  recRad(r%spec2group(ixHeIII)) + aR * nHe * y(7) * ne
+          endif
+       endif
+       do igroup=1,nrtgrp
+          f(neq_nz+igroup) = dNpdtc(igroup) + recRad(igroup)                  &
+                           - kabs(igroup)*y(neq_nz+igroup)
+       end do
+       if(jmode .eq. 1) then
+          JNN(:) = -kabs(:)
+          do igroup=1,nrtgrp                             ! Gradient of kabs
+             gw(:) = 0d0
+             if(r%isH2) gw(2) = tables%signc(igroup,ixHI,ilevel)*r%ssh2(igroup)*nHc*c2
+             gw(3) = tables%signc(igroup,ixHII,ilevel)*r%ssh2(igroup)*nHc*c3
+             if(r%isHe) then
+                gw(5) = tables%signc(igroup,ixHeII,ilevel)*r%ssh2(igroup)*nHe*c5
+                gw(6) = tables%signc(igroup,ixHeIII,ilevel)*r%ssh2(igroup)*nHe*c6
+             endif
+             gw(4) = r%kappaAbs(igroup)*(nHc/r%X_H*mH)*Zsolarc                 &
+                   * tables%rt_c_cgs(ilevel)*gfd(4)
+             JNz(igroup,:) = -y(neq_nz+igroup)*gw(:)
+          end do
+          if(.not. r%rt_otsa) then                  ! Recombination radiation
+             vA = inp_coolrates_table(tables,idxT,tables%tbl_alphaA_HII%rates, &
+                  & tables%tbl_alphaA_HII%primes,TK,.false.,.true.,dA)
+             vB = inp_coolrates_table(tables,idxT,tables%tbl_alphaB_HII%rates, &
+                  & tables%tbl_alphaB_HII%primes,TK,.false.,.true.,dB)
+             if(Tsnap .or. vA .le. 0d0) dA = 0d0
+             if(Tsnap .or. vB .le. 0d0) dB = 0d0
+             ig = r%spec2group(ixHII)
+             if(ig .gt. 0) then
+                JNz(ig,:) = JNz(ig,:) + nHc*y(4)*((dA-dB)*gTK(:)*ne + (vA-vB)*gne(:))
+                JNz(ig,4) = JNz(ig,4) + (vA-vB)*nHc*ne
+             endif
+             if(r%isHe) then
+                vA = inp_coolrates_table(tables,idxT,tables%tbl_alphaA_HeII%rates, &
+                     & tables%tbl_alphaA_HeII%primes,TK,.false.,.true.,dA)
+                vB = inp_coolrates_table(tables,idxT,tables%tbl_alphaB_HeII%rates, &
+                     & tables%tbl_alphaB_HeII%primes,TK,.false.,.true.,dB)
+                if(Tsnap .or. vA .le. 0d0) dA = 0d0
+                if(Tsnap .or. vB .le. 0d0) dB = 0d0
+                if(vA-vB .le. 0d0) then
+                   vA = 0d0 ; vB = 0d0 ; dA = 0d0 ; dB = 0d0
+                endif
+                ig = r%spec2group(ixHeII)
+                if(ig .gt. 0) then
+                   JNz(ig,:) = JNz(ig,:) + nHe*y(6)*((dA-dB)*gTK(:)*ne + (vA-vB)*gne(:))
+                   JNz(ig,6) = JNz(ig,6) + (vA-vB)*nHe*ne
+                endif
+                vA = inp_coolrates_table(tables,idxT,tables%tbl_alphaA_HeIII%rates, &
+                     & tables%tbl_alphaA_HeIII%primes,TK,.false.,.true.,dA)
+                vB = inp_coolrates_table(tables,idxT,tables%tbl_alphaB_HeIII%rates, &
+                     & tables%tbl_alphaB_HeIII%primes,TK,.false.,.true.,dB)
+                if(Tsnap .or. vA .le. 0d0) dA = 0d0
+                if(Tsnap .or. vB .le. 0d0) dB = 0d0
+                ig = r%spec2group(ixHeIII)
+                if(ig .gt. 0) then
+                   JNz(ig,:) = JNz(ig,:) + nHe*y(7)*((dA-dB)*gTK(:)*ne + (vA-vB)*gne(:))
+                   JNz(ig,7) = JNz(ig,7) + (vA-vB)*nHe*ne
+                endif
+             endif
+          endif
+       endif
+    endif
+
+    ! Fraction of H- surviving CMB photodetachment
+    fHm = 1d0
+    if(r%isH2) then
+       bHm = inp_coolrates_table(tables,idxT,tables%tbl_beta_cmb_Hm%rates, &
+            & tables%tbl_beta_cmb_Hm%primes,TK,.false.,.true.,dbHm)
+       if(bHm > 0d0) then
+          fHm = nN(ixHII) / (nN(ixHII) + bHm)
+          if(jmode .eq. 1) then
+             if(Tsnap) dbHm = 0d0
+             gfHm(:) = -nN(ixHII)/(nN(ixHII) + bHm)**2*dbHm*gTK(:)
+             gfHm(3) = gfHm(3) + bHm*nHc*c3/(nN(ixHII) + bHm)**2
+          endif
+       endif
+    endif
+
+    ! TEMPERATURE ************************************************************
+    if(.not. r%neq_isTconst) then
+       Hrate = 0.
+       if(r%haardt_madau) Hrate = Hrate + SUM(nN(:)*tables%UVrates(:,2)) * ss_factor
+       if(jmode .eq. 1 .and. r%haardt_madau) then
+          if(r%isH2) gH(2) = gH(2) + tables%UVrates(ixHI,2)*ss_factor*nHc*c2
+          gH(3) = gH(3) + tables%UVrates(ixHII,2)*ss_factor*nHc*c3
+          if(r%isHe) then
+             gH(5) = gH(5) + tables%UVrates(ixHeII,2)*ss_factor*nHe*c5
+             gH(6) = gH(6) + tables%UVrates(ixHeIII,2)*ss_factor*nHe*c6
+          endif
+       endif
+       if(r%rt_advect) then
+          do igroup=1,nrtgrp                                     !  Photoheating
+             Hrate = Hrate + Np(igroup) * SUM(nN(:)                           &
+                   * tables%PHrate(igroup,:,ilevel))
+             if(jmode .eq. 1) then
+                dHdN(igroup) = hN(igroup)                                     &
+                     * SUM(nN(:)*tables%PHrate(igroup,:,ilevel))
+                if(r%isH2) gH(2) = gH(2)                                      &
+                     + Np(igroup)*tables%PHrate(igroup,ixHI,ilevel)*nHc*c2
+                gH(3) = gH(3) + Np(igroup)*tables%PHrate(igroup,ixHII,ilevel)*nHc*c3
+                if(r%isHe) then
+                   gH(5) = gH(5) + Np(igroup)*tables%PHrate(igroup,ixHeII,ilevel)*nHe*c5
+                   gH(6) = gH(6) + Np(igroup)*tables%PHrate(igroup,ixHeIII,ilevel)*nHe*c6
+                endif
+             endif
+          end do
+       endif
+       if(r%isH2) then
+                                                ! UV pumping, Baczynski 2015
+          cdex  = 1d-12 * (1.4 * exp(-18100. / (TK + 1200.)) * xH2            &
+                + exp(-1000. / TK) * xion(ixHI))                              &
+                * sqrt(TK) * nHc                                         ! [s-1]
+          pump = 0d0
+          do igroup=1,nrtgrp
+             pump = pump + Np(igroup) * tables%signc(igroup,ixHI,ilevel)       &
+                  * r%isLW(igroup)
+          end do
+          Hrate = Hrate + 6.94 * pump * 2. * eV2erg * cdex / (cdex + 2d-7)     &
+                * nHc * xH2
+          if(jmode .eq. 1) then
+             do igroup=1,nrtgrp
+                dHdN(igroup) = dHdN(igroup) + hN(igroup)                      &
+                     * tables%signc(igroup,ixHI,ilevel) * r%isLW(igroup)      &
+                     * 6.94 * 2. * eV2erg * cdex / (cdex + 2d-7) * nHc * xH2
+             end do
+          endif
+          if(jmode .eq. 1) then
+             cA = 1.4 * exp(-18100. / (TK + 1200.))
+             cB = exp(-1000. / TK)
+             dcA = cA*18100./(TK + 1200.)**2
+             dcB = cB*1000./TK**2
+             gw(:) = 1d-12*nHc*((dcA*xH2 + dcB*xion(ixHI))*sqrt(TK)             &
+                   + (cA*xH2 + cB*xion(ixHI))*0.5/sqrt(TK))*gTK(:) ! Grad. of cdex
+             gw(2) = gw(2) + 1d-12*nHc*sqrt(TK)*cA*c2
+             gw(3) = gw(3) + 1d-12*nHc*sqrt(TK)*cB*c3
+             jq = cdex/(cdex + 2d-7)
+             gH(:) = gH(:) + 6.94*pump*2.*eV2erg*nHc*xH2*2d-7/(cdex + 2d-7)**2*gw(:)
+             gH(2) = gH(2) + 6.94*pump*2.*eV2erg*nHc*jq*c2
+          endif
+                                         ! H2 formation heating, Omukai 2000
+                             ! and Hollenbach and McKee 1976, [erg cm-3 s-1]
+          ncr   = 1d6 * TK**(-0.5)                                            &
+                / (1.6 * xion(ixHI) * exp(-(400. / TK)**2)                    &
+                + 1.4 * xH2 * exp(-12000. / (TK + 1200.)))               ! [cm-3]
+          Hrate = Hrate + eV2erg                                              &
+                * ((0.2 + 4.2 / (1. + ncr / nHc))                             &
+                * inp_coolrates_table(tables,idxT,tables%tbl_AlphaZ_H2%rates, &
+                     & tables%tbl_AlphaZ_H2%primes,TK,.false.,.false.,prime) &
+                * Zsolarc * f_dust                                            &
+                * nHc**2 * xion(ixHI)                                         &
+                + 3.53 / (1. + ncr/nHc)                                       &
+                * inp_coolrates_table(tables,idxT,tables%tbl_AlphaGP_H2%rates, &
+                     & tables%tbl_AlphaGP_H2%primes,TK,.false.,.false.,prime) &
+                * fHm * nHc * xion(ixHI) * ne                                 &
+                + 4.48 / (1.+ncr / nHc)                                       &
+                * inp_coolrates_table(tables,idxT,tables%tbl_Beta_H3B%rates, &
+                     & tables%tbl_Beta_H3B%primes,TK,.false.,.false.,prime)  &
+                * nHc**3 * xion(ixHI)**2 * (xion(ixHI) + xH2/8.))
+          if(jmode .eq. 1) then
+             Cn = exp(-(400. / TK)**2)
+             Gn = exp(-12000. / (TK + 1200.))
+             dCn = Cn*2.*400.**2/TK**3
+             dGn = Gn*12000./(TK + 1200.)**2
+             den_n = 1.6 * xion(ixHI) * Cn + 1.4 * xH2 * Gn
+             gw(:) = -ncr*0.5/TK*gTK(:)                                        &
+                   - ncr/den_n*(1.6*xion(ixHI)*dCn + 1.4*xH2*dGn)*gTK(:)
+             gw(3) = gw(3) - ncr/den_n*1.6*Cn*c3
+             gw(2) = gw(2) - ncr/den_n*1.4*Gn*c2                    ! Grad. of ncr
+             ju = 1./(1. + ncr/nHc)
+             gw(:) = -ju**2*gw(:)/nHc                                ! Grad. of ju
+             vZ = inp_coolrates_table(tables,idxT,tables%tbl_AlphaZ_H2%rates, &
+                  & tables%tbl_AlphaZ_H2%primes,TK,.false.,.true.,dZ)
+             vGP = inp_coolrates_table(tables,idxT,tables%tbl_AlphaGP_H2%rates, &
+                  & tables%tbl_AlphaGP_H2%primes,TK,.false.,.true.,dGP)
+             vH3 = inp_coolrates_table(tables,idxT,tables%tbl_Beta_H3B%rates, &
+                  & tables%tbl_Beta_H3B%primes,TK,.false.,.true.,dH3)
+             if(Tsnap .or. vZ .le. 0d0) dZ = 0d0
+             if(Tsnap .or. vGP .le. 0d0) dGP = 0d0
+             if(Tsnap .or. vH3 .le. 0d0) dH3 = 0d0
+             X3 = xion(ixHI)**2*(xion(ixHI) + xH2/8.)
+             gH(:) = gH(:) + eV2erg*( 4.2*gw(:)*vZ*Zsolarc*f_dust*nHc**2*xion(ixHI)  &
+                   + (0.2 + 4.2*ju)*Zsolarc*nHc**2*xion(ixHI)*(dZ*gTK(:)*f_dust + vZ*gfd(:)) &
+                   + 3.53*nHc*xion(ixHI)*( gw(:)*vGP*ne*fHm + ju*dGP*gTK(:)*ne*fHm      &
+                   + ju*vGP*gne(:)*fHm + ju*vGP*ne*gfHm(:) )                            &
+                   + 4.48*nHc**3*(gw(:)*vH3*X3 + ju*dH3*gTK(:)*X3) )
+             gH(3) = gH(3) + eV2erg*( (0.2 + 4.2*ju)*vZ*Zsolarc*f_dust*nHc**2           &
+                   + 3.53*ju*vGP*nHc*ne*fHm                                             &
+                   + 4.48*nHc**3*ju*vH3*(2.*xion(ixHI)*(xion(ixHI) + xH2/8.)            &
+                   + xion(ixHI)**2) )*c3
+             gH(2) = gH(2) + eV2erg*4.48*nHc**3*ju*vH3*xion(ixHI)**2/8.*c2
+          endif
+       endif
+       Crate = compCoolrate(r,tables,idxT,TK,ne,nN,nI,dCdT2)              ! Cooling
+       metal_tot=0d0 ; metal_prime=0d0 ; dmetal=0d0          ! Metal cooling
+       if(Zsolarc .gt. 0d0) call neq_cmp_metals(tables, T2, nHc, mu,          &
+            metal_tot, metal_prime, dmetal)
+       X_nHkb = r%X_H/(1.5 * nHc * kB)
+       f(1) = X_nHkb*(Hrate - Crate - Zsolarc*metal_tot)
+       if(jmode .eq. 1) then
+          JzN(1,:) = X_nHkb*dHdN(:)
+          call compCoolrate_d(r, tables, idxT, TK, Tsnap, ne, nN, nI,                &
+               dC_dT, dC_dne, dC_dnN, dC_dnI)
+          gw(:) = dC_dT*gTK(:) + dC_dne*gne(:)               ! Gradient of Crate
+          if(r%isH2) gw(2) = gw(2) + dC_dnN(ixHI)*nHc*c2
+          gw(3) = gw(3) + dC_dnN(ixHII)*nHc*c3
+          gw(4) = gw(4) + dC_dnI(ixHII)*nHc*c4
+          if(r%isHe) then
+             gw(5) = gw(5) + dC_dnN(ixHeII)*nHe*c5
+             gw(6) = gw(6) + (dC_dnN(ixHeIII) + dC_dnI(ixHeII))*nHe*c6
+             gw(7) = gw(7) + dC_dnI(ixHeIII)*nHe*c7
+          endif
+          Jzz(1,:) = X_nHkb*(gH(:) - gw(:) - Zsolarc*dmetal*gTK(:))
+       endif
+    endif
+
+    ! H2: formation from HI, destruction ************************************
+    deH2 = 0d0
+    if(r%isH2) then
+       alpha(ixHI) = inp_coolrates_table(tables,idxT,tables%tbl_AlphaZ_H2%rates, &
+            & tables%tbl_AlphaZ_H2%primes,TK,.false.,.false.,prime) &
+                   * Zsolarc * f_dust * nHc                                &
+                   + inp_coolrates_table(tables,idxT,tables%tbl_AlphaGP_H2%rates, &
+                        & tables%tbl_AlphaGP_H2%primes,TK,.false.,.false.,prime) &
+                   * fHm * ne                                              &
+                   + inp_coolrates_table(tables,idxT,tables%tbl_Beta_H3B%rates, &
+                        & tables%tbl_Beta_H3B%primes,TK,.false.,.false.,prime) &
+                   * nHc**2 * xion(ixHI) * (xion(ixHI) + xH2/ 8.)
+       beta(ixHI)  = inp_coolrates_table(tables,idxT,tables%tbl_Beta_H2HI%rates, &
+            & tables%tbl_Beta_H2HI%primes,TK,.false.,.false.,prime) &
+                   * xion(ixHI)                                            &
+                   + inp_coolrates_table(tables,idxT,tables%tbl_Beta_H2H2%rates, &
+                        & tables%tbl_Beta_H2H2%primes,TK,.false.,.false.,prime) * xH2
+       photoRate = 0d0
+       do igroup=1,nrtgrp
+          photoRate = photoRate + tables%signc(igroup,ixHI,ilevel)*Np(igroup)
+          if(jmode .eq. 1) ddeH2dN(igroup) = hN(igroup)*tables%signc(igroup,ixHI,ilevel)
+       end do
+       if(r%haardt_madau) photoRate = photoRate + tables%UVrates(ixHI,1)*ss_factor
+       deH2 = beta(ixHI) * nHc + photoRate
+       f(2) = alpha(ixHI)*y(3) - deH2*y(2)
+       if(jmode .eq. 1) then
+          JzN(2,:) = -ddeH2dN(:)*y(2)
+          vZ = inp_coolrates_table(tables,idxT,tables%tbl_AlphaZ_H2%rates, &
+               & tables%tbl_AlphaZ_H2%primes,TK,.false.,.true.,dZ)
+          vGP = inp_coolrates_table(tables,idxT,tables%tbl_AlphaGP_H2%rates, &
+               & tables%tbl_AlphaGP_H2%primes,TK,.false.,.true.,dGP)
+          vH3 = inp_coolrates_table(tables,idxT,tables%tbl_Beta_H3B%rates, &
+               & tables%tbl_Beta_H3B%primes,TK,.false.,.true.,dH3)
+          w1 = inp_coolrates_table(tables,idxT,tables%tbl_Beta_H2HI%rates, &
+               & tables%tbl_Beta_H2HI%primes,TK,.false.,.true.,dw1)
+          w2 = inp_coolrates_table(tables,idxT,tables%tbl_Beta_H2H2%rates, &
+               & tables%tbl_Beta_H2H2%primes,TK,.false.,.true.,dw2)
+          if(Tsnap .or. vZ .le. 0d0) dZ = 0d0
+          if(Tsnap .or. vGP .le. 0d0) dGP = 0d0
+          if(Tsnap .or. vH3 .le. 0d0) dH3 = 0d0
+          if(Tsnap .or. w1 .le. 0d0) dw1 = 0d0
+          if(Tsnap .or. w2 .le. 0d0) dw2 = 0d0
+          Y3 = xion(ixHI)*(xion(ixHI) + xH2/8.)
+          galHI(:) = Zsolarc*nHc*(dZ*gTK(:)*f_dust + vZ*gfd(:))               &
+                   + (dGP*gTK(:)*fHm + vGP*gfHm(:))*ne + vGP*fHm*gne(:)       &
+                   + nHc**2*dH3*gTK(:)*Y3
+          galHI(3) = galHI(3) + nHc**2*vH3*(2.*xion(ixHI) + xH2/8.)*c3
+          galHI(2) = galHI(2) + nHc**2*vH3*xion(ixHI)/8.*c2
+          gdeH2(:) = nHc*(dw1*xion(ixHI) + dw2*xH2)*gTK(:)
+          gdeH2(3) = gdeH2(3) + nHc*w1*c3
+          gdeH2(2) = gdeH2(2) + nHc*w2*c2
+          Jzz(2,:) = galHI(:)*y(3) - gdeH2(:)*y(2)
+          Jzz(2,3) = Jzz(2,3) + alpha(ixHI)
+          Jzz(2,2) = Jzz(2,2) - deH2
+       endif
+    endif
+
+    ! HI and HII ************************************************************
+    ! Peebles C factor, the fudge on case B recombination where C < 1, and
+    ! the CMB photoionization from n=2
+    bcmb = inp_coolrates_table(tables,idxT,tables%tbl_beta_cmb_HI%rates, &
+         & tables%tbl_beta_cmb_HI%primes,TK,.false.,.false.,prime)
+    lyr  = inp_coolrates_table(tables,idxT,tables%tbl_beta_ly_red%rates, &
+         & tables%tbl_beta_ly_red%primes,TK,.false.,.false.,prime)
+    Cpeebles = 1d0 / (1d0 + bcmb / (8.2206d0 + 1d0 / (nN(ixHII) * lyr)))
+    Crec = Cpeebles
+    if(Cpeebles < 1d0) Crec = recfast_fudge * Cpeebles
+    if(r%rt_otsa .or. .not. r%rt_advect) then
+       alpha(ixHII) = inp_coolrates_table(tables,idxT,tables%tbl_AlphaB_HII%rates, &
+            & tables%tbl_AlphaB_HII%primes,TK,.false.,.false.,prime) &
+                    * Crec
+    else
+       alpha(ixHII) = inp_coolrates_table(tables,idxT,tables%tbl_AlphaA_HII%rates, &
+            & tables%tbl_AlphaA_HII%primes,TK,.false.,.false.,prime) &
+                    - inp_coolrates_table(tables,idxT,tables%tbl_AlphaB_HII%rates, &
+                         & tables%tbl_AlphaB_HII%primes,TK,.false.,.false.,prime) &
+                    * (1d0 - Crec)
+    endif
+    beta(ixHII) = inp_coolrates_table(tables,idxT,tables%tbl_Beta_HI%rates, &
+         & tables%tbl_Beta_HI%primes,TK,.false.,.false.,prime)
+    gHI = 0d0
+    do igroup=1,nrtgrp
+       gHI = gHI + tables%signc(igroup,ixHII,ilevel)*Np(igroup)
+    end do
+    gcmb = Cpeebles * inp_coolrates_table(tables,idxT,tables%tbl_gamma_cmb_HI%rates, &
+         & tables%tbl_gamma_cmb_HI%primes,TK,.false.,.false.,prime)
+    gHI = gHI + gcmb
+    if(r%haardt_madau) gHI = gHI + tables%UVrates(ixHII,1)*ss_factor
+    crHI = alpha(ixHII) * ne * y(4)
+    if(r%isH2) crHI = crHI + 2. * deH2 * y(2)
+    deHI = beta(ixHII) * ne + gHI
+    if(r%isH2) deHI = deHI + 2. * alpha(ixHI)
+    f(3) = crHI - deHI*y(3)
+    f(4) = (beta(ixHII)*ne + gHI)*y(3) - alpha(ixHII)*ne*y(4)
+    if(jmode .eq. 1) then
+       do igroup=1,nrtgrp
+          JzN(3,igroup) = -hN(igroup)*tables%signc(igroup,ixHII,ilevel)*y(3)
+          JzN(4,igroup) =  hN(igroup)*tables%signc(igroup,ixHII,ilevel)*y(3)
+       end do
+       if(r%isH2) JzN(3,:) = JzN(3,:) + 2.*ddeH2dN(:)*y(2)
+    endif
+    if(jmode .eq. 1) then
+       ! Gradient of Cpeebles, with u = nHI*beta_ly_red
+       bcmb = inp_coolrates_table(tables,idxT,tables%tbl_beta_cmb_HI%rates, &
+            & tables%tbl_beta_cmb_HI%primes,TK,.false.,.true.,dbcmb)
+       lyr  = inp_coolrates_table(tables,idxT,tables%tbl_beta_ly_red%rates, &
+            & tables%tbl_beta_ly_red%primes,TK,.false.,.true.,dlyr)
+       if(Tsnap .or. bcmb .le. 0d0) dbcmb = 0d0
+       if(Tsnap .or. lyr .le. 0d0) dlyr = 0d0
+       u = nN(ixHII)*lyr
+       den = 8.2206d0*u + 1d0
+       gC(:) = -Cpeebles**2*(dbcmb*u/den + bcmb*nN(ixHII)*dlyr/den**2)*gTK(:)
+       gC(3) = gC(3) - Cpeebles**2*bcmb*lyr*nHc*c3/den**2
+       fC = 1d0
+       if(Cpeebles < 1d0) fC = recfast_fudge
+       vB = inp_coolrates_table(tables,idxT,tables%tbl_AlphaB_HII%rates, &
+            & tables%tbl_AlphaB_HII%primes,TK,.false.,.true.,dB)
+       if(Tsnap .or. vB .le. 0d0) dB = 0d0
+       if(r%rt_otsa .or. .not. r%rt_advect) then
+          galHII(:) = dB*Crec*gTK(:) + vB*fC*gC(:)
+       else
+          vA = inp_coolrates_table(tables,idxT,tables%tbl_AlphaA_HII%rates, &
+               & tables%tbl_AlphaA_HII%primes,TK,.false.,.true.,dA)
+          if(Tsnap .or. vA .le. 0d0) dA = 0d0
+          galHII(:) = (dA - dB*(1d0 - Crec))*gTK(:) + vB*fC*gC(:)
+       endif
+       vA = inp_coolrates_table(tables,idxT,tables%tbl_gamma_cmb_HI%rates, &
+            & tables%tbl_gamma_cmb_HI%primes,TK,.false.,.true.,dgam)
+       if(Tsnap .or. vA .le. 0d0) dgam = 0d0
+       ggcmb(:) = vA*gC(:) + Cpeebles*dgam*gTK(:)
+       vB = inp_coolrates_table(tables,idxT,tables%tbl_Beta_HI%rates, &
+            & tables%tbl_Beta_HI%primes,TK,.false.,.true.,dB)
+       if(Tsnap .or. vB .le. 0d0) dB = 0d0
+       gw(:) = dB*gTK(:)*ne + vB*gne(:) + ggcmb(:)   ! Gradient of the HI ionization rate
+       Jzz(3,:) = (galHII(:)*ne + alpha(ixHII)*gne(:))*y(4) - gw(:)*y(3)
+       Jzz(3,4) = Jzz(3,4) + alpha(ixHII)*ne
+       Jzz(3,3) = Jzz(3,3) - deHI
+       if(r%isH2) then
+          Jzz(3,:) = Jzz(3,:) + 2.*gdeH2(:)*y(2) - 2.*galHI(:)*y(3)
+          Jzz(3,2) = Jzz(3,2) + 2.*deH2
+       endif
+       Jzz(4,:) = gw(:)*y(3) - (galHII(:)*ne + alpha(ixHII)*gne(:))*y(4)
+       Jzz(4,3) = Jzz(4,3) + beta(ixHII)*ne + gHI
+       Jzz(4,4) = Jzz(4,4) - alpha(ixHII)*ne
+    endif
+
+    ! Helium ****************************************************************
+    if(r%isHe) then
+       if(r%rt_otsa .or. .not. r%rt_advect) then
+          alpha(ixHeII)  = inp_coolrates_table(tables,idxT,tables%tbl_alphaB_HeII%rates, &
+               & tables%tbl_alphaB_HeII%primes,TK,.false.,.false.,prime)
+          alpha(ixHeIII) = inp_coolrates_table(tables,idxT,tables%tbl_alphaB_HeIII%rates, &
+               & tables%tbl_alphaB_HeIII%primes,TK,.false.,.false.,prime)
+       else
+          alpha(ixHeII)  = inp_coolrates_table(tables,idxT,tables%tbl_alphaA_HeII%rates, &
+               & tables%tbl_alphaA_HeII%primes,TK,.false.,.false.,prime)
+          alpha(ixHeIII) = inp_coolrates_table(tables,idxT,tables%tbl_alphaA_HeIII%rates, &
+               & tables%tbl_alphaA_HeIII%primes,TK,.false.,.false.,prime)
+       endif
+       beta(ixHeII)  = inp_coolrates_table(tables,idxT,tables%tbl_beta_HeI%rates, &
+            & tables%tbl_beta_HeI%primes,TK,.false.,.false.,prime)
+       beta(ixHeIII) = inp_coolrates_table(tables,idxT,tables%tbl_beta_HeII%rates, &
+            & tables%tbl_beta_HeII%primes,TK,.false.,.false.,prime)
+       gHeI = 0d0
+       gHeII = 0d0
+       do igroup=1,nrtgrp
+          gHeI  = gHeI  + tables%signc(igroup,ixHeII,ilevel)*Np(igroup)
+          gHeII = gHeII + tables%signc(igroup,ixHeIII,ilevel)*Np(igroup)
+       end do
+       deHeI = beta(ixHeII) * ne
+       deHeI = deHeI + gHeI
+       if(r%haardt_madau) deHeI = deHeI + tables%UVrates(ixHeII,1) * ss_factor
+       if(r%haardt_madau) gHeII = gHeII + tables%UVrates(ixHeIII,1) * ss_factor
+       deHeII = (alpha(ixHeII) + beta(ixHeIII)) * ne + gHeII
+       f(5) = alpha(ixHeII)*ne*y(6) - deHeI*y(5)
+       f(6) = deHeI*y(5) + alpha(ixHeIII)*ne*y(7) - deHeII*y(6)
+       f(7) = (beta(ixHeIII)*ne + gHeII)*y(6) - alpha(ixHeIII)*ne*y(7)
+       if(jmode .eq. 1) then
+          do igroup=1,nrtgrp
+             JzN(5,igroup) = -hN(igroup)*tables%signc(igroup,ixHeII,ilevel)*y(5)
+             JzN(6,igroup) =  hN(igroup)*(tables%signc(igroup,ixHeII,ilevel)*y(5) &
+                             - tables%signc(igroup,ixHeIII,ilevel)*y(6))
+             JzN(7,igroup) =  hN(igroup)*tables%signc(igroup,ixHeIII,ilevel)*y(6)
+          end do
+       endif
+       if(jmode .eq. 1) then
+          if(r%rt_otsa .or. .not. r%rt_advect) then
+             vA = inp_coolrates_table(tables,idxT,tables%tbl_alphaB_HeII%rates, &
+                  & tables%tbl_alphaB_HeII%primes,TK,.false.,.true.,dA)
+             vB = inp_coolrates_table(tables,idxT,tables%tbl_alphaB_HeIII%rates, &
+                  & tables%tbl_alphaB_HeIII%primes,TK,.false.,.true.,dB)
+          else
+             vA = inp_coolrates_table(tables,idxT,tables%tbl_alphaA_HeII%rates, &
+                  & tables%tbl_alphaA_HeII%primes,TK,.false.,.true.,dA)
+             vB = inp_coolrates_table(tables,idxT,tables%tbl_alphaA_HeIII%rates, &
+                  & tables%tbl_alphaA_HeIII%primes,TK,.false.,.true.,dB)
+          endif
+          w1 = inp_coolrates_table(tables,idxT,tables%tbl_beta_HeI%rates, &
+               & tables%tbl_beta_HeI%primes,TK,.false.,.true.,dw1)
+          w2 = inp_coolrates_table(tables,idxT,tables%tbl_beta_HeII%rates, &
+               & tables%tbl_beta_HeII%primes,TK,.false.,.true.,dw2)
+          if(Tsnap .or. vA .le. 0d0) dA = 0d0
+          if(Tsnap .or. vB .le. 0d0) dB = 0d0
+          if(Tsnap .or. w1 .le. 0d0) dw1 = 0d0
+          if(Tsnap .or. w2 .le. 0d0) dw2 = 0d0
+          gw(:) = dw1*gTK(:)*ne + w1*gne(:)                 ! Gradient of deHeI
+          Jzz(5,:) = (dA*gTK(:)*ne + vA*gne(:))*y(6) - gw(:)*y(5)
+          Jzz(5,6) = Jzz(5,6) + alpha(ixHeII)*ne
+          Jzz(5,5) = Jzz(5,5) - deHeI
+          Jzz(6,:) = gw(:)*y(5) + (dB*gTK(:)*ne + vB*gne(:))*y(7)             &
+                   - ((dA + dw2)*gTK(:)*ne + (vA + w2)*gne(:))*y(6)
+          Jzz(6,5) = Jzz(6,5) + deHeI
+          Jzz(6,7) = Jzz(6,7) + alpha(ixHeIII)*ne
+          Jzz(6,6) = Jzz(6,6) - deHeII
+          Jzz(7,:) = (dw2*gTK(:)*ne + w2*gne(:))*y(6) - (dB*gTK(:)*ne + vB*gne(:))*y(7)
+          Jzz(7,6) = Jzz(7,6) + beta(ixHeIII)*ne + gHeII
+          Jzz(7,7) = Jzz(7,7) - alpha(ixHeIII)*ne
+       endif
+    endif
+
+    end associate
+  end subroutine neq_coupled_rhs
+
+  !> Partial derivatives of compCoolrate in T, ne, nN and nI, as compCoolrate_d of neq_cooling_module
+  attributes(device) subroutine compCoolrate_d(r, tables, idxT, T, held, ne, nN, nI, &
+       dC_dT, dC_dne, dC_dnN, dC_dnI)
     implicit none
     type(run_t)::r
     type(neq_cooling_t)::tables
+    type(rate_index_t),intent(in)::idxT
+    real(kind=8)::T, ne, dC_dT, dC_dne
+    logical::held
+    real(kind=8),dimension(nion)::nN, nI, dC_dnN, dC_dnI
+    !-------------------------------------------------------------------------
+    real(kind=8)::kci_HI, kce_HI, kr_HII, kci_HeI, kci_HeII, kce_HeI, kce_HeII
+    real(kind=8)::kr_HeII, kr_HeIII, kbre, kcom, kdie, kH2HI, kH2H2
+    real(kind=8)::dci_HI, dce_HI, dr_HII, dci_HeI, dci_HeII, dce_HeI, dce_HeII
+    real(kind=8)::dr_HeII, dr_HeIII, dbre, dcom, ddie, dH2HI, dH2H2, brefac
+    !-------------------------------------------------------------------------
+    associate(isHe=>r%isHe, isH2=>r%isH2, ixHI=>r%ixHi, ixHII=>r%ixHII, ixHeII=>r%ixHeII, ixHeIII=>r%ixHeIII)
+    dC_dnN(:) = 0d0 ; dC_dnI(:) = 0d0
+    kci_HI = inp_coolrates_table(tables,idxT,tables%tbl_cr_ci_HI%rates, &
+         & tables%tbl_cr_ci_HI%primes,T,.false.,.true.,dci_HI)
+    kce_HI = inp_coolrates_table(tables,idxT,tables%tbl_cr_ce_HI%rates, &
+         & tables%tbl_cr_ce_HI%primes,T,.false.,.true.,dce_HI)
+    kr_HII = inp_coolrates_table(tables,idxT,tables%tbl_cr_r_HII%rates, &
+         & tables%tbl_cr_r_HII%primes,T,.false.,.true.,dr_HII)
+    kbre   = inp_coolrates_table(tables,idxT,tables%tbl_cr_bre%rates, &
+         & tables%tbl_cr_bre%primes,T,.false.,.true.,dbre)
+    kcom   = inp_coolrates_table(tables,idxT,tables%tbl_cr_com%rates, &
+         & tables%tbl_cr_com%primes,T,.true.,.true.,dcom)
+    if(held .or. kci_HI .le. 0d0) dci_HI = 0d0
+    if(held .or. kce_HI .le. 0d0) dce_HI = 0d0
+    if(held .or. kr_HII .le. 0d0) dr_HII = 0d0
+    if(held .or. kbre .le. 0d0) dbre = 0d0
+    if(held) dcom = 0d0
+    brefac = nI(ixHII)
+    if(isHe) brefac = brefac + nI(ixHeII) + 4.*nI(ixHeIII)
+    dC_dT = (dci_HI + dce_HI)*ne*nN(ixHII) + dr_HII*ne*nI(ixHII) + dbre*ne*brefac + dcom*ne
+    dC_dne = (kci_HI + kce_HI)*nN(ixHII) + kr_HII*nI(ixHII) + kbre*brefac + kcom
+    dC_dnN(ixHII) = (kci_HI + kce_HI)*ne
+    dC_dnI(ixHII) = (kr_HII + kbre)*ne
+    if(isHe) then
+       kci_HeI  = inp_coolrates_table(tables,idxT,tables%tbl_cr_ci_HeI%rates, &
+            & tables%tbl_cr_ci_HeI%primes,T,.false.,.true.,dci_HeI)
+       kci_HeII = inp_coolrates_table(tables,idxT,tables%tbl_cr_ci_HeII%rates, &
+            & tables%tbl_cr_ci_HeII%primes,T,.false.,.true.,dci_HeII)
+       kce_HeI  = inp_coolrates_table(tables,idxT,tables%tbl_cr_ce_HeI%rates, &
+            & tables%tbl_cr_ce_HeI%primes,T,.false.,.true.,dce_HeI)
+       kce_HeII = inp_coolrates_table(tables,idxT,tables%tbl_cr_ce_HeII%rates, &
+            & tables%tbl_cr_ce_HeII%primes,T,.false.,.true.,dce_HeII)
+       kr_HeII  = inp_coolrates_table(tables,idxT,tables%tbl_cr_r_HeII%rates, &
+            & tables%tbl_cr_r_HeII%primes,T,.false.,.true.,dr_HeII)
+       kr_HeIII = inp_coolrates_table(tables,idxT,tables%tbl_cr_r_HeIII%rates, &
+            & tables%tbl_cr_r_HeIII%primes,T,.false.,.true.,dr_HeIII)
+       kdie     = inp_coolrates_table(tables,idxT,tables%tbl_cr_die%rates, &
+            & tables%tbl_cr_die%primes,T,.false.,.true.,ddie)
+       if(held .or. kci_HeI .le. 0d0) dci_HeI = 0d0
+       if(held .or. kci_HeII .le. 0d0) dci_HeII = 0d0
+       if(held .or. kce_HeI .le. 0d0) dce_HeI = 0d0
+       if(held .or. kce_HeII .le. 0d0) dce_HeII = 0d0
+       if(held .or. kr_HeII .le. 0d0) dr_HeII = 0d0
+       if(held .or. kr_HeIII .le. 0d0) dr_HeIII = 0d0
+       if(held .or. kdie .le. 0d0) ddie = 0d0
+       dC_dT = dC_dT + (dci_HeI + dce_HeI)*ne*nN(ixHeII)                      &
+             + (dci_HeII + dce_HeII + ddie)*ne*nN(ixHeIII)                     &
+             + dr_HeII*ne*nI(ixHeII) + dr_HeIII*ne*nI(ixHeIII)
+       dC_dne = dC_dne + (kci_HeI + kce_HeI)*nN(ixHeII)                       &
+              + (kci_HeII + kce_HeII + kdie)*nN(ixHeIII)                       &
+              + kr_HeII*nI(ixHeII) + kr_HeIII*nI(ixHeIII)
+       dC_dnN(ixHeII) = (kci_HeI + kce_HeI)*ne
+       dC_dnN(ixHeIII) = (kci_HeII + kce_HeII + kdie)*ne
+       dC_dnI(ixHeII) = (kr_HeII + kbre)*ne
+       dC_dnI(ixHeIII) = (kr_HeIII + 4.*kbre)*ne
+    endif
+    if(isH2) then
+       kH2HI = inp_coolrates_table(tables,idxT,tables%tbl_cr_H2HI%rates, &
+            & tables%tbl_cr_H2HI%primes,T,.false.,.true.,dH2HI)
+       kH2H2 = inp_coolrates_table(tables,idxT,tables%tbl_cr_H2H2%rates, &
+            & tables%tbl_cr_H2H2%primes,T,.false.,.true.,dH2H2)
+       if(held .or. kH2HI .le. 0d0) dH2HI = 0d0
+       if(held .or. kH2H2 .le. 0d0) dH2H2 = 0d0
+       dC_dT = dC_dT + dH2HI*nN(ixHI)*nN(ixHII) + dH2H2*nN(ixHI)**2
+       dC_dnN(ixHI) = kH2HI*nN(ixHII) + 2d0*kH2H2*nN(ixHI)
+       dC_dnN(ixHII) = dC_dnN(ixHII) + kH2HI*nN(ixHI)
+    endif
+    end associate
+  end subroutine compCoolrate_d
+
+  !> LU factorization in place with partial pivoting, as neq_coupled_lu of neq_cooling_module
+  attributes(device) subroutine neq_coupled_lu(a, piv, sing)
+    implicit none
+    real(kind=8),dimension(neq_nz,neq_nz):: a
+    integer,dimension(neq_nz):: piv
+    logical:: sing
+    !-------------------------------------------------------------------------
+    integer:: i, j, k, p
+    real(kind=8):: amax, tmp
+    !-------------------------------------------------------------------------
+    sing = .false.
+    do k=1,neq_nz
+       p = k
+       amax = ABS(a(k,k))
+       do i=k+1,neq_nz
+          if(ABS(a(i,k)) .gt. amax) then
+             amax = ABS(a(i,k))
+             p = i
+          endif
+       end do
+       piv(k) = p
+       if(.not. (amax .gt. 0d0)) then
+          sing = .true.
+          RETURN
+       endif
+       if(p .ne. k) then
+          do j=1,neq_nz
+             tmp = a(k,j)
+             a(k,j) = a(p,j)
+             a(p,j) = tmp
+          end do
+       endif
+       do i=k+1,neq_nz
+          a(i,k) = a(i,k)/a(k,k)
+          do j=k+1,neq_nz
+             a(i,j) = a(i,j) - a(i,k)*a(k,j)
+          end do
+       end do
+    end do
+  end subroutine neq_coupled_lu
+
+  !> b <- (I/(h g1) - J)^-1 b with the photon block eliminated, as neq_coupled_solve of
+  !> neq_cooling_module
+  attributes(device) subroutine neq_coupled_solve(a, piv, sc, JzN, JNz, dd, b)
+    implicit none
+    real(kind=8),dimension(neq_nz,neq_nz):: a
+    integer,dimension(neq_nz):: piv
+    real(kind=8),dimension(neq_nz):: sc
+    real(kind=8),dimension(neq_nz,nrtgrp):: JzN
+    real(kind=8),dimension(nrtgrp,neq_nz):: JNz
+    real(kind=8),dimension(nrtgrp):: dd
+    real(kind=8),dimension(neq_nz+nrtgrp):: b
+    !-------------------------------------------------------------------------
+    real(kind=8),dimension(neq_nz):: w
+    real(kind=8):: s
+    integer:: i, j, g
+    !-------------------------------------------------------------------------
+    do i=1,neq_nz
+       s = b(i)
+       do g=1,nrtgrp
+          s = s + JzN(i,g)*b(neq_nz+g)/dd(g)
+       end do
+       w(i) = s/sc(i)
+    end do
+    do i=1,neq_nz                         ! Row swaps of the factorization
+       if(piv(i) .ne. i) then
+          s = w(i)
+          w(i) = w(piv(i))
+          w(piv(i)) = s
+       endif
+    end do
+    do i=2,neq_nz                         ! L, unit diagonal
+       do j=1,i-1
+          w(i) = w(i) - a(i,j)*w(j)
+       end do
+    end do
+    do i=neq_nz,1,-1                      ! U
+       do j=i+1,neq_nz
+          w(i) = w(i) - a(i,j)*w(j)
+       end do
+       w(i) = w(i)/a(i,i)
+    end do
+    do i=1,neq_nz
+       b(i) = w(i)*sc(i)
+    end do
+    do g=1,nrtgrp
+       s = b(neq_nz+g)
+       do i=1,neq_nz
+          s = s + JNz(g,i)*b(i)
+       end do
+       b(neq_nz+g) = s/dd(g)
+    end do
+  end subroutine neq_coupled_solve
+
+  !> One cell over dt with ROS3 on neq_coupled_rhs, fluxes and gas momentum after each accepted step;
+  !> ok is false and the cell unchanged on failure; as neq_coupled_cell of neq_cooling_module
+  attributes(device) subroutine neq_coupled_cell(r, tables, ilevel, T2c, xionc, nHc, Zsolarc,     &
+       Npc, Fpc, p_gasc, dNpdtc, dFpdtc, group_egy_erg, dt, ok)
+    implicit none
+    type(run_t):: r
+    type(neq_cooling_t):: tables
+    integer:: ilevel
+    logical:: ok
+    real(kind=8):: T2c, nHc, Zsolarc, dt
+    real(kind=8),dimension(nion):: xionc
+    real(kind=8),dimension(nrtgrp):: Npc, dNpdtc, group_egy_erg
+    real(kind=8),dimension(1:ndim,1:nrtgrp):: Fpc, dFpdtc
+    real(kind=8),dimension(1:ndim):: p_gasc
+    !-------------------------------------------------------------------------
+    real(kind=8),dimension(neq_nz+nrtgrp):: y, yn, f0, fs
+    real(kind=8),dimension(neq_nz+nrtgrp,3):: K
+    real(kind=8),dimension(neq_nz,neq_nz):: Jzz, a
+    real(kind=8),dimension(neq_nz,nrtgrp):: JzN
+    real(kind=8),dimension(nrtgrp,neq_nz):: JNz
+    real(kind=8),dimension(nrtgrp):: JNN, dd, k0, k1
+    real(kind=8),dimension(neq_nz):: sc
+    integer,dimension(neq_nz):: piv
+    real(kind=8),dimension(1:ndim,1:nrtgrp):: Fp
+    real(kind=8),dimension(1:ndim):: pg, Fstart, Fabs, dmom
+    real(kind=8):: t, h, hnew, err, e, atol_i, kb, th, s, mom_fact, fmag
+    logical,dimension(neq_nz+nrtgrp):: active
+    logical:: rejlast, rejmore, sing, last, accepted, failed
+    integer:: i, j, g, natt, nactive
+    !-------------------------------------------------------------------------
+    ok = .false.
+    natt = 0
+    active(:) = .true.                                ! Unknowns that evolve
+    active(1) = .not. r%neq_isTconst
+    active(2) = r%isH2
+    active(5:7) = r%isHe
+    nactive = COUNT(active)
+    call neq_coupled_pack(r, T2c, xionc, Npc, y)
+    Fp(:,:) = Fpc(:,:)
+    pg(:) = p_gasc(:)
+    call neq_coupled_rhs(r, tables, ilevel, y, nHc, Zsolarc, dNpdtc,         &
+         f0, k0, 1, Jzz, JzN, JNz, JNN)
+    t = 0d0
+    h = dt
+    hnew = dt
+    rejlast = .false.
+    rejmore = .false.
+    last = .false.
+    failed = .false.
+    do while (t .lt. dt .and. .not. failed)                ! Accepted steps
+       sc(1) = MAX(ABS(y(1)), T_MIN)
+       do i=2,neq_nz
+          sc(i) = MAX(ABS(y(i)), x_FM)
+       end do
+       accepted = .false.
+       do while (.not. accepted .and. .not. failed)              ! Attempts
+          natt = natt + 1
+          last = (h .ge. dt - t)
+          if(last) h = dt - t
+          if(natt .gt. neq_ros_maxstep .or. .not. (t + h .gt. t)) then
+             failed = .true.
+             cycle
+          endif
+          do g=1,nrtgrp
+             dd(g) = 1d0/(h*ros_g1) - JNN(g)
+          end do
+          do j=1,neq_nz
+             do i=1,neq_nz
+                s = -Jzz(i,j)
+                do g=1,nrtgrp
+                   s = s - JzN(i,g)*JNz(g,j)/dd(g)
+                end do
+                a(i,j) = s*sc(j)/sc(i)
+             end do
+             a(j,j) = a(j,j) + 1d0/(h*ros_g1)
+          end do
+          call neq_coupled_lu(a, piv, sing)
+          if(sing) then
+             h = ros_facsing*h
+             rejlast = .true.
+             cycle
+          endif
+          K(:,1) = f0(:)
+          call neq_coupled_solve(a, piv, sc, JzN, JNz, dd, K(:,1))
+          yn(:) = y(:) + K(:,1)
+          call neq_coupled_rhs(r, tables, ilevel, yn, nHc, Zsolarc, dNpdtc,   &
+               fs, k1, 0, Jzz, JzN, JNz, JNN)
+          K(:,2) = fs(:) + (ros_c21/h)*K(:,1)
+          call neq_coupled_solve(a, piv, sc, JzN, JNz, dd, K(:,2))
+          K(:,3) = fs(:) + (ros_c31/h)*K(:,1) + (ros_c32/h)*K(:,2)
+          call neq_coupled_solve(a, piv, sc, JzN, JNz, dd, K(:,3))
+          err = 0d0
+          do i=1,neq_nz+nrtgrp
+             yn(i) = y(i) + ros_m1*K(i,1) + ros_m2*K(i,2) + ros_m3*K(i,3)
+             if(active(i)) then
+                e = ros_e1*K(i,1) + ros_e2*K(i,2) + ros_e3*K(i,3)
+                atol_i = x_FM
+                if(i .eq. 1) atol_i = T_MIN
+                if(i .gt. neq_nz) atol_i = Np_MIN
+                err = err + (e/(atol_i + neq_ros_rtol*MAX(ABS(y(i)),ABS(yn(i)))))**2
+             endif
+          end do
+          err = SQRT(err/dble(nactive))
+          if(err .le. 1d0) then
+             accepted = .true.
+             hnew = ros_facmax*h
+             if(ros_facsafe .lt. ros_facmax*err**(1d0/ros_elo))               &
+                  hnew = h*(ros_facsafe/err**(1d0/ros_elo))
+          else                              ! Rejected, also if err is not a number
+             hnew = ros_facmin*h
+             if(ros_facsafe .gt. ros_facmin*err**(1d0/ros_elo))               &
+                  hnew = h*(ros_facsafe/err**(1d0/ros_elo))
+             if(rejmore) hnew = ros_facrej*h
+             rejmore = rejlast
+             rejlast = .true.
+             h = hnew
+          endif
+       end do
+       if(failed) cycle
+       y(:) = yn(:)
+       if(last) then
+          t = dt
+       else
+          t = t + h
+       endif
+       if(rejlast) hnew = MIN(hnew, h)
+       rejlast = .false.
+       rejmore = .false.
+       if(r%rt_advect) then
+          call neq_coupled_kabs(r, tables, ilevel, y, nHc, Zsolarc, k1)
+          dmom(:) = 0d0
+          do g=1,nrtgrp
+             kb = 0.5d0*(k0(g)+k1(g))
+             Fstart(:) = Fp(:,g)
+             if(h*kb .gt. 0d0) then
+                ! exp(-kb h) = (1-th)/(1+th) and 1-exp(-kb h) = 2 th/(1+th)
+                th = tanh(0.5d0*h*kb)
+                Fp(:,g) = Fp(:,g)*((1d0-th)/(1d0+th))                         &
+                        + dFpdtc(:,g)*(2d0*th/((1d0+th)*kb))
+             else
+                Fp(:,g) = Fp(:,g) + h*dFpdtc(:,g)
+             endif
+             ! Momentum transfer from photons to gas: the flux absorbed, times
+             ! |F capped|/|F| when the cap acts
+             mom_fact = group_egy_erg(g) * one_over_clight                    &
+                      * (1d0 / tables%rt_c_cgs(ilevel))
+             Fabs(:) = Fstart(:) + h*dFpdtc(:,g) - Fp(:,g)
+             fmag = SQRT(SUM(Fp(:,g)**2))
+             call reduce_flux(Fp(:,g), MAX(y(neq_nz+g),smallNp)*tables%rt_c_cgs(ilevel))
+             if(fmag .gt. 0d0) mom_fact = mom_fact * (SQRT(SUM(Fp(:,g)**2)) / fmag)
+             dmom(:) = dmom(:) + Fabs(:) * mom_fact
+          end do
+          pg(:) = pg(:) + dmom(:) * r%rt_pressBoost
+          k0(:) = k1(:)
+       endif
+       h = hnew
+       if(t .lt. dt) call neq_coupled_rhs(r, tables, ilevel, y, nHc, Zsolarc, &
+            dNpdtc, f0, k1, 1, Jzz, JzN, JNz, JNN)
+    end do
+    if(failed) RETURN
+
+    call neq_coupled_clip(r, y)
+    T2c = y(1)
+    xionc(r%ixHII) = y(4)
+    if(r%isH2) xionc(r%ixHI) = y(3)
+    if(r%isHe) then
+       xionc(r%ixHeII)  = y(6)
+       xionc(r%ixHeIII) = y(7)
+    endif
+    Npc(1:nrtgrp) = y(neq_nz+1:neq_nz+nrtgrp)
+    if(r%neq_isTconst) T2c = r%neq_Tconst/getMu(r, xionc)
+    Fpc(:,:) = Fp(:,:)
+    p_gasc(:) = pg(:)
+    ok = .true.
+  end subroutine neq_coupled_cell
+#endif
+
+  !> Inputs of the chemistry of one leaf cell from uold, as the neq_chem part of cooling_fine forms them:
+  !> nH, T2 and the photon variables in cgs, the EOS floor T2min, and the energies outside T2
+  attributes(device) subroutine neq_load_cell(r, uold, bold, icell, ioct, &
+       & scale_nH, scale_T2, dtcool, nH_eos, X_cool, &
+#ifdef DO_RT
+       & rtuold, rtunew, do_smooth, scale_d, scale_v, scale_Np, scale_Fp, &
+       & emissivity, do_emis, scale_t, Np, Fp, p_gas, dNpdt, dFpdt, &
+#endif
+       & nH, Zsolar, T2, T2min, ekk, err, emag, xion)
+    implicit none
+    type(run_t)::r
     real(kind=dp) :: uold(1:twotondim,1:nvar,*)
     real(kind=dp) :: bold(1:twotondim,1:6,*)
-    integer :: icell, ioct, loopcnt, maxloop, nrej, ilim
-    logical :: done
+    integer :: icell, ioct
     real(kind=8) :: scale_nH, scale_T2, dtcool, nH_eos, X_cool
 #ifdef DO_RT
     real(kind=dp) :: rtuold(1:twotondim,1:nrtvar,*)
     real(kind=dp) :: rtunew(1:twotondim,1:nrtvar,*)
     logical :: do_smooth
-    integer :: ilevel
     real(kind=8) :: scale_d, scale_v, scale_Np, scale_Fp
     real(kind=dp) :: emissivity(1:twotondim,1:nrtgrp,*)
     logical :: do_emis
     real(kind=8) :: scale_t
+    real(kind=8),dimension(nrtgrp)::Np, dNpdt
+    real(kind=8),dimension(ndim, nrtgrp)::Fp, dFpdt
+    real(kind=8),dimension(ndim)::p_gas
 #endif
-    !-------------------------------------------------------------------------
-    real(kind=8)::nH, T2, ekk, err, emag, T2min, Zsolar
-    real(kind=8)::factor1, factor2, factor3
+    real(kind=8)::nH, Zsolar, T2, T2min, ekk, err, emag
     real(kind=8),dimension(nion)::xion
-    real(kind=8)::one_over_T_FRAC, one_over_x_FRAC, tleft, ddt
+    !-------------------------------------------------------------------------
+    real(kind=8)::factor1, factor2, factor3
     integer::idim, ii
 #if NENER>0
     integer::irad
 #endif
 #ifdef DO_RT
     integer::ig, iNp
-    real(kind=8),dimension(nrtgrp)::Np, dNpdt
-    real(kind=8),dimension(ndim, nrtgrp)::Fp, dFpdt
-    real(kind=8),dimension(ndim)::p_gas, Fpnew
+    real(kind=8),dimension(ndim)::Fpnew
     real(kind=8)::Npnew
 #endif
 
@@ -1261,17 +2422,55 @@ contains
     end if
 #endif
 
-    ! Compute net cooling at constant nH
-    one_over_T_FRAC = 1d0 / T_FRAC
-    one_over_x_FRAC = 1d0 / x_FRAC
-    call neq_solve_cell(r, tables, T2, xion, nH, Zsolar, &
-#ifdef DO_RT
-         & Np, Fp, p_gas, dNpdt, dFpdt, ilevel, &
-#endif
-         & one_over_T_FRAC, one_over_x_FRAC, dtcool, tleft, ddt, loopcnt, maxloop, done, nrej, ilim)
+  end subroutine neq_load_cell
 
-    ! An unfinished cell is left untouched, to be solved again in the next pass
-    if (.not. done) return
+  !> Result of the chemistry of one leaf cell into uold and rtuold, as the neq_chem part of cooling_fine
+  !> stores it
+  attributes(device) subroutine neq_store_cell(r, uold, bold, icell, ioct, scale_nH, scale_T2, &
+#ifdef DO_RT
+       & rtuold, scale_d, scale_v, scale_Np, scale_Fp, Np, Fp, p_gas, &
+#endif
+       & nH, T2, T2min, ekk, xion)
+    implicit none
+    type(run_t)::r
+    real(kind=dp) :: uold(1:twotondim,1:nvar,*)
+    real(kind=dp) :: bold(1:twotondim,1:6,*)
+    integer :: icell, ioct
+    real(kind=8) :: scale_nH, scale_T2
+#ifdef DO_RT
+    real(kind=dp) :: rtuold(1:twotondim,1:nrtvar,*)
+    real(kind=8) :: scale_d, scale_v, scale_Np, scale_Fp
+    real(kind=8),dimension(nrtgrp)::Np
+    real(kind=8),dimension(ndim, nrtgrp)::Fp
+    real(kind=8),dimension(ndim)::p_gas
+#endif
+    real(kind=8)::nH, T2, T2min, ekk
+    real(kind=8),dimension(nion)::xion
+    !-------------------------------------------------------------------------
+    real(kind=8)::err, emag
+    integer::idim, ii
+#if NENER>0
+    integer::irad
+#endif
+#ifdef DO_RT
+    integer::ig, iNp
+#endif
+
+    ! Non-thermal energies
+    err=0.0d0
+#if NENER>0
+    do irad=1,nener
+       err=err+uold(icell,5+irad,ioct)
+    end do
+#endif
+    ! Magnetic energy
+    emag=0.0d0
+#ifdef MHD
+    do idim=1,3
+       emag=emag+0.125d0*(bold(icell,idim,ioct) &
+            &            +bold(icell,idim+3,ioct))**2
+    end do
+#endif
 
     ! Compute rho in code units
     nH = nH/scale_nH
@@ -1320,6 +2519,75 @@ contains
        rtuold(icell,iNp+1:iNp+ndim,ioct) = Fp(1:ndim,ig)/scale_Fp
     end do
 #endif
+
+  end subroutine neq_store_cell
+
+  !> The neq_chem part of cooling_fine for one leaf cell: unpack uold, solve, pack uold; the T and x
+  !> limits of the sub-steps are divided by lim_div (neq_first_div in the trial of the coupled update)
+  attributes(device) subroutine neq_cool_cell(r, tables, uold, bold, icell, ioct, &
+       & scale_nH, scale_T2, dtcool, nH_eos, X_cool, &
+#ifdef DO_RT
+       & rtuold, rtunew, do_smooth, ilevel, scale_d, scale_v, scale_Np, scale_Fp, &
+       & emissivity, do_emis, scale_t, lim_div, &
+#endif
+       & loopcnt, maxloop, done, nrej, ilim)
+    implicit none
+    type(run_t)::r
+    type(neq_cooling_t)::tables
+    real(kind=dp) :: uold(1:twotondim,1:nvar,*)
+    real(kind=dp) :: bold(1:twotondim,1:6,*)
+    integer :: icell, ioct, loopcnt, maxloop, nrej, ilim
+    logical :: done
+    real(kind=8) :: scale_nH, scale_T2, dtcool, nH_eos, X_cool
+#ifdef DO_RT
+    real(kind=dp) :: rtuold(1:twotondim,1:nrtvar,*)
+    real(kind=dp) :: rtunew(1:twotondim,1:nrtvar,*)
+    logical :: do_smooth
+    integer :: ilevel
+    real(kind=8) :: scale_d, scale_v, scale_Np, scale_Fp
+    real(kind=dp) :: emissivity(1:twotondim,1:nrtgrp,*)
+    logical :: do_emis
+    real(kind=8) :: scale_t
+    real(kind=8) :: lim_div
+#endif
+    !-------------------------------------------------------------------------
+    real(kind=8)::nH, T2, ekk, err, emag, T2min, Zsolar
+    real(kind=8),dimension(nion)::xion
+    real(kind=8)::one_over_T_FRAC, one_over_x_FRAC, tleft, ddt
+#ifdef DO_RT
+    real(kind=8),dimension(nrtgrp)::Np, dNpdt
+    real(kind=8),dimension(ndim, nrtgrp)::Fp, dFpdt
+    real(kind=8),dimension(ndim)::p_gas
+#endif
+
+    call neq_load_cell(r, uold, bold, icell, ioct, scale_nH, scale_T2, dtcool, nH_eos, X_cool, &
+#ifdef DO_RT
+         & rtuold, rtunew, do_smooth, scale_d, scale_v, scale_Np, scale_Fp, &
+         & emissivity, do_emis, scale_t, Np, Fp, p_gas, dNpdt, dFpdt, &
+#endif
+         & nH, Zsolar, T2, T2min, ekk, err, emag, xion)
+
+    ! Compute net cooling at constant nH
+    one_over_T_FRAC = 1d0 / T_FRAC
+    one_over_x_FRAC = 1d0 / x_FRAC
+#ifdef DO_RT
+    one_over_T_FRAC = one_over_T_FRAC * lim_div
+    one_over_x_FRAC = one_over_x_FRAC * lim_div
+#endif
+    call neq_solve_cell(r, tables, T2, xion, nH, Zsolar, &
+#ifdef DO_RT
+         & Np, Fp, p_gas, dNpdt, dFpdt, ilevel, &
+#endif
+         & one_over_T_FRAC, one_over_x_FRAC, dtcool, tleft, ddt, loopcnt, maxloop, done, nrej, ilim)
+
+    ! An unfinished cell is left untouched, to be solved again in the next pass or by the coupled step
+    if (.not. done) return
+
+    call neq_store_cell(r, uold, bold, icell, ioct, scale_nH, scale_T2, &
+#ifdef DO_RT
+         & rtuold, scale_d, scale_v, scale_Np, scale_Fp, Np, Fp, p_gas, &
+#endif
+         & nH, T2, T2min, ekk, xion)
 
   end subroutine neq_cool_cell
 
@@ -1372,7 +2640,7 @@ contains
        & scale_nH, scale_T2, dtcool, nH_eos, X_cool, &
 #ifdef DO_RT
        & rtuold, rtunew, do_smooth, ilevel, scale_d, scale_v, scale_Np, scale_Fp, &
-       & emissivity, do_emis, scale_t, &
+       & emissivity, do_emis, scale_t, lim_div, &
 #endif
        & runaway)
     implicit none
@@ -1391,6 +2659,7 @@ contains
     real(kind=dp), device :: emissivity(1:twotondim,1:nrtgrp,*)
     logical, value :: do_emis
     real(kind=8), value :: scale_t
+    real(kind=8), value :: lim_div
 #endif
     integer(kind=4), device :: runaway
 
@@ -1422,7 +2691,7 @@ contains
             & scale_nH, scale_T2, dtcool, nH_eos, X_cool, &
 #ifdef DO_RT
             & rtuold, rtunew, do_smooth, ilevel, scale_d, scale_v, scale_Np, scale_Fp, &
-            & emissivity, do_emis, scale_t, &
+            & emissivity, do_emis, scale_t, lim_div, &
 #endif
             & loopcnt, maxloop, done, nrej, ilim)
     endif
@@ -1440,6 +2709,16 @@ contains
     call neq_warp_stats(lane, active .and. done, loopcnt, nrej, ilim, 1)
 
   end subroutine neq_cool_kernel
+
+  !> Oct and cell of an entry islot of a cell list, as neq_cool_kernel adds them
+  attributes(device) subroutine neq_list_cell(islot, head_idx, oct_idx, cell_idx)
+    implicit none
+    integer :: islot, head_idx, oct_idx, cell_idx
+
+    oct_idx = head_idx + islot / twotondim
+    cell_idx = mod(islot, twotondim) + 1
+
+  end subroutine neq_list_cell
 
   !> Next passes: one thread per unfinished cell of list_in, solved again from scratch
   !> with at most maxloop sub-steps; the cells unfinished again are added to list_out
@@ -1483,13 +2762,12 @@ contains
     done = .true.
     if (active) then
        islot = list_in(i)
-       oct_idx = head_idx + islot / twotondim
-       cell_idx = mod(islot, twotondim) + 1
+       call neq_list_cell(islot, head_idx, oct_idx, cell_idx)
        call neq_cool_cell(neq_run_d, neq_tables_d, uold, bold, cell_idx, oct_idx, &
             & scale_nH, scale_T2, dtcool, nH_eos, X_cool, &
 #ifdef DO_RT
             & rtuold, rtunew, do_smooth, ilevel, scale_d, scale_v, scale_Np, scale_Fp, &
-            & emissivity, do_emis, scale_t, &
+            & emissivity, do_emis, scale_t, 1d0, &
 #endif
             & loopcnt, maxloop, done, nrej, ilim)
     endif
@@ -1507,6 +2785,96 @@ contains
     call neq_warp_stats(lane, active .and. done, loopcnt, nrej, ilim, ipass)
 
   end subroutine neq_cool_list_kernel
+
+#ifdef DO_RT
+  !> Coupled step: one thread per cell of list_in, whose trial over dt failed in pass 1; a dark cell,
+  !> or one the coupled step fails, is left untouched and added to list_out for the next passes
+  attributes(global) subroutine neq_coupled_list_kernel(uold, bold, head_idx, nlist, list_in, list_out, &
+       & scale_nH, scale_T2, dtcool, nH_eos, X_cool, &
+       & rtuold, rtunew, do_smooth, ilevel, scale_d, scale_v, scale_Np, scale_Fp, &
+       & emissivity, do_emis, scale_t)
+    implicit none
+    real(kind=dp), device :: uold(1:twotondim,1:nvar,*)
+    real(kind=dp), device :: bold(1:twotondim,1:6,*)
+    integer(kind=4), intent(in), value :: head_idx, nlist
+    integer(kind=4), device :: list_in(*), list_out(*)
+    real(kind=8), value :: scale_nH, scale_T2, dtcool, nH_eos, X_cool
+    real(kind=dp), device :: rtuold(1:twotondim,1:nrtvar,*)
+    real(kind=dp), device :: rtunew(1:twotondim,1:nrtvar,*)
+    logical, value :: do_smooth
+    integer(kind=4), value :: ilevel
+    real(kind=8), value :: scale_d, scale_v, scale_Np, scale_Fp
+    real(kind=dp), device :: emissivity(1:twotondim,1:nrtgrp,*)
+    logical, value :: do_emis
+    real(kind=8), value :: scale_t
+
+    integer :: i, islot, cell_idx, oct_idx, info, lane, nok, ndark, offset
+    integer(kind=8) :: info8
+    logical :: active, ok, dark
+    real(kind=8) :: nH, T2, ekk, err, emag, T2min, Zsolar
+    real(kind=8), dimension(nion) :: xion
+    real(kind=8), dimension(nrtgrp) :: Np, dNpdt, group_egy_erg
+    real(kind=8), dimension(ndim, nrtgrp) :: Fp, dFpdt
+    real(kind=8), dimension(ndim) :: p_gas
+
+    ! Compute the list idx
+    i = (blockIdx%x - 1) * blockDim%x + threadIdx%x
+    active = i <= nlist
+
+    ! Inactive threads stay for the warp reduction below
+    ok = .false.
+    dark = .false.
+    if (active) then
+       islot = list_in(i)
+       call neq_list_cell(islot, head_idx, oct_idx, cell_idx)
+       call neq_load_cell(neq_run_d, uold, bold, cell_idx, oct_idx, scale_nH, scale_T2, dtcool, nH_eos, &
+            & X_cool, rtuold, rtunew, do_smooth, scale_d, scale_v, scale_Np, scale_Fp, &
+            & emissivity, do_emis, scale_t, Np, Fp, p_gas, dNpdt, dFpdt, &
+            & nH, Zsolar, T2, T2min, ekk, err, emag, xion)
+       call neq_legal_cell(neq_run_d, neq_tables_d, T2, xion, Np, Fp, ilevel)
+       dark = neq_dark_cell(neq_run_d, neq_tables_d, ilevel, nH, Np, dNpdt, dtcool)
+       if (.not. dark) then
+          group_egy_erg(1:nrtgrp) = neq_run_d%group_egy(1:nrtgrp) * eV2erg
+          call neq_coupled_cell(neq_run_d, neq_tables_d, ilevel, T2, xion, nH, Zsolar, &
+               & Np, Fp, p_gas, dNpdt, dFpdt, group_egy_erg, dtcool, ok)
+       endif
+       if (ok) then
+          call neq_store_cell(neq_run_d, uold, bold, cell_idx, oct_idx, scale_nH, scale_T2, &
+               & rtuold, scale_d, scale_v, scale_Np, scale_Fp, Np, Fp, p_gas, &
+               & nH, T2, T2min, ekk, xion)
+       else
+          info = atomicadd(neq_nlist_d, 1)
+          list_out(info + 1) = islot
+       endif
+    endif
+
+    ! Coupled successes and dark cells of the warp, one atomic each per warp
+    nok = merge(1, 0, ok)
+    ndark = merge(1, 0, dark)
+    offset = 16
+    do while (offset > 0)
+       nok = nok + __shfl_xor(nok, offset)
+       ndark = ndark + __shfl_xor(ndark, offset)
+       offset = offset / 2
+    end do
+    lane = iand(threadIdx%x - 1, 31)
+    if (lane == 0 .and. nok > 0) info8 = atomicadd(neq_cstat_d(1), int(nok, kind=8))
+    if (lane == 0 .and. ndark > 0) info8 = atomicadd(neq_cstat_d(2), int(ndark, kind=8))
+
+  end subroutine neq_coupled_list_kernel
+#endif
+
+  !> Allocate list 2 for at least nlist cells, keeping a large enough one
+  subroutine neq_alloc_list2(nlist)
+    implicit none
+    integer(kind=4), intent(in) :: nlist
+
+    if (allocated(neq_list2_d)) then
+       if (size(neq_list2_d) < nlist) deallocate(neq_list2_d)
+    endif
+    if (.not. allocated(neq_list2_d)) allocate(neq_list2_d(1:nlist))
+
+  end subroutine neq_alloc_list2
 
   ! =========================================================================
   subroutine gpu_neq_cooling(sim, ilevel)
@@ -1533,12 +2901,13 @@ contains
     integer(kind=8) :: stat(1:4,1:neq_npass)
     integer(kind=8) :: lim(0:neq_nlim)
     integer(kind=4) :: stat_max
-    integer(kind=4) :: nlist, ipass
+    integer(kind=4) :: nlist, ipass, maxloop1, ishift
     real(kind=8) :: scale_nH, scale_T2, scale_l, scale_d, scale_t, scale_v
     real(kind=8) :: dtcool, nH_eos, nCOM
 #ifdef DO_RT
-    real(kind=8) :: scale_Np, scale_Fp
-    logical :: do_smooth, do_emis
+    real(kind=8) :: scale_Np, scale_Fp, lim_div
+    logical :: do_smooth, do_emis, coupled
+    integer(kind=8) :: cstat(1:2)
 #endif
 
     ! Conversion factor from user units to cgs units
@@ -1553,6 +2922,19 @@ contains
     do_emis = sim%r%rt .and. sim%r%star .and. sim%r%rt_star
 #endif
 
+    ! Sub-step cap of pass 1
+    maxloop1 = neq_maxloop(1)
+#ifdef DO_RT
+    ! The coupled update, where it can act: pass 1 is the trial, one sub-step over dt with the
+    ! T and x limits divided by neq_first_div
+    coupled = sim%r%neq_coupled .and. neq_coupled_applies(sim%r)
+    lim_div = 1d0
+    if (coupled) then
+       maxloop1 = 1
+       lim_div = neq_first_div
+    endif
+#endif
+
     ! Print and reset the statistics of the previous coarse step
     if (sim%g%nstep_coarse /= neq_stat_nstep) then
        if (neq_stat_ncall > 0) call neq_print_stats(sim%r%verbose)
@@ -1563,6 +2945,9 @@ contains
        neq_lim = 0
        neq_lev = 0
        neq_lev_max = 0
+#ifdef DO_RT
+       neq_cstat = 0
+#endif
        neq_stat_nstep = sim%g%nstep_coarse
     endif
 
@@ -1610,15 +2995,44 @@ contains
        neq_lim_d = 0
        call nvtxStartRange("GPU neq chemistry", color=0)!green
        call neq_cool_kernel<<<num_blocks, dim3(threadsX_per_block,threadsY_per_block,1)>>>( &
-            & uold, bold, grid, head_idx, num_octs, neq_maxloop(1), neq_list1_d,       &
+            & uold, bold, grid, head_idx, num_octs, maxloop1, neq_list1_d,             &
             & scale_nH, scale_T2,                                                      &
             & dtcool, nH_eos, sim%cool%X,                                              &
 #ifdef DO_RT
             & rtuold, rtunew, do_smooth, ilevel, scale_d, scale_v, scale_Np, scale_Fp, &
-            & emissivity, do_emis, scale_t,                                            &
+            & emissivity, do_emis, scale_t, lim_div,                                   &
 #endif
             & runaway_d)
        call GPU_Error_Check(__FILE__, __LINE__)
+
+       ! The next passes read list 1 first
+       ishift = 0
+#ifdef DO_RT
+       ! Coupled step of the cells whose trial failed (list 1); the dark cells and those it fails
+       ! go to list 2, which the next passes then read first
+       if (coupled) then
+          nlist = neq_nlist_d
+          if (nlist > 0) then
+             neq_nlist_d = 0
+             call neq_alloc_list2(nlist)
+             neq_cstat_d = 0
+             call neq_coupled_list_kernel<<<(nlist + 127) / 128, 128>>>(             &
+                  & uold, bold, head_idx, nlist, neq_list1_d, neq_list2_d,            &
+                  & scale_nH, scale_T2, dtcool, nH_eos, sim%cool%X,                   &
+                  & rtuold, rtunew, do_smooth, ilevel, scale_d, scale_v, scale_Np, scale_Fp, &
+                  & emissivity, do_emis, scale_t)
+             call GPU_Error_Check(__FILE__, __LINE__)
+             cstat = neq_cstat_d
+             neq_cstat(2) = neq_cstat(2) + nlist
+             neq_cstat(3:4) = neq_cstat(3:4) + cstat(1:2)
+             neq_cstat(5) = neq_cstat(5) + nlist - cstat(1) - cstat(2)
+             ! The cells finished by the coupled step count as finished cells of the level
+             neq_lev(2,ilevel) = neq_lev(2,ilevel) + cstat(1)
+          endif
+          neq_cstat(1) = neq_cstat(1) + 1
+          ishift = 1
+       endif
+#endif
 
        ! Next passes on the cells left unfinished by the previous one
        do ipass = 2, neq_npass
@@ -1626,12 +3040,9 @@ contains
           neq_stat_in(ipass) = neq_stat_in(ipass) + nlist
           if (nlist == 0) exit
           neq_nlist_d = 0
-          if (mod(ipass, 2) == 0) then
+          if (mod(ipass + ishift, 2) == 0) then
              ! List 2 can hold all the cells of list 1
-             if (allocated(neq_list2_d)) then
-                if (size(neq_list2_d) < nlist) deallocate(neq_list2_d)
-             endif
-             if (.not. allocated(neq_list2_d)) allocate(neq_list2_d(1:nlist))
+             call neq_alloc_list2(nlist)
              call neq_cool_list_kernel<<<(nlist + 127) / 128, 128>>>(                &
                   & uold, bold, head_idx, nlist, neq_maxloop(ipass), ipass,           &
                   & neq_list1_d, neq_list2_d, scale_nH, scale_T2,                     &
@@ -1683,11 +3094,11 @@ contains
   !> Print the sub-step statistics of one coarse step (diagnostic): the sub-steps per finished cell,
   !> the share of the sub-steps redone in a later pass and of the rejected ones, the share of the
   !> sub-steps of the finished cells by limiter, and per level the share of the warp cost;
-  !> per pass in verbose mode
+  !> per pass in verbose mode; with the coupled update, the cells of the coupled step by outcome
   subroutine neq_print_stats(verbose)
     implicit none
     logical :: verbose
-    integer :: ipass, k, ilev
+    integer :: ipass, k, ilev, cap(1:neq_npass)
     integer(kind=8) :: ncell, nsub, nwarp, ndone
     character(len=16) :: field
     character(len=160) :: line
@@ -1696,19 +3107,31 @@ contains
     nsub = sum(neq_stat(2,:))
     nwarp = sum(neq_stat(3,:))
     ndone = sum(neq_lim)
-    if (ncell == 0 .or. ndone == 0) return
+    cap = neq_maxloop
+#ifdef DO_RT
+    ! A cell finished by the coupled step is a finished cell with no accepted split sub-step; pass 1 is its trial
+    ncell = ncell + neq_cstat(3)
+    if (neq_cstat(1) > 0) cap(1) = 1
+#endif
+    if (ncell == 0) return
     neq_stat_in(1) = ncell
     write(*,'(" Chemistry: calls=",I0," per cell=",F0.2," max=",I0, &
          & " lane efficiency=",F0.3," redone=",F0.1,"% rejected=",F0.1,"%")') &
          & neq_stat_ncall, dble(ndone)/dble(ncell), neq_stat_max, &
          & dble(nsub)/(32d0*dble(nwarp)), 100d0*dble(nsub-ndone)/dble(nsub), &
          & 100d0*dble(sum(neq_stat(4,:)))/dble(nsub)
-    line = '   Limiters:'
-    do k = 0, neq_nlim
-       write(field,'(1X,A,"=",F0.1,"%")') trim(neq_lim_name(k)), 100d0*dble(neq_lim(k))/dble(ndone)
-       line = trim(line)//trim(field)
-    end do
-    write(*,'(A)') trim(line)
+#ifdef DO_RT
+    if (neq_cstat(1) > 0) write(*,'("   Coupled step: cells=",I0," coupled=",I0," dark=",I0," failed=",I0)') &
+         & neq_cstat(2:5)
+#endif
+    if (ndone > 0) then
+       line = '   Limiters:'
+       do k = 0, neq_nlim
+          write(field,'(1X,A,"=",F0.1,"%")') trim(neq_lim_name(k)), 100d0*dble(neq_lim(k))/dble(ndone)
+          line = trim(line)//trim(field)
+       end do
+       write(*,'(A)') trim(line)
+    endif
     do ilev = 1, MAXLEVEL
        if (neq_lev(2,ilev) == 0) cycle
        write(*,'("   Level ",I2,": calls=",I4," cells/call=",I10," per cell=",F7.2," max=",I6, &
@@ -1720,7 +3143,7 @@ contains
     do ipass = 1, neq_npass
        if (neq_stat(3,ipass) > 0) write(*,'("   pass ",I0,": cap=",I0," cells in=",I0, &
             & " sub-steps=",I0," rejected=",I0," warp max sum=",I0," lane efficiency=",F0.3)') &
-            & ipass, neq_maxloop(ipass), neq_stat_in(ipass), neq_stat(2,ipass), neq_stat(4,ipass), &
+            & ipass, cap(ipass), neq_stat_in(ipass), neq_stat(2,ipass), neq_stat(4,ipass), &
             & neq_stat(3,ipass), dble(neq_stat(2,ipass))/(32d0*dble(neq_stat(3,ipass)))
     end do
 

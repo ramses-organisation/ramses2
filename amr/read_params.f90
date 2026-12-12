@@ -1584,11 +1584,6 @@ subroutine m_read_params(pst)
      write(*,*)'Error: upload_equilibrium_x is not supported on GPU'
      nml_ok=.false.
   endif
-  ! The GPU chemistry has no coupled update
-  if(neq_coupled)then
-     write(*,*)'Error: neq_coupled is not supported on GPU'
-     nml_ok=.false.
-  endif
 #ifdef DO_RTZ
   ! The GPU has no RTZ chemistry
   if(neq_chem)then
