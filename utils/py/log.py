@@ -55,11 +55,12 @@ with open(path_to_output, "r") as f:
                 dt_match = re.search(r"\bdt\s*=\s*(\S+)", line)
                 a_match = re.search(r"\ba\s*=\s*(\S+)", line)
 
-                if t_match and dt_match and a_match:
+                if t_match and dt_match:
                     try:
                         t_val = float(t_match.group(1).replace('D', 'E').replace('d', 'e'))
                         dt_val = float(dt_match.group(1).replace('D', 'E').replace('d', 'e'))
-                        a_val = float(a_match.group(1).replace('D', 'E').replace('d', 'e'))
+                        # a= is printed for cosmological runs only
+                        a_val = float(a_match.group(1).replace('D', 'E').replace('d', 'e')) if a_match else 1.0
 
                         time_vals.append(t_val)
                         dt_vals.append(dt_val)

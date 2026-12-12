@@ -28,6 +28,7 @@ subroutine m_update_time(pst,ilevel,done)
   real(kind=8)::dt,econs,mcons
   integer::i,itest
   character(len=256)::line
+  character(len=16)::astr,estr
   type(in_broadcast_aexp_t)::in_broadcast_aexp
 #ifdef _METAL
   real(kind=8), external :: wallclock
@@ -38,6 +39,12 @@ subroutine m_update_time(pst,ilevel,done)
   ! Local constants
   dt=g%dtnew(ilevel)
   itest=0
+
+  ! Fields of the step lines printed only when relevant
+  astr=''
+  if(r%cosmo)write(astr,'(" a=",1pe12.5)')g%aexp
+  estr=''
+  if(r%poisson)write(estr,'(" epot=",1pe9.2)')g%epot_tot
 
 #ifdef _METAL
   if(ttstart.eq.0.0) ttstart = wallclock()
@@ -115,35 +122,35 @@ subroutine m_update_time(pst,ilevel,done)
         !----------------------------------------------
         if(r%hydro)then
 #ifdef MHD
-           write(*,779)c_bold()//c_yellow(),g%nstep_coarse,c_reset(),mcons,econs,g%epot_tot,g%ekin_tot,g%eint_tot,g%emag_tot
+           write(*,779)c_bold()//c_yellow(),g%nstep_coarse,c_reset(),mcons,econs,trim(estr),g%ekin_tot,g%eint_tot,g%emag_tot
 #else
-           write(*,778)c_bold()//c_yellow(),g%nstep_coarse,c_reset(),mcons,econs,g%epot_tot,g%ekin_tot,g%eint_tot
+           write(*,778)c_bold()//c_yellow(),g%nstep_coarse,c_reset(),mcons,econs,trim(estr),g%ekin_tot,g%eint_tot
 #endif
         else
-           write(*,777)c_bold()//c_yellow(),g%nstep_coarse,c_reset(),mcons,econs,g%epot_tot,g%ekin_tot
+           write(*,777)c_bold()//c_yellow(),g%nstep_coarse,c_reset(),mcons,econs,trim(estr),g%ekin_tot
         end if
-777     format(' ',a,'Main step= ',i0,a,' mcons=',1pe9.2,' econs=',1pe9.2,' epot=',1pe9.2,' ekin=',1pe9.2)
-778     format(' ',a,'Main step= ',i0,a,' mcons=',1pe9.2,' econs=',1pe9.2,' epot=',1pe9.2,' ekin=',1pe9.2,' eint=',1pe9.2)
-779     format(' ',a,'Main step= ',i0,a,' mcons=',1pe9.2,' econs=',1pe9.2,' epot=',1pe9.2,' ekin=',1pe9.2,' eint=',1pe9.2,' emag=',1pe9.2)
+777     format(' ',a,'Main step= ',i0,a,' mcons=',1pe9.2,' econs=',1pe9.2,a,' ekin=',1pe9.2)
+778     format(' ',a,'Main step= ',i0,a,' mcons=',1pe9.2,' econs=',1pe9.2,a,' ekin=',1pe9.2,' eint=',1pe9.2)
+779     format(' ',a,'Main step= ',i0,a,' mcons=',1pe9.2,' econs=',1pe9.2,a,' ekin=',1pe9.2,' eint=',1pe9.2,' emag=',1pe9.2)
 
         !----------------------------------------------
         ! Output fine step information and used memory
         !----------------------------------------------
         if(r%part)then
 #if defined(_CUDA) || defined(_METAL)
-           write(line,888)g%nstep,g%t,dt,g%aexp,real(100.0D0*dble(m%noct_used_max)/dble(m%ngridmax)),&
+           write(line,888)g%nstep,g%t,dt,trim(astr),real(100.0D0*dble(m%noct_used_max)/dble(m%ngridmax)),&
                 & real(100.0D0*dble(m%ifree_cache)/dble(m%ncachemax)),&
                 & real(100.0D0*dble(p%npart_max)/dble(r%npartmax+1))
 #else
-           write(line,888)g%nstep,g%t,dt,g%aexp,real(100.0D0*dble(m%noct_used_max)/dble(m%ngridmax)),&
+           write(line,888)g%nstep,g%t,dt,trim(astr),real(100.0D0*dble(m%noct_used_max)/dble(m%ngridmax)),&
                 & real(100.0D0*dble(p%npart_max)/dble(r%npartmax+1))
 #endif
         else
 #if defined(_CUDA) || defined(_METAL)
-           write(line,888)g%nstep,g%t,dt,g%aexp,real(100.0D0*dble(m%noct_used_max)/dble(m%ngridmax)),&
+           write(line,888)g%nstep,g%t,dt,trim(astr),real(100.0D0*dble(m%noct_used_max)/dble(m%ngridmax)),&
                 & real(100.0D0*dble(m%ifree_cache)/dble(m%ncachemax))
 #else
-           write(line,888)g%nstep,g%t,dt,g%aexp,real(100.0D0*dble(m%noct_used_max)/dble(m%ngridmax))
+           write(line,888)g%nstep,g%t,dt,trim(astr),real(100.0D0*dble(m%noct_used_max)/dble(m%ngridmax))
 #endif
         endif
         write(*,'(a)')trim(line)
@@ -185,25 +192,25 @@ subroutine m_update_time(pst,ilevel,done)
      if(itest==0)then
         if(r%part)then
 #if defined(_CUDA) || defined(_METAL)
-           write(line,888)g%nstep,g%t,dt,g%aexp,real(100.0D0*dble(m%noct_used_max)/dble(m%ngridmax)),&
+           write(line,888)g%nstep,g%t,dt,trim(astr),real(100.0D0*dble(m%noct_used_max)/dble(m%ngridmax)),&
                 & real(100.0D0*dble(m%ifree_cache)/dble(m%ncachemax)),&
                 & real(100.0D0*dble(p%npart_max)/dble(r%npartmax+1))
 #else
-           write(line,888)g%nstep,g%t,dt,g%aexp,real(100.0D0*dble(m%noct_used_max)/dble(m%ngridmax)),&
+           write(line,888)g%nstep,g%t,dt,trim(astr),real(100.0D0*dble(m%noct_used_max)/dble(m%ngridmax)),&
                 & real(100.0D0*dble(p%npart_max)/dble(r%npartmax+1))
 #endif
         else
 #if defined(_CUDA) || defined(_METAL)
-           write(line,888)g%nstep,g%t,dt,g%aexp,real(100.0D0*dble(m%noct_used_max)/dble(m%ngridmax)),&
+           write(line,888)g%nstep,g%t,dt,trim(astr),real(100.0D0*dble(m%noct_used_max)/dble(m%ngridmax)),&
                 & real(100.0D0*dble(m%ifree_cache)/dble(m%ncachemax))
 #else
-           write(line,888)g%nstep,g%t,dt,g%aexp,real(100.0D0*dble(m%noct_used_max)/dble(m%ngridmax))
+           write(line,888)g%nstep,g%t,dt,trim(astr),real(100.0D0*dble(m%noct_used_max)/dble(m%ngridmax))
 #endif
         endif
         write(*,'(a)')c_dim()//trim(line)//c_reset()
      end if
   end if
-888 format(' Fine step= ',i0,' t=',1pe12.5,' dt=',1pe10.3,' a=',1pe12.5,' mem=',0pF0.1,'% ',0pF0.1,'% ',0pF0.1,'%')
+888 format(' Fine step= ',i0,' t=',1pe12.5,' dt=',1pe10.3,a,' mem=',0pF0.1,'% ',0pF0.1,'% ',0pF0.1,'%')
 
   !------------------------
   ! Update time variables
