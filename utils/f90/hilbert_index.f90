@@ -21,6 +21,10 @@ module hilbert_index
   ! cell size is at least the box size. All octs (or particles) of level
   ! ilevel in such a cell have keys in one interval, so a chunk of the index
   ! is kept when its key range [hkey_first,hkey_last] meets one of them.
+  ! An oct or particle of level ilevel has the key hilbert_key(ix,ilevel-1),
+  ! with ix its Cartesian index at level ilevel-1. The key ranges of the
+  ! chunks may overlap (ranks are not perfectly load balanced), so every
+  ! chunk is tested, never a binary search.
   !--------------------------------------------------------------------------
   implicit none
   private

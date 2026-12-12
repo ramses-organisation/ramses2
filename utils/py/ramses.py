@@ -1468,6 +1468,10 @@ def get_segments(index,ilevel,boxes):
     """Segments of the level-ilevel blocks to read to get all items in the boxes
     (from hilbert_boxes), as get_segments in utils/f90/hilbert_index.f90.
 
+    An oct or particle of level ilevel has the key hilbert_key(ix,ilevel-1,ndim),
+    with ix its Cartesian index at level ilevel-1. The key ranges of the chunks
+    may overlap (ranks are not perfectly load balanced), so every chunk is tested.
+
     Returns a list over files (0-based) of lists of segments (first, count):
     the items first to first+count-1 (0-based) of the level-ilevel block of the file.
     """
