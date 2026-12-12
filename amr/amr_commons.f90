@@ -358,6 +358,7 @@ module amr_commons
      real(kind=8)::neq_Tconst=-1           ! If positive use this value for all T-dependent rates
      logical::neq_isTconst=.false.                    !             Constant rates activated?
      logical::upload_equilibrium_x=.false.          ! Enforce equilibrium xion when uploading
+     logical::neq_coupled=.false.          ! Coupled update of neq chemistry and photons
 
      ! RTZ cooling parameters
      logical::rtz_cooling=.false.
