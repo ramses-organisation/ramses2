@@ -280,6 +280,7 @@ subroutine condinit(r,g,x,q,dx,nn)
 
   ! Loop over cells
   do i=1,nn
+     q(i,6:) = 0d0
      do j=1,3
         xx1(j)=x(i,j)-(xc1(j)+r%box_size(j)/2.0D0)
         xx2(j)=x(i,j)-(xc2(j)+r%box_size(j)/2.0D0)
@@ -386,7 +387,6 @@ subroutine condinit(r,g,x,q,dx,nn)
            q(i,r%ientropy)=q(i,5)/q(i,1)**r%gamma
         endif
      endif
-     q(i,6:) = 0d0
   enddo
 
 contains
