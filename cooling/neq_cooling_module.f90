@@ -319,6 +319,10 @@ contains
 #endif
     dt_ok=.false.
     nHe=0.25*nH(icell)*r%Y_He/r%X_H       ! Helium number density
+    xHeI=0d0
+#ifdef DO_RT
+    G0=0d0; eff_peh=0d0
+#endif
     ! U contains the original values, dU the updated ones
     dT2 = T2(icell) ; dXion(:) = xion(:,icell)
 #ifdef DO_RT
@@ -962,11 +966,11 @@ SUBROUTINE cmp_chem_eq(r, tables, TK, nH, t_rad_spec, nSpec, mu, Zsol)
   real(kind=8),dimension(nion),intent(in)::t_rad_spec
   real(kind=8),dimension(1:7),intent(out)::nSpec
   !------------------------------------------------------------------------
-  real(kind=8)::nHe, nTot
+  real(kind=8)::nHe=0, nTot
   real(kind=8)::n_H2, n_HI, n_HII, n_HEI, n_HEII, n_HEIII, n_E, n_E_min
   real(kind=8)::g_H2=0,   g_HI=0,    g_HEI=0, g_HEII=0,  g_cmb_HI=0   ! Photoion/dissoc
   real(kind=8)::aZ_H2=0,  aGP_H2=0,  a_HI=0,  a_HEI=0,   a_HEII=0  ! Formation
-  real(kind=8)::b_H2HI=0, b_H2H2=0,  b_H3B,   b_HI=0,    b_HEI=0, b_HEII=0!Col
+  real(kind=8)::b_H2HI=0, b_H2H2=0,  b_H3B=0, b_HI=0,    b_HEI=0, b_HEII=0!Col
   real(kind=8)::b_Hm=0,   fHm=0                                  ! CMB
   real(kind=8)::C_HII=0,  C_H2=0,    D_H2=0,  f_HII=0,   f_H2=0  ! Cre & destr
   real(kind=8)::D_HEI=0,  C_HEIII=0, f_HeI=0, f_HeIII=0, f_dust=0! Cre & destr

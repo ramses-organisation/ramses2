@@ -364,6 +364,9 @@ contains
                       phi = s%m%phi(ind,igrid)
                       accel(:) = s%m%f(ind,:,igrid)
                       dphidt = ( s%m%phi(ind,igrid) - s%m%phi_old(ind,igrid) ) / s%g%dtold(s%r%levelmin)
+#else
+                      ! Not reached: only called when poisson is on
+                      rho = 0d0; phi = 0d0; accel(:) = 0d0; dphidt = 0d0
 #endif
                       call add_to_buffer_grav(buffer, real(position(:), kind=4), real(rho, kind=4), real(phi, kind=4), real(accel(:), kind=4), real(dphidt, kind=4))
 

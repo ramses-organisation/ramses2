@@ -452,7 +452,7 @@ subroutine m_read_params(pst)
   real(kind=8) ::mu_mol=1.2195d0  ! Mean molecular weight (std ISM value)
   real(kind=8) ::X_H=0.7600d0     !                Hydrogen mass fraction
   real(kind=8) ::Y_He=0.2400d0    !                  Helium mass fraction
-  integer::iIons,ixHI=0,ixHII=0,ixHeII=0,ixHeIII=0 !   Ionization indices
+  integer::iIons=0,ixHI=0,ixHII=0,ixHeII=0,ixHeIII=0 !   Ionization indices
 #ifdef DO_RTZ
   integer::element_first_idx(1:27)       !  Start idx of elements in uold
   integer::molecules_first_idx(1:3)     !  Start idx of molecules in uold
@@ -1506,6 +1506,27 @@ subroutine m_read_params(pst)
      nml_ok=.false.
   endif
 #endif
+#if defined(HYDRO) && !defined(TRCFLX)
+  ! Monte Carlo tracers move with the mass fluxes recorded by TRCFLX
+  if(trac.and.trac_interpolation_scheme==0)then
+     write(*,*)'Error: trac_interpolation_scheme=0 (Monte Carlo tracers) needs TRCFLX=1'
+     nml_ok=.false.
+  endif
+#endif
+  if(trac)then
+     if(trac_interpolation_scheme<0.or.trac_interpolation_scheme>7)then
+        write(*,*)'Error: trac_interpolation_scheme must be between 0 and 7'
+        write(*,*)'Currently trac_interpolation_scheme=',trac_interpolation_scheme
+        nml_ok=.false.
+     endif
+#if NDIM<3
+     ! The Ito Monte Carlo and SGS turbulence weights are only written for 3D
+     if(trac_interpolation_scheme>=4.and.trac_interpolation_scheme<=7)then
+        write(*,*)'Error: trac_interpolation_scheme=4 to 7 needs NDIM=3'
+        nml_ok=.false.
+     endif
+#endif
+  endif
 
 #ifdef _CUDA
   ! The GPU sink evolution does not provide the high frequency sink dump

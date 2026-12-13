@@ -116,6 +116,8 @@ subroutine input_part_gadget(s,mstar,mgas,mhalo,npart_star,npart_gas,npart_halo)
 
   associate(r=>s%r,g=>s%g,m=>s%m,p=>s%p,gas=>s%gas,mdl=>s%mdl,star=>s%star)
 
+  ihalo=0; istar=0
+
   ! Reading header of the Gadget file
   ! Check the length of the joined initfile/ic_file path
   if(len_trim(r%initfile(r%levelmin))+1+len_trim(r%ic_file)>flen)then
@@ -414,6 +416,7 @@ subroutine input_part_gadget(s,mstar,mgas,mhalo,npart_star,npart_gas,npart_halo)
      else
         istar=istar+nrest
      endif
+     ipbar=0.
      do i=1,star%npart
         kpart = ngas+nhalo+istar+i
         read(1,POS=pos_blck+3*sizeof(dummy_real)*(kpart-1))x

@@ -263,7 +263,7 @@ subroutine init_refine_restart(s,ilevel,ncpu_file,levelmin_file,nlevelmax_file,n
   character(LEN=64)::what
 #endif
   integer::nbyte=storage_size(1.0_dp)/8
-  integer(kind=8)::iskip_amr=0,iskip_hydro=0,iskip_grav=0,iskip_rt,iskip_cr
+  integer(kind=8)::iskip_amr,iskip_hydro,iskip_grav,iskip_rt,iskip_cr
   integer::i,ind,istart,iend,noct_tmp,i1,j1,k1
   integer::igrid,igrid_start,ileft,iright
   integer(kind=8)::nleft,nright
@@ -296,6 +296,7 @@ subroutine init_refine_restart(s,ilevel,ncpu_file,levelmin_file,nlevelmax_file,n
   ! Set some constants
   one_key=0
   one_key(1)=1
+  iskip_amr=0; iskip_hydro=0; iskip_grav=0; iskip_rt=0; iskip_cr=0
 
   ! Compute starting grid index at that level
   if(ilevel.EQ.r%levelmin)then

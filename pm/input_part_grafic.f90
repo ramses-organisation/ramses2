@@ -211,6 +211,8 @@ subroutine input_part_grafic(mdl,r,g,p,npart_tot)
   if(ok)then
      read_pos=.true.
      allocate(init_plane_x(1:g%n1(r%levelmin),1:g%n2(r%levelmin)))
+  else
+     allocate(init_plane_x(0,0))
   endif
 
   filename_m=TRIM(r%initfile(r%levelmin))//'/ic_massc'
@@ -219,6 +221,8 @@ subroutine input_part_grafic(mdl,r,g,p,npart_tot)
   if(ok)then
      read_mass=.true.
      allocate(init_plane_m(1:g%n1(r%levelmin),1:g%n2(r%levelmin)))
+  else
+     allocate(init_plane_m(0,0))
   endif
 
   !--------------------------------------
@@ -293,7 +297,7 @@ subroutine input_part_grafic(mdl,r,g,p,npart_tot)
 
   ! Deallocate temporary array
   deallocate(init_plane)
-  if(read_pos)deallocate(init_plane_x)
+  deallocate(init_plane_x)
 
   ! Move particle according to Zeldovich approximation
   if(.not. read_pos)then
@@ -344,10 +348,10 @@ subroutine input_part_grafic(mdl,r,g,p,npart_tot)
      end do
      ! End loop over planes
      close(10)
-     deallocate(init_plane_m)
   else
      if(g%myid==1)write(*,*)'Missing '//TRIM(filename_m)
   endif
+  deallocate(init_plane_m)
 
   ! Compute particle initial level
   do ipart=1,p%npart
@@ -503,6 +507,7 @@ subroutine input_trac_grafic(mdl,r,g,p,npart_tot)
       read_pos=.true.
       allocate(init_plane_x(1:g%n1(r%levelmin),1:g%n2(r%levelmin)))
    else
+      allocate(init_plane_x(0,0))
       if(g%myid==1)write(*,*)'File '//TRIM(filename_x)//' not found.'
    endif
 
@@ -580,7 +585,7 @@ subroutine input_trac_grafic(mdl,r,g,p,npart_tot)
 
   ! Deallocate temporary array
   deallocate(init_plane)
-  if(read_pos)deallocate(init_plane_x)
+  deallocate(init_plane_x)
   if(allocated(tdx))deallocate(tdx,tdy,tdz)
 
   ! Periodic box
@@ -745,6 +750,7 @@ subroutine input_dust_grafic(mdl,r,g,p,npart_tot)
      read_pos=.true.
      allocate(init_plane_x(1:g%n1(r%levelmin),1:g%n2(r%levelmin)))
   else
+     allocate(init_plane_x(0,0))
      if(g%myid==1)write(*,*)'File '//TRIM(filename_x)//' not found.'
   endif
 
@@ -822,7 +828,7 @@ subroutine input_dust_grafic(mdl,r,g,p,npart_tot)
 
   ! Deallocate temporary array
   deallocate(init_plane)
-  if(read_pos)deallocate(init_plane_x)
+  deallocate(init_plane_x)
   if(allocated(tdx))deallocate(tdx,tdy,tdz)
 
   ! Periodic box

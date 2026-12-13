@@ -96,6 +96,7 @@ subroutine star_rt_feedback(s, p, ilevel)
 
   ! Time step from code units to Gyr
   dt_Gyr = g%dtnew(ilevel) * scale_t * sec2Gyr
+  dt_Gyr_parent = 0d0
   if(ilevel.gt.r%levelmin) dt_Gyr_parent = g%dtnew(ilevel-1) * scale_t * sec2Gyr
 
   ! Supernovae progenitors life time from Myr to Gyr

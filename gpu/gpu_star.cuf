@@ -92,7 +92,8 @@ attributes(global) subroutine count_site_kernel(grid, uold, bold, flag1, prefix_
 
      ! SF model logic
      select case (sf_model)
-     case(1)
+     case default
+        ! Constant efficiency (sf_model=1 and any other value)
         sfr_ff = eps_star
      case(2)
         t_dyn = dx / (2d0 * sqrt(3d0 * (sigma2 + cs2)))
@@ -105,8 +106,6 @@ attributes(global) subroutine count_site_kernel(grid, uold, bold, flag1, prefix_
         sigs = log(1d0 + b_turb**2 * Mach2)
         scrit = log(alpha_vir * (1d0 + (2d0 * Mach2**2 / (1d0 + Mach2))))
         sfr_ff = (eps_star / 2d0) * exp(3d0 / 8d0 * sigs) * (2d0 - erfc_dev((sigs - scrit) / sqrt(2d0 * sigs)))
-     case default
-        sfr_ff = 0d0
      end select
 
      mcell = d * vol

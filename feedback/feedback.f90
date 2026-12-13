@@ -405,10 +405,10 @@ subroutine mechanical_feedback(s,p,ilevel,texp_old,msn_loc)
   ! Supernovae progenitor mass in code units
   m_SN=r%M_SNII*2d33/(scale_d*scale_l**3)
 
+  e_SN_crs(:) = 0.0
   if(r%cr) then
       ! Reserve part of the SN energy for cosmic rays
       fecrtot = 0.0
-      e_SN_crs(:) = 0.0
       do igrp=1,ncrgrp
         e_SN_crs(igrp) = e_SN * r%fecr(igrp)
         fecrtot = fecrtot + r%fecr(igrp)
@@ -515,6 +515,7 @@ subroutine mechanical_feedback(s,p,ilevel,texp_old,msn_loc)
      ekk=0.5*d*(u**2+v**2+w**2)
      eth=e-ekk
      T2=eth/d*scale_T2*(r%gamma-1)
+     z=0d0
      if(r%metal)z=m%uold(icell,r%imetal,igrid)/d
 
      ! Collect all neighboring cell from hash table
@@ -571,6 +572,7 @@ subroutine mechanical_feedback(s,p,ilevel,texp_old,msn_loc)
      if(r%metal)m%unew(icell,r%imetal,igrid)=m%unew(icell,r%imetal,igrid)+dzloss-dzloss*f_LOAD-d*z*f_LOAD_CEN
 
      ! Update passive scalars so that they don't change
+     q=0d0
      do ivar=6,nvar
         if(r%metal.and.ivar==r%imetal)cycle
         q(ivar)=m%uold(icell,ivar,igrid)/max(dble(m%uold(icell,1,igrid)),r%smallr)

@@ -74,8 +74,8 @@ module amr_parameters
   integer, parameter::nbin=100
 
   ! Executable identification
-  CHARACTER(LEN=300)::builddate,buildcommand,patchdir
-  CHARACTER(LEN=300)::gitrepo,gitbranch,githash
+  CHARACTER(LEN=1000)::builddate,buildcommand,patchdir
+  CHARACTER(LEN=1000)::gitrepo,gitbranch,githash
 
   ! Save namelist filename
   CHARACTER(LEN=300)::namelist_file

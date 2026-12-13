@@ -732,6 +732,7 @@ FUNCTION compCoolrate(r, tables, T, ne, nN, nI, dcooldT)
      die_prime = die_prime * ne * nN(ixHeIII)
   endif
 
+  cr_H2HI = 0d0; cr_H2HI_prime = 0d0; cr_H2H2 = 0d0; cr_H2H2_prime = 0d0
   if(isH2) then
      ! Collisional dissociation (H2) cooling
      cr_H2HI       = inp_coolrates_table(tables,tables%tbl_cr_H2HI, T, .false. , cr_H2HI_prime) * nN(ixHI) * nN(ixHII) ! nH2 * nHI

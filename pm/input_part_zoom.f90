@@ -190,10 +190,14 @@ subroutine input_part_zoom(mdl,r,g,p,m)
      if(read_pos)then
         allocate(init_array_x(i1_min:i1_max,i2_min:i2_max,i3_min:i3_max))
         init_array_x=0
+     else
+        allocate(init_array_x(0,0,0))
      endif
      if(read_mass)then
         allocate(init_array_m(i1_min:i1_max,i2_min:i2_max,i3_min:i3_max))
         init_array_m=0
+     else
+        allocate(init_array_m(0,0,0))
      endif
      allocate(init_plane(1:g%n1(ilevel),1:g%n2(ilevel)))
 
@@ -317,8 +321,7 @@ subroutine input_part_zoom(mdl,r,g,p,m)
 
      ! Deallocate temporary array
      deallocate(init_plane,init_array)
-     if(read_pos)deallocate(init_array_x)
-     if(read_mass)deallocate(init_array_m)
+     deallocate(init_array_x,init_array_m)
 
   end do
   ! End loop over levels

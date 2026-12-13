@@ -534,6 +534,7 @@ contains
        ! AGN mode and mass loading
        !-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=
        m_wind=0.0d0; q_wind=0.0d0
+       quasar_mode=.false.
        if(r%agn.and.dMBH_overdt>0.0d0)then
 
           ! Compute chi (fraction of Eddington)

@@ -352,6 +352,8 @@ subroutine evol_single_cell(c,astart,aend,dasura,h,omegab,omega0,omegaL, &
   aexp = astart
   T2_com = 2.726d0 / aexp * aexp**2 / c%mu_mol
   nH_com = omegab*rhoc*h**2*c%X/mH
+  nH = nH_com/aexp**3
+  n_spec = 0d0
   do while (aexp < aend)
      daexp = min(dasura*aexp, aend-aexp)
      dt_cool=daexp/(aexp*100*h*3.2408608d-20*HsurH0(1/aexp-1d0,omega0,omegaL,omegaR_h2/h**2))

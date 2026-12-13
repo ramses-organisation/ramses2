@@ -261,6 +261,7 @@ subroutine input_hydro_grafic(mdl,r,g,m,ilevel)
      if(ivar==6) filename=TRIM(r%initfile(ilevel))//'/ic_bzright'
 
      ! Set default background B by component group
+     bdefault=0d0
      if(ivar==1 .or. ivar==4) bdefault=r%A_ave
      if(ivar==2 .or. ivar==5) bdefault=r%B_ave
      if(ivar==3 .or. ivar==6) bdefault=r%C_ave

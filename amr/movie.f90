@@ -765,6 +765,9 @@ subroutine project_point(xx,xcen,ycen,zcen,theta_cam,phi_cam,dist_cam, &
   xcentre = xtmp+xcen
   ycentre = ytmp+ycen
   zcentre = 0d0
+#else
+  ! Not reached: movies are only made for NDIM>1
+  xcentre = xx(1); ycentre = 0d0; zcentre = 0d0
 #endif
 end subroutine project_point
 !=======================================================================

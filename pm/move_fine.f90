@@ -2097,6 +2097,11 @@ subroutine cic_trace_gas_part_sgs_turb(s,p,ilevel,action_part)
          prob_face(2*idim-1)=max(-m%mflux(icell,1+idim,igrid),0.d0)/denom
          prob_face(2*idim  )=max( m%mflux(icell,1+idim+ndim,igrid),0.d0)/denom
       end do
+#else
+      ! Not reached: read_params refuses Monte Carlo tracers without TRCFLX
+      prob_face=0.d0
+      vel=0.d0
+      denom=1.d0
 #endif
 #else
       if(igrid<=0)cycle
@@ -3431,8 +3436,12 @@ subroutine cic_weights_and_derivs(x, w1d, dw1d, il_out, ir_out, vol_out)
      end do
   end if
 #else
+  ! Not reached: read_params refuses these tracer schemes for NDIM<3
   w1d=0
   dw1d=0
+  if(present(il_out)) il_out=0
+  if(present(ir_out)) ir_out=0
+  if(present(vol_out)) vol_out=0
 #endif
 end subroutine cic_weights_and_derivs
 
@@ -3488,8 +3497,13 @@ subroutine tsc_weights_and_derivs(x, w1d, dw1d, il_out, ic_out, ir_out, vol_out)
      end do
   end if
 #else
+  ! Not reached: read_params refuses these tracer schemes for NDIM<3
   w1d=0
   dw1d=0
+  if(present(il_out)) il_out=0
+  if(present(ic_out)) ic_out=0
+  if(present(ir_out)) ir_out=0
+  if(present(vol_out)) vol_out=0
 #endif
 end subroutine tsc_weights_and_derivs
 

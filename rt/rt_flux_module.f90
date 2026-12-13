@@ -447,6 +447,9 @@ function interp_b(Fx) result(b)
     end if
   end do
 
+  ! Only reached if Fx is NaN: pass it on
+  b = Fx
+
 end function interp_b
 
 function bessel_i0(x) result(iv0)

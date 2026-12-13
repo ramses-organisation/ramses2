@@ -113,7 +113,7 @@ subroutine star_formation(r,g,m,s,ilevel,mstar_loc)
   integer,dimension(1:g%ncpu)::nsite_cpu,nstar_cpu
   integer::i,ind,igrid,idim,icpu,ngrid,nleaf,nsite,nstar,nstar_loc
   integer(kind=8)::nsite8
-  real(kind=8)::scale_nH,scale_T2,scale_l,scale_d,scale_t,scale_v,erfc
+  real(kind=8)::scale_nH,scale_T2,scale_l,scale_d,scale_t,scale_v
   real(kind=8)::dx,vol,factG,n_star,nCOM,d,d0,mstar,dstar,t_ff,mcell,mgas,mask,PoissMean,Rand
   real(kind=8)::sfr_ff,t_dyn,p,cs2,sigma2,alpha_vir,sigs,scrit,Mach2,b_turb
 #if NENER>0
@@ -244,8 +244,8 @@ subroutine star_formation(r,g,m,s,ilevel,mstar_loc)
            ! Compute local SF efficiency
            select case (r%sf_model)
 
-           case(1)
-              ! Constant efficiency
+           case default
+              ! Constant efficiency (sf_model=1 and any other value)
               sfr_ff = r%eps_star
 
            case(2)
@@ -378,31 +378,6 @@ end subroutine star_formation
 !###########################################################
 !###########################################################
 !###########################################################
-!###########################################################
-function erfc(x)
-  ! complementary error function
-  implicit none
-  real(kind=8) :: erfc
-  real(kind=8) :: x, y
-  real(kind=8) :: pv, ph
-  real(kind=8) :: q0, q1, q2, q3, q4, q5, q6, q7
-  real(kind=8) :: p0, p1, p2, p3, p4, p5, p6, p7
-  parameter(pv= 1.26974899965115684d+01, ph= 6.10399733098688199d+00)
-  parameter(p0= 2.96316885199227378d-01, p1= 1.81581125134637070d-01)
-  parameter(p2= 6.81866451424939493d-02, p3= 1.56907543161966709d-02)
-  parameter(p4= 2.21290116681517573d-03, p5= 1.91395813098742864d-04)
-  parameter(p6= 9.71013284010551623d-06, p7= 1.66642447174307753d-07)
-  parameter(q0= 6.12158644495538758d-02, q1= 5.50942780056002085d-01)
-  parameter(q2= 1.53039662058770397d+00, q3= 2.99957952311300634d+00)
-  parameter(q4= 4.95867777128246701d+00, q5= 7.41471251099335407d+00)
-  parameter(q6= 1.04765104356545238d+01, q7= 1.48455557345597957d+01)
-  y = x*x
-  y = exp(-y)*x*(p7/(y+q7)+p6/(y+q6) + p5/(y+q5)+p4/(y+q4)+p3/(y+q3) &
-       &       + p2/(y+q2)+p1/(y+q1)+p0/(y+q0))
-  if (x < ph) y = y+2d0/(exp(pv*x)+1.0)
-  erfc = y
-  return
-end function erfc
 !###########################################################
 !###########################################################
 !###########################################################

@@ -51,6 +51,7 @@ subroutine get_threetondim_nbor_parent_cell(s,hash_key,igrid_nbor,ind_nbor,flush
   end do
 
   hash_nbor(0)=hash_father(0)
+  hash_ref=0
 #if NDIM>2
   do k1=0,1
      hash_nbor(3)=hash_father(3)+k1*shift_oct(3,ind)

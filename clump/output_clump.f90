@@ -182,6 +182,7 @@ subroutine halo_mass_def(s,mbin,rad,r200c,rmax,c)
   pi=ACOS(-1.0D0)
   G=1d0
   if(s%r%cosmo)G=3d0/8d0/pi*s%g%omega_m*s%g%aexp
+  omega_mz=1d0
   if(s%r%cosmo)omega_mz = (s%g%omega_m/s%g%aexp**3) / (s%g%omega_m/s%g%aexp**3 + s%g%omega_l) !include redshift dependence
 
   d200c = 200d0/omega_mz !200c is 200 times the critical density, not the mean density
@@ -205,6 +206,7 @@ subroutine halo_mass_def(s,mbin,rad,r200c,rmax,c)
   r200c=0
   rmax=0
   delta=0
+  deltaold=0
   ! Loop over radial bins
   do i=imax,nbin
      if(mbin(i)==0)cycle

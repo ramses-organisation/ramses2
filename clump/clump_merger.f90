@@ -36,6 +36,8 @@ subroutine get_peak(s,global_peak_id,local_peak_id,flush_cache,fetch_cache,lock)
 
   associate(g=>s%g,c=>s%c,m=>s%m,mdl=>s%mdl)
 
+  local_peak_id=0
+
 #ifndef WITHOUTMPI
   ! If counter is good, check on incoming messages and perform actions
   if(mdl%mail_counter==32)then
@@ -672,6 +674,8 @@ subroutine collect_saddle(s)
      peak_cen = m%flag1(ind,igrid)
 #ifdef GRAV
      dens_cen = m%rho(ind,igrid)
+#else
+     dens_cen = 0d0 ! Not reached: the clump finder needs GRAV
 #endif
      ! Set grid index to null
      icelln=0
@@ -741,6 +745,8 @@ subroutine collect_saddle(s)
            peak_nbor = m%flag1(icelln,igridn)
 #ifdef GRAV
            dens_nbor = m%rho(icelln,igridn)
+#else
+           dens_nbor = 0d0 ! Not reached: the clump finder needs GRAV
 #endif
            ok = peak_cen/=0
            ok = ok .and. peak_nbor/=0

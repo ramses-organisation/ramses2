@@ -22,15 +22,15 @@ contains
   subroutine init_color()
     use iso_c_binding, only: c_int
     interface
-       integer(c_int) function isatty(fd) bind(c,name='isatty')
+       integer(c_int) function c_isatty(fd) bind(c,name='isatty')
          import :: c_int
          integer(c_int), value :: fd
-       end function isatty
+       end function c_isatty
     end interface
     character(len=16)::val
     integer::ilen,istat
 
-    use_color = (isatty(1_c_int)==1)
+    use_color = (c_isatty(1_c_int)==1)
 
     call get_environment_variable('RAMSES_COLOR',val,ilen,istat)
     if(istat==0)then
@@ -90,7 +90,7 @@ contains
   function c_mark() result(s)
     character(len=:), allocatable :: s
     if(use_color)then
-       s = achar(226)//achar(156)//achar(166)//' '
+       s = char(226)//char(156)//char(166)//' '
     else
        s = ''
     endif

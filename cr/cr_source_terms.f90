@@ -94,6 +94,7 @@ subroutine cr_source_terms(s,ilevel)
        init=init_flush_cr_source_terms, flush=pack_flush_cr_source_terms, &
        combine=unpack_flush_cr_source_terms, bound=init_bound_refine)
 
+  dtcool = 0d0
   if(r%cr_cooling) then
       call units(r,g,scale_l,scale_t,scale_d,scale_v,scale_nH,scale_T2)
       dtcool = g%dtnew(ilevel) * scale_t
