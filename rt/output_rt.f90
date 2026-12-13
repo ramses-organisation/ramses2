@@ -356,7 +356,7 @@ subroutine write_group_props(r, update, lun)
      do iE=1,n_elements
         if (elements(iE)%atomic_number.gt.0) then
            write(lun, 905) elements(iE)%element_name, r%group_csn(ip,iE,1:elements(iE)%n_ions+elements(iE)%n_mol)
-           write(lun, 905) elements(iE)%element_name, r%group_cse(ip,iE,1:elements(iE)%n_ions+elements(iE)%n_mol)
+           write(lun, 906) elements(iE)%element_name, r%group_cse(ip,iE,1:elements(iE)%n_ions+elements(iE)%n_mol)
         end if
      end do
 #else
