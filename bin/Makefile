@@ -45,6 +45,7 @@ CUB_SORT_PART = 1
 CUB_SORT_REFINE = 1
 CUB_SCAN_REFINE = 1
 DEBUG = 0
+WARN = 0
 HDF5 = 0
 POSIXIO = 1
 MPIF90 = mpif90
@@ -169,6 +170,13 @@ ifeq ($(COMPILER),GNU)
    else
       F90 += -O3
    endif
+   # Compiler warnings. -O2 comes last so that the uninitialized-variable
+   # analysis runs, also with DEBUG=1. Intentional patterns are silenced.
+   ifeq ($(WARN),1)
+      F90 += -O2 -Wall -Wextra -Wcharacter-truncation \
+             -Wno-unused-dummy-argument -Wno-unused-parameter -Wno-conversion \
+             -Wno-compare-reals -Wno-integer-division -Wno-do-subscript -Wno-zerotrip
+   endif
 endif
 #############################################################################
 # Intel compiler
@@ -189,6 +197,10 @@ ifeq ($(COMPILER),INTEL)
       FFLAGS += -fpe0 -ftrapuv -init=zero -init=snan -init=arrays
    else
       F90 += -O3 -diag-disable=10448
+   endif
+   # Compiler warnings (see the GNU block)
+   ifeq ($(WARN),1)
+      F90 += -O2 -warn all -warn nounused
    endif
 endif
 #############################################################################

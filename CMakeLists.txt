@@ -87,6 +87,7 @@ option(TRCFLX "Activate tracer-flux advection"         OFF)
 
 # Build options
 option(DEBUG        "Enable debug compilation flags"               OFF)
+option(WARN         "Enable compiler warnings (GNU, Intel)"        OFF)
 option(MPI          "Enable MPI parallelism"                       OFF)
 option(HDF5         "Enable HDF5 output"                           OFF)
 option(POSIXIO      "Write bulk output data with POSIX pwrite"     ON)
@@ -249,6 +250,13 @@ if(CMAKE_Fortran_COMPILER_ID STREQUAL "GNU")
     else()
         list(APPEND fort_flags -O3)
     endif()
+    # Same as bin/Makefile: -O2 last so that the uninitialized analysis runs
+    if(WARN AND NOT COMPILER STREQUAL "METAL")
+        list(APPEND fort_flags
+            -O2 -Wall -Wextra -Wcharacter-truncation
+            -Wno-unused-dummy-argument -Wno-unused-parameter -Wno-conversion
+            -Wno-compare-reals -Wno-integer-division -Wno-do-subscript -Wno-zerotrip)
+    endif()
     if(APPLE)
         target_link_options(${EXEC} PRIVATE -Wl,-no_compact_unwind)
     endif()
@@ -268,6 +276,9 @@ elseif(CMAKE_Fortran_COMPILER_ID MATCHES "Intel")
             -fpe0 -ftrapuv -init=zero -init=snan -init=arrays)
     else()
         list(APPEND fort_flags -O3 -diag-disable=10448)
+    endif()
+    if(WARN)
+        list(APPEND fort_flags -O2 -warn all -warn nounused)
     endif()
 
 elseif(CMAKE_Fortran_COMPILER_ID STREQUAL "NVHPC")
