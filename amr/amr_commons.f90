@@ -925,14 +925,6 @@ module amr_commons
 
 contains
 
-  subroutine print_run_parameters(run_p)
-    class(run_t)::run_p
-    type(run_t)::run_params
-    namelist /run_parameters/ run_params
-    run_params = run_p
-    write(*,NML=run_parameters)
-  end subroutine print_run_parameters
-
   subroutine set_hydro_parameters(r,h_params)
     type(run_t)::r
     type(hydro_params_t)::h_params

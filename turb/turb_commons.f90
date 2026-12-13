@@ -630,9 +630,10 @@ subroutine find_conj_pair(i,j,k,ii,jj,kk)
     real(kind=8), intent(in)  :: power_in(0:TGRID_X,0:TGRID_Y,0:TGRID_Z)
     real(kind=8), intent(out) :: P  ! Normalization constant
 
-    complex(kind=8  )         :: complex_field(1:NDIM,0:TGRID_X,0:TGRID_Y, 0:TGRID_Z)
+    ! Static (save): too large for the stack; called once, at initialisation
+    complex(kind=8  ), save   :: complex_field(1:NDIM,0:TGRID_X,0:TGRID_Y, 0:TGRID_Z)
                                                  ! Complex field to transform
-    real(kind=8)              :: real_field(1:NDIM,0:TGRID_X,0:TGRID_Y, 0:TGRID_Z)
+    real(kind=8), save        :: real_field(1:NDIM,0:TGRID_X,0:TGRID_Y, 0:TGRID_Z)
                                                  ! Result of transforms
     integer                   :: d                ! Dimension counter
 
