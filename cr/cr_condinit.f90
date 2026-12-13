@@ -10,7 +10,7 @@ subroutine cr_condinit(r,g,x,q,dx,nn)
   implicit none
   type(run_t)::r
   type(global_t)::g
-  integer ::nn, i
+  integer ::nn
   real(kind=8)::dx                              ! Cell size
   real(kind=8),dimension(1:nvector,1:ncruvar)::q ! CR variables
   real(kind=8),dimension(1:nvector,1:ndim)::x   ! Cell center position.

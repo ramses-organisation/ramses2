@@ -194,7 +194,6 @@ subroutine refine_fine(s,ilevel,ncreate,nkill)
   real(kind=8),dimension(1:twotondim,1:nrtvar)::rtuold_tmp
 #endif
 #ifdef DO_CR
-  real(kind=8),dimension(1:nrtvar)::cruold
   real(kind=8),dimension(1:twotondim,1:ncruvar)::cruold_tmp
 #endif
 #ifdef GRAV

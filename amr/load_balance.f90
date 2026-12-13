@@ -201,7 +201,6 @@ subroutine compute_new_bound_key(r,g,m,ilevel,noct,bound_key_target)
 #endif
   implicit none
 #ifndef WITHOUTMPI
-  integer::info
 #endif
   type(run_t)::r
   type(global_t)::g
@@ -325,8 +324,7 @@ subroutine load_balance(s,ilevel)
   ! This routine performs parallel load balancing.
   !------------------------------------------------
   integer::i
-  integer::grid_cpu,ichild,idom,jdom,lastdom,domains_matched
-  integer::nleft,nright,ileft,iright,istart,nstart,noverlaps
+  integer::grid_cpu,ichild
   integer::ioct,ilev
 
   integer::j,ibit,ibucket,inew
@@ -874,7 +872,7 @@ subroutine balance_part(s,p,ilevel)
 
   integer,dimension(1:ndim)::ix
   integer::i,istart,ipart,jpart,idim,grid_cpu
-  integer::ilev,idom,icpu,mydom,ndom,count_loc,recv_cnt_tot,send_cnt_tot
+  integer::ilev,icpu,count_loc,recv_cnt_tot,send_cnt_tot
   integer::nbuffer,countrecv,countsend,tag=101
   real(kind=8)::dx_loc
 

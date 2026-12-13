@@ -290,8 +290,7 @@ subroutine init_refine_basegrid(s,ilevel)
   ! This routine builds a fully refined Cartesian grid
   ! at level ilevel. Always starts at levelmin.
   !-------------------------------------------------------
-  logical::clean
-  integer::igrid,istart,i1,j1,k1
+  integer::igrid,istart
   integer(kind=8)::ikey
   integer(kind=8),dimension(1:nhilbert)::hk
   integer(kind=8),dimension(1:ndim)::ix

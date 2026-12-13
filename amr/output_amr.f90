@@ -24,13 +24,13 @@ subroutine m_dump_all(pst,write_bkp_file)
   logical::write_bkp_file
 
   ! Local variables
-  integer::i,dummy(1)
+  integer::dummy(1)
 #ifdef NOSYSTEM
   integer::ierr
 #endif
   double precision::ttend, ttstart=0.0
   character(LEN=5)::nchar
-  character(LEN=flen)::filename,filedir,filecmd
+  character(LEN=flen)::filename,filedir
   integer,dimension(1:flen/4)::input_array
   type(in_output_poisson_t)::in_output_poisson
 

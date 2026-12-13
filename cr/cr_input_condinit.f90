@@ -89,7 +89,7 @@ subroutine cr_region_condinit(r,g,x,q,dx,nn)
   implicit none
   type(run_t)::r
   type(global_t)::g
-  integer ::nn,idim
+  integer ::nn
   real(kind=8)::dx
   real(kind=8),dimension(1:nvector,1:ncruvar)::q
   real(kind=8),dimension(1:nvector,1:ndim)::x
@@ -100,7 +100,7 @@ subroutine cr_region_condinit(r,g,x,q,dx,nn)
   ! conditions, like points, squares, etc.
   !----------------------------------------------------
   integer::i,k,ivar,igroup
-  real(kind=8)::vol,rad,weight,xn,yn,zn,en
+  real(kind=8)::rad,xn,yn,zn,en
   ! Units are needed for point regions
   call units(r,g,scale_l,scale_t,scale_d,scale_v,scale_nH,scale_T2)
   dx_cgs=dx*scale_l

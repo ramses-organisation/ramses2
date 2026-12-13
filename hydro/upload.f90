@@ -18,7 +18,6 @@ subroutine m_upload_fine(pst,ilevel)
   ! This routine is the master procedure to upload HYDRO variables
   ! from level ilevel+1 to ilevel (averaging down or restriction).
   !--------------------------------------------------------------------
-  integer::dummy
 
   if(ilevel==pst%s%r%nlevelmax)return
   if(pst%s%m%noct_tot(ilevel)==0)return

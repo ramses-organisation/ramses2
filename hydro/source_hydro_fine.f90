@@ -65,7 +65,7 @@ subroutine source_hydro_fine(s,ilevel)
        & (/0,0,0,1,0,0,0,1,0,1,1,0,0,0,1,1,0,1,0,1,1,1,1,1/),(/3,8/))
   integer,dimension(1:3,1:6),save::shift=reshape(&
        & (/-1,0,0,1,0,0,0,-1,0,0,1,0,0,0,-1,0,0,1/),(/3,6/))
-  integer::igrid,ind,idim,jdim,ivar,irad,i_nbor
+  integer::igrid,ind,idim,jdim,irad,i_nbor
   integer::igridd,igridg,icelld,icellg,igridp,icellp
   integer,dimension(1:twondim)::igridn,icelln
   real(kind=8),dimension(1:twondim)::dxn

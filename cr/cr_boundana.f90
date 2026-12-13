@@ -23,7 +23,7 @@ subroutine cr_boundana(r,g,x,cru,dx,ibound,ncell)
   ! CRU contains the CR variables in code units
   ! ibound is the index of the boundary region defined in the namelist.
   !================================================================
-  integer::ivar,i
+  integer::i
   if(r%cr_test_setup=='streaming_triangle') then
      ecr(:)=2d0+r%gamma_rad(1)*g%t-abs(x(:,1)-r%box_size(1)*0.5d0)
      do i=1,ncell

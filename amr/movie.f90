@@ -23,7 +23,7 @@ subroutine m_output_frame(pst)
   character(len=5)::istep_str,dummy
   character(len=flen)::moviedir,infofile
   character(len=flen),dimension(0:nvar+2+nrtgrp)::moviefiles
-  integer::ilun,kk,ll,ind_proj,input_size,output_size
+  integer::kk,ll,ind_proj,input_size,output_size
   integer,dimension(:),allocatable::input_array,output_array
   real(kind=8)::delx,dely,delz,timer
   real(kind=8),dimension(:),allocatable::data_frame,dens
@@ -307,18 +307,17 @@ subroutine output_frame(s,ind_proj,ind_var,map_size,map)
   real(kind=8)::xxleft,xxright,yyleft,yyright,xxcen,yycen
   real(kind=8)::delx,dely,delz
   real(kind=8)::dx_frame,dy_frame,dx
-  real(kind=8)::dx_cell,dy_cell,dz_cell,dvol,weight,uvar,e
+  real(kind=8)::dx_cell,dy_cell,dz_cell,dvol,weight,uvar
   logical::ok
   real(kind=8),dimension(1:ndim)::xx
   real(kind=8)::temp,ekk
-  integer::igrid,idim,ilevel,ip
+  integer::igrid,idim,ilevel
   integer::box_xidx,box_yidx,box_zidx
   real(kind=8)::theta_cam,phi_cam,dist_cam,fov_camera
-  real(kind=8)::alpha,beta,pers_corr,timer,timer_end
+  real(kind=8)::pers_corr,timer,timer_end
   real(kind=8)::base_dist,tend_theta_eff,tend_phi_eff,span
-  real(kind=8)::xtmp,ytmp,ztmp
   real(kind=8)::xcentre,ycentre,zcentre,dx_proj
-  real(kind=8)::xpc,ypc,xmap,ymap,zmap
+  real(kind=8)::xpc,ypc
   logical::is_sphere,is_square,is_cube
   logical::is_mean,is_mean_mass,is_mean_dens,is_mean_vol,is_sum,is_min,is_max
   logical::perspective

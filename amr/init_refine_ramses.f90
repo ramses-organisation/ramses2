@@ -22,7 +22,7 @@ subroutine m_init_refine_ramses(pst)
   ! and initialize all cell-based variables within it.
   !--------------------------------------------------------------------
   character(LEN=flen)::file_params,file_amr
-  character(LEN=5)::nchar,ncharcpu
+  character(LEN=5)::ncharcpu
   integer(kind=8),dimension(1:nhilbert)::zero_key
   integer(kind=8),dimension(1:nhilbert,0:pst%s%g%ncpu)::bound_key
   integer::i,ilevel,icpu,ilun,ipos,dummy(1)
@@ -249,18 +249,17 @@ subroutine init_refine_ramses(s,ilevel,ncpu_file,levelmin_file,nlevelmax_file,no
   integer(kind=8),dimension(1:nhilbert,0:s%g%ncpu)::bound_key_target
 
   ! Local variables
-  integer::icpu,ilun
+  integer::icpu
 #ifdef _CUDA
   integer::nout
   character(LEN=64)::what
 #endif
-  integer(kind=8)::iskip_amr=0_8,iskip_hydro=0_8,iskip_grav=0_8
-  integer::i,n,ind,istart,iend,noct_tmp,idim,i1,j1,k1
+  integer(kind=8)::iskip_amr=0_8,iskip_hydro=0_8
+  integer::i,n,ind,istart,iend
   integer::igrid,igrid_start,ileft,iright
   integer(kind=8)::nleft,nright
-  character(LEN=flen)::file_params,file_amr,file_hydro,file_grav
-  character(LEN=5)::nchar,ncharcpu
-  logical::clean
+  character(LEN=flen)::file_amr,file_hydro
+  character(LEN=5)::ncharcpu
 
   integer(kind=8),dimension(1:ncpu_file)::noct_cum
   integer(kind=8)::nblock

@@ -279,8 +279,8 @@ FUNCTION H2_cooling_GA08(T, n_e, n_HI, n_HII, n_HeI, n_H2) result(rate)
     ! Cooling due to molecular hydrogen
     implicit none
     real(KIND=8), intent(in)::T, n_e, n_HI, n_HII, n_HeI, n_H2
-    real(KIND=8)::t3, lt, lt3, ltt, loc_T
-    real(KIND=8)::gphdl, HDLR, HDLV, gaHI, gaH2, gaHp, gaHe, gael, galdl
+    real(KIND=8)::t3, lt, lt3, loc_T
+    real(KIND=8)::gphdl, gaHI, gaH2, gaHp, gaHe, gael, galdl
     real(KIND=8)::rate
 
     rate = 0d0
@@ -436,7 +436,7 @@ SUBROUTINE initialize_high_temperature_metal_cooling()
     ! Cloudy tables of metal line cooling
     ! which are valid at high temperature
     implicit none
-    integer :: unit_num, ios, i, j
+    integer :: unit_num, ios, i
 
     write(*,*) 'Initializing High Temperature Metal Cooling Rates'
 

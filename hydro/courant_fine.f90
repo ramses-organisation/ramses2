@@ -184,14 +184,13 @@ subroutine reset_init(r,g,m,ilevel)
   !----------------------------------------------------------------------
   ! Local variables
   integer::igrid,ngrid,ind,idim,nstride,i,ivar,irad
-  integer::l,nfine,ii,jj,kk
   real(kind=8),dimension(1:nvector,1:ndim)::xx
 #ifdef MHD
   real(kind=8),dimension(1:nvector,1:nvar+3-ndim)::qq
 #else
   real(kind=8),dimension(1:nvector,1:nvar)::qq
 #endif
-  real(kind=8)::dx,dxmin
+  real(kind=8)::dx
   real(kind=8)::rr,vx,vy,vz,pp
   real(kind=8)::bx,by,bz
   real(kind=8)::eint,ekin,emag,erad

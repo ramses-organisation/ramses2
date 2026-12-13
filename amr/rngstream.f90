@@ -100,7 +100,7 @@ function MultModM(a, s, c, m) result(v)
   use rng
   implicit none
   real(KIND=8)    :: a, s, c, m
-  real(KIND=8)    :: ap, sp, cp
+  real(KIND=8)    :: ap
   real(KIND=8)    :: v
   integer(KIND=8) :: a1
 
@@ -325,7 +325,6 @@ end subroutine CheckSeed
 
 function RngStream_CreateStream (cname)  result(g)
   use rng
-  integer (KIND=4)      :: i,length,ie
   real (KIND=8)         :: seed(3)
   character (LEN=*)     :: cname
   character (LEN=256)   :: cnameb

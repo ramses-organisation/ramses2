@@ -125,7 +125,6 @@ subroutine get_cr_c(r, g, cr_c_min)
   type(global_t) :: g
   real(kind=8),intent(out)::cr_c_min
   real(kind=8)::scale_nH,scale_T2,scale_l,scale_d,scale_t,scale_v
-  integer::i,igrp
   !-------------------------------------------------------------------------
   call units(r,g,scale_l,scale_t,scale_d,scale_v,scale_nH,scale_T2)
   cr_c_min = c_cgs * r%cr_c_fraction / scale_v

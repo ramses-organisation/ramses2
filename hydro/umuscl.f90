@@ -923,7 +923,7 @@ subroutine trace3d(q,dq,qm,qp, &
   real(kind=8)::A, B, C
   real(kind=8)::dBx, dCx
   real(kind=8)::dAy, dCy
-  real(kind=8)::dAz, dBz, dCz
+  real(kind=8)::dAz, dBz
   real(kind=8)::AL, AR, BL, BR, CL, CR
   real(kind=8)::dALy, dARy, dALz, dARz
   real(kind=8)::dBLx, dBRx, dBLz, dBRz

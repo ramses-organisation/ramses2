@@ -332,7 +332,7 @@ subroutine open_cache(mdl, m, pack_size, pack, unpack, init, flush, combine, bou
   procedure(cache_function_init),optional::init
   procedure(cache_function_unpack),optional::combine
   procedure(cache_function_bound),optional::bound
-  integer::info,icpu,iskip
+  integer::info,icpu
 
   mdl%size_msg_array = pack_size
 
@@ -396,7 +396,7 @@ subroutine open_cache_clump(mdl, c, pack_size, pack, unpack, init, flush, combin
   procedure(cache_function_clump),optional::flush
   procedure(cache_function_init_clump),optional::init
   procedure(cache_function_unpack_clump),optional::combine
-  integer::info,icpu,iskip
+  integer::info,icpu
 
   mdl%size_msg_array_clump = pack_size
 

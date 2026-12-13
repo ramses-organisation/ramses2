@@ -233,7 +233,7 @@ subroutine input_part_ascii(mdl,r,g,p,npart_tot)
   ! has been constructed.
   !------------------------------------------------------------
   integer::jpart_loc
-  integer::i,ilun,icpu
+  integer::icpu
   integer(kind=8)::indglob
   integer(kind=8)::jpart,npart,nremain
   integer(kind=8),dimension(1:g%ncpu+1)::start_ind
@@ -371,7 +371,7 @@ subroutine input_star_ascii(mdl,r,g,p,npart_tot)
   ! has been constructed.
   !------------------------------------------------------------
   integer::jpart_loc
-  integer::i,ilun,icpu
+  integer::icpu
   integer(kind=8)::indglob
   integer(kind=8)::jpart,npart,nremain
   integer(kind=8),dimension(1:g%ncpu+1)::start_ind
@@ -583,11 +583,11 @@ subroutine input_sink_ascii(mdl,r,g,p,npart_tot)
   ! has been constructed.
   !------------------------------------------------------------
   integer::jpart_loc
-  integer::i,ilun,icpu
+  integer::icpu
   integer(kind=8)::indglob
   integer(kind=8)::jpart,npart,nremain
   integer(kind=8),dimension(1:g%ncpu+1)::start_ind
-  real(kind=8)::xx1,xx2,xx3,vv1,vv2,vv3,mm1,zz1,tt1,jj1,jj2,jj3
+  real(kind=8)::xx1,xx2,xx3,vv1,vv2,vv3,mm1,tt1,jj1,jj2,jj3
   character(LEN=flen)::filename
 
   !--------------------------------------
@@ -731,11 +731,11 @@ subroutine input_core_ascii(mdl,r,g,p,npart_tot)
   ! has been constructed.
   !------------------------------------------------------------
   integer::jpart_loc
-  integer::i,ilun,icpu
+  integer::icpu
   integer(kind=8)::indglob
   integer(kind=8)::jpart,npart,nremain
   integer(kind=8),dimension(1:g%ncpu+1)::start_ind
-  real(kind=8)::xx1,xx2,xx3,vv1,vv2,vv3,mm1,zz1,tt1,jj1,jj2,jj3
+  real(kind=8)::xx1,xx2,xx3,vv1,vv2,vv3,mm1,tt1,jj1,jj2,jj3
   character(LEN=flen)::filename
 
   !--------------------------------------

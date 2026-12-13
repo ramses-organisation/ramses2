@@ -79,7 +79,7 @@ contains
     real(kind=8),dimension(1:ndim)::x_rel
     real(kind=8)::r_rel,dmacc_loc
     type(msg_large_realdp)::dummy_large_realdp
-    real(kind=8)::dMBH_overdt,dMED_overdt,rho_gas,cs_gas,rho_inf,rho_av_all
+    real(kind=8)::dMBH_overdt,dMED_overdt,cs_gas,rho_inf,rho_av_all
     real(kind=8)::fbk_ener_agn,fbk_mom_agn
     real(kind=8),dimension(1:ndim)::vel_gas
     logical::output_file
@@ -291,16 +291,16 @@ contains
     real(kind=8),dimension(1:nBHnei)::vol
     real(kind=8),dimension(1:ndim)::xcen,xnei,x_rel
     real(kind=8),dimension(1:ndim)::vv,v_rel,x_acc
-    integer,dimension(1:ndim)::ckey,ckey_nbor,ckey_div
+    integer,dimension(1:ndim)::ckey_div
     integer(kind=8),dimension(0:ndim)::hash_nbor
     real(kind=8)::m_acc,e_acc
     real(kind=8),dimension(1:ndim)::p_acc,l_acc,vel_gas
     real(kind=8),dimension(1:nvar)::passive_acc
-    integer::i,j,k,ii,jj,kk,icelln,igridn,ind,idim,ivar
+    integer::j,icelln,igridn,idim,ivar
     real(kind=8)::d,e,ethermal,r2_sink,v_bondi,cs,rho_gas,velocity
     real(kind=8)::weight,r_rel
     real(kind=8)::d_acc,m_gas,bondi_mass
-    real(kind=8)::weighted_bondi,dMdt_freefall,t_ff
+    real(kind=8)::weighted_bondi
     real(kind=8)::div_cell,total_divergence,div_right,div_left
 #if NENER>0
     integer::irad
@@ -754,25 +754,23 @@ contains
     ! Written by Nicholas Choustikov (Apr 2025)
     !==================================================================
     ! Local variables
-    real(kind=8)::rr,x,y,z,rrad
     real(kind=8),dimension(1:ndim,1:nBH_fb_nei)::xBH_fb_nei
     integer,dimension(1:ndim,1:nBH_fb_nei)::ckey_fb_nei
     real(kind=8),dimension(1:nBH_fb_nei)::weight_fb_nei
     real(kind=8),dimension(1:ndim)::xcen,xnei,x_rel
     integer(kind=8),dimension(0:ndim)::hash_nbor
-    integer::i,j,k,ii,jj,kk,icelln,igridn,ind,idim,ivar,iBHnei
-    real(kind=8)::d,e,ethermal,r_rel,rho_gas_fb,energy_agn
+    integer::j,ii,jj,kk,icelln,igridn,idim,iBHnei
+    real(kind=8)::d,r_rel,rho_gas_fb,energy_agn
     real(kind=8),dimension(1:ndim)::vv
     logical::ok,ok_blast_agn,quasar_mode
-    real(kind=8)::acc_ratio,jet_mass,local_weight,total_weight,jet_speed
-    real(kind=8)::fbk_mass_agn_loc,fbk_mom_agn_loc,fbk_ener_agn_loc
+    real(kind=8)::acc_ratio,local_weight,total_weight
+    real(kind=8)::fbk_mom_agn_loc,fbk_ener_agn_loc
     real(kind=8),dimension(1:ndim)::jet_direction
     real(kind=8)::cone_dist,orth_dist,weight
     real(kind=8),dimension(1:ndim,1:twotondim)::xCIC
     integer,dimension(1:ndim,1:twotondim)::ckeyCIC
     real(kind=8),dimension(1:twotondim)::volCIC
 #ifdef MHD
-    real(kind=8)::bx,by,bz,emag
 #endif
 
 #ifdef HYDRO
@@ -1267,7 +1265,7 @@ contains
     ! Nicholas Choustikov
     !==================================================================
     character(LEN=80)::filename
-    integer::id_sink_loc,unit
+    integer::unit
     character(LEN=5)::nchar
     logical::file_exist
     real(kind=8)::scale_m,scale_v
@@ -1345,7 +1343,7 @@ contains
     ! Nicholas Choustikov
     !==================================================================
     character(LEN=80)::filename
-    integer::id_sink_loc,unit
+    integer::unit
     character(LEN=5)::nchar
     logical::file_exist
     real(kind=8)::scale_m,scale_v,scale_E

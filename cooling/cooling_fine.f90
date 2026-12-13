@@ -95,7 +95,7 @@ subroutine cooling_fine(r,g,m,c,tables,ilevel)
   !-------------------------------------------------------------------
   integer::i,ii,jj,ind,igrid,idim,ngrid,nleaf,counter,e_counter
   real(kind=8)::scale_nH,scale_T2,scale_l,scale_d,scale_t,scale_v
-  real(kind=8)::dtcool,nH_eos,nCOM,damp_factor,cooling_switch,t_blast
+  real(kind=8)::dtcool,nH_eos,nCOM
   integer,dimension(1:nvector)::ind_leaf
   real(kind=8),dimension(1:nvector)::nH,T2,delta_T2,ekk,err,emag
   real(kind=8),dimension(1:nvector)::T2min,Zsolar,boost

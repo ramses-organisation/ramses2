@@ -98,7 +98,7 @@ subroutine tree_formation(r,g,m,p,c)
 #endif
   integer(kind=8),dimension(0:g%ncpu)::nsite_cum,ntree_cum
   integer,dimension(1:g%ncpu)::nsite_cpu,ntree_cpu
-  integer::i,j,icpu,nsite,ntree,ntree_loc,peak_nr,idim
+  integer::i,j,icpu,nsite,ntree_loc,idim
   real(kind=8)::purity
   logical::ok
 
@@ -231,7 +231,6 @@ subroutine m_tree_formation_site(pst)
 #endif
   implicit none
   type(pst_t)::pst
-  logical::keep_alive
   !----------------------------------------------------------------------
   ! This is the master routine for the RAMSES tree formation sites finder
   !----------------------------------------------------------------------
@@ -377,7 +376,7 @@ subroutine tree_in_peak(s,reset_tree_pos,count_tree)
   type(ramses_t)::s
   logical::count_tree,reset_tree_pos
 
-  integer::i,ipart,idim,peak_nr,halo_nr,ilev,ipeak,jpeak
+  integer::i,ipart,idim,peak_nr,ilev,ipeak,jpeak
   integer(kind=8)::global_peak_id,merge_to
   type(msg_tree_clump)::dummy_tree_clump
   type(msg_tree_minid)::dummy_tree_minid

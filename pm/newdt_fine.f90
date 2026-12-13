@@ -233,7 +233,7 @@ subroutine max_B_and_Q(r,g,m,p,ilevel,max_b,max_q)
   integer::ilevel
   real(kind=8)::max_b, max_q
 
-  integer::igrid, ind, idim, ipart
+  integer::igrid, ind, ipart
   real(kind=8)::bx, by, bz, bmag
 
   max_b = 0.0d0

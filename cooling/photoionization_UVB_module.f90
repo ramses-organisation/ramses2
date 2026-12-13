@@ -29,7 +29,7 @@ CONTAINS
 subroutine load_UVB_data()
     implicit none
 
-    integer :: unit_num, ios, i, j
+    integer :: unit_num, ios, i
 
     write(*,*) 'Initializing UV background data'
 

@@ -47,7 +47,7 @@ SUBROUTINE rtz_set_model(r, tables, h, omegab, omega0, omegaL, astart_sim, T2_si
   real(kind=8) :: h, omegab, omega0, omegaL, astart_sim, T2_sim
   real(kind=8) :: xHII_sim
   real(kind=8) :: z_decoupling, z_start_sim
-  real(kind=8) :: astart=0.0001, aend, dasura, T2end=T2_min_fix, mu=1., ne
+  real(kind=8) :: astart=0.0001, aend, dasura, mu=1.
   !-------------------------------------------------------------------------
 
   ! Calculate initial temperature
@@ -171,13 +171,12 @@ SUBROUTINE rtz_solve_cooling(r, tables, T2, aexp, xion, nElement, &
   real(kind=8),dimension(1:nrtgrp):: group_egy_ratio, group_egy_erg
 #endif
   integer*8,dimension(20)::loopCodes=0
-  integer::iElement, ion_fracs, idx_max
+  integer::iElement, ion_fracs
   real(kind=8)::current_mass_frac
   integer:: i_interp, convergence_counter
   integer :: base_unit = 100
   integer :: element_unit, j, iIon
   character(len=50) :: element_filename
-  real(kind=8), allocatable :: ytmp(:)
   real(kind=8), dimension(1:50)::saved_cooling_rates
   character(len=20), dimension(1:50)::saved_cooling_rates_names
   real(kind=8)::TK_to_save(1:nvector), mu_to_save(1:nvector)
@@ -490,12 +489,10 @@ contains
     implicit none
     integer, intent(in):: icell
     !-----------------------------------------------------------------------
-    real(kind=8),dimension(nion):: alpha, beta, nN, nI
-    real(kind=8):: dUU, fracMax, x_tot
+    real(kind=8):: dUU, fracMax
     real(kind=8):: mu, TK, ne, neInit
-    real(kind=8):: xHI,dxHI, xH2=0d0,dXH2=0d0, xHeI,dxHeI
     real(kind=8):: Crate, Crate_prime, dCdT2, X_nHkb, rate, dRate, cr, de=0d0
-    real(kind=8):: photoRate, ss_factor, f_dust
+    real(kind=8):: ss_factor, f_dust
 #ifdef DO_RT
     integer::igroup,idim
     real(kind=8),dimension(ndim):: dmom
@@ -504,11 +501,9 @@ contains
     real(kind=8),dimension(nrtgrp,1:27,1:27)::signc
     real(kind=8):: rt_c_fraction, rt_c_cgs
     real(kind=8):: TR, one_over_C_v, E_rad, dE_T
-    real(kind=8):: G0, eff_peh, cdex
     real(kind=8):: fluxMag, mom_fact
 #endif
-    real(kind=8):: rho, ncr
-    logical:: newAtomicCons=.true.
+    real(kind=8):: rho
     !-----------------------------------------------------------------------
     ! Variables specific to RTZ
     real(kind=8):: xe

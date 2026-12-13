@@ -106,7 +106,7 @@ subroutine init_amr(r,g,m,type)
   type(mesh_t)::m
   character(len=*)::type
   ! Local variables
-  integer::idim,ilevel,icpu,igrid,ibound,ilevelmin
+  integer::idim,ilevel,icpu,igrid,ibound
   integer(kind=8)::max_key
   real(kind=8)::dx
   integer(kind=8)::ngrid_tot,ikey,nblock

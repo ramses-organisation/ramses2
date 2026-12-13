@@ -71,8 +71,7 @@ FUNCTION charge_transfer_recombination(ion, nelem, T) result(rate)
   integer, intent(in):: ion, nelem
   real(KIND=8), intent(in):: T
   real(KIND=8):: rate
-  real(KIND=8):: a_op, b_op, c_op, d_op, e_op, f_op
-  real(KIND=8):: logT, tused
+  real(KIND=8):: tused
   integer:: ipIon
 
   rate = 0.0
@@ -108,9 +107,7 @@ FUNCTION charge_transfer_ionization(ion, nelem, T) result(rate)
   integer, intent(in):: ion, nelem
   real(KIND=8), intent(in):: T
   real(KIND=8):: rate
-  real(KIND=8):: a, b, c
-  real(KIND=8):: a_o, b_o, c_o, d_o, e_o, f_o, g_o
-  real(KIND=8):: logT, tused
+  real(KIND=8):: tused
   integer:: ipIon
 
   rate = 0.d0

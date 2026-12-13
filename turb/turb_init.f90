@@ -46,8 +46,6 @@ contains
     integer      :: k_vec(1:3)      ! Wavevector
     integer      :: all_stat(1:3)   ! Allocation statuses
 
-    integer      :: n_seed=4        ! Length of random seed, 4 for KISS64
-    integer      :: clock           ! Integer clock time
 
     real(kind=8) :: power_norm      ! Normalization from power spectrum
     real(kind=8) :: proj_norm       ! Normalization from projection
@@ -56,7 +54,6 @@ contains
     real(kind=8) :: turb_last_tfrac ! Time fraction since last
     real(kind=8) :: turb_next_tfrac ! Time fraction until next
 
-    real(kind=8)  :: cur_percent     ! Percentage currently tracking
 
     all_stat = 0
 

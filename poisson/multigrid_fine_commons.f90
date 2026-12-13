@@ -56,12 +56,10 @@ subroutine multigrid(pst,ilevel,icount)
   integer,parameter :: MAXITER  = 20
   real(kind=8),parameter :: SAFE_FACTOR = 0.5
 
-  integer :: igrid, ifine, i, iter, allmasked
+  integer :: ifine, i, iter, allmasked
   integer :: noct_used_mg_max
-  integer,dimension(1:4) :: output_array
-  real(kind=8) :: res_norm2, i_res_norm2, rhs_norm2
+  real(kind=8) :: res_norm2, rhs_norm2
   real(kind=8) :: err, last_err
-  real(kind=8) :: i_res_norm2_tot, res_norm2_tot
   type(double_level_t)::double_level
   type(level_count_t)::level_count
   type(gs_step_t)::gs_step
@@ -255,7 +253,7 @@ recursive subroutine recursive_multigrid(pst,ilevel,ifinelevel,safe)
   integer,intent(in) :: ifinelevel
   logical,intent(in) :: safe
 
-  integer :: i, igrid, icycle, ncycle
+  integer :: i, icycle, ncycle
   type(double_level_t)::double_level
   type(gs_step_t)::gs_step
 

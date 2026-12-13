@@ -9,7 +9,6 @@ contains
     ! This subroutine is used only during development to test the lightcone utility functions
     ! It is best called from adaptive_loop.f90 with a stop command right after
     type(pst_t), intent(in) :: pst
-    integer :: i
 
     write(*,*) "==== STARTING LIGHTCONE TEST ===="
 

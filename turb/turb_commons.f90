@@ -833,7 +833,6 @@ subroutine find_conj_pair(i,j,k,ii,jj,kk)
     integer                       :: i
     integer(ILP)                  :: int_array(1:N)
     integer(ILP), parameter       :: randmax = 9223372036854775807_ILP
-    double precision              :: dbl_array(1:N)
 
     do i=1,N
        call kiss64_core(s, int_array(i))

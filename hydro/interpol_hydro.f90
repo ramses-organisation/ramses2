@@ -171,7 +171,7 @@ subroutine interpol_mhd(u1,u2,B1,B2,B3,refined,interpol_var,interpol_type,smallr
 #if NENER>0
   integer::irad
 #endif
-  integer::i,j,ivar,idim,ind,ix,iy,iz
+  integer::j,ivar,idim,ind,ix,iy,iz
   real(kind=8),dimension(1:twotondim,1:3)::xc
   real(kind=8),dimension(0:twondim)::a
   real(kind=8),dimension(1:ndim)::w

@@ -1113,7 +1113,7 @@ SUBROUTINE initialize_cross_sections_from_blackbody(r, T, group_L0, group_L1, gr
   logical, intent(in):: isH2_rtz
   real(kind=8), intent(inout):: group_csn(nrtgrp,1:27,1:27), group_cse(nrtgrp,1:27,1:27)
   real(kind=8), intent(in):: group_L0(nrtgrp), group_L1(nrtgrp)
-  real(kind=8):: lambda_min, lambda_max, delta_lambda, tmp
+  real(kind=8):: lambda_min, lambda_max, delta_lambda
   real(kind=8):: X(1000), Y(1000)
   integer:: ip, ii, jj
 

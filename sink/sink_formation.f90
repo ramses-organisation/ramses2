@@ -69,10 +69,9 @@ subroutine dump_sink_particles(pst)
     use output_poisson_module, only: r_output_poisson,in_output_poisson_t
     implicit none
     type(pst_t)::pst
-    type(in_output_poisson_t)::in_output_poisson
     ! Local variables
-    integer::i,dummy(1)
-    character(LEN=flen)::filename,filedir,filecmd
+    integer::dummy(1)
+    character(LEN=flen)::filename,filedir
     integer,dimension(1:flen/4)::input_array
     character(len=20) :: str
 
@@ -162,7 +161,7 @@ subroutine sink_formation(r,g,m,p,c,msink_loc)
   real(kind=8)::dx,vol,scale_nH,scale_T2,scale_l,scale_d,scale_t,scale_v,scale_m
   integer(kind=8),dimension(0:g%ncpu)::nsink_cum
   integer,dimension(1:g%ncpu)::nsink_cpu
-  integer::i,j,icpu,ilevel,nsink,nsink_loc,peak_nr,igrid,ind,idim
+  integer::i,j,icpu,ilevel,nsink_loc,igrid,ind,idim
   real(kind=8)::purity,mgas,mseed,dgas,dseed,mass_frac
   logical::ok
 
@@ -316,7 +315,6 @@ subroutine m_sink_formation_site(pst)
 #endif
   implicit none
   type(pst_t)::pst
-  logical::keep_alive
   !----------------------------------------------------------------------
   ! This is the master routine for the RAMSES sink formation sites finder
   !----------------------------------------------------------------------
@@ -474,7 +472,7 @@ subroutine sink_in_peak(s,reset_sink_pos,count_sink)
   type(ramses_t)::s
   logical::count_sink,reset_sink_pos
 
-  integer::i,ipart,peak_nr,halo_nr,ilev,ipeak,jpeak,idim
+  integer::i,ipart,peak_nr,ilev,ipeak,jpeak,idim
   integer(kind=8)::global_peak_id,merge_to
   type(msg_sink_clump)::dummy_sink_clump
 

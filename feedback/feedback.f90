@@ -74,7 +74,7 @@ subroutine thermal_feedback(s,p,ilevel,texp_old,msn_loc)
   ! Local variables
   integer,dimension(1:ndim)::ckey
   integer(kind=8),dimension(0:ndim)::hash_cell
-  integer::i,ipart,icell,igrid,ind,idim
+  integer::ipart,icell,igrid,idim
   real(kind=8)::scale_nH,scale_T2,scale_l,scale_d,scale_t,scale_v
   real(kind=8)::dx_loc,vol_loc,vol_cell
   real(kind=8)::mejecta,dloss,dzloss,zloss,ekinetic,ethermal
@@ -336,16 +336,15 @@ subroutine mechanical_feedback(s,p,ilevel,texp_old,msn_loc)
   real(kind=8),dimension(1:3,1:nSNnei)::xSNnei
   real(kind=8),dimension(1:3,1:nSNnei)::vSNnei
   real(kind=8)::f_LOAD,f_CANCEL,f_ESN,f_LOAD_CEN
-  integer,dimension(1:ndim)::ckey,ckey_ref,ckey_nbor
+  integer,dimension(1:ndim)::ckey,ckey_nbor
   integer(kind=8),dimension(0:ndim)::hash_cell,hash_nbor
-  integer::i,j,k,ipart,ind,idim,ivar,ipart_ref
+  integer::i,j,k,ipart,ind,idim,ivar
   integer::igrid,igridn,icell,icelln,igrp
   integer,dimension(1:nSNnei)::igrid_nbor,icell_nbor,level_nbor
-  integer,dimension(1:ndim)::ix
   real(kind=8)::scale_nH,scale_T2,scale_l,scale_d,scale_t,scale_v
   real(kind=8)::dx_loc,vol_loc,vol_cell
-  real(kind=8)::mejecta,ekinetic,ethermal
-  real(kind=8)::birth_time,t_sn,e_sn,dold,num_SN,fecrtot
+  real(kind=8)::mejecta
+  real(kind=8)::birth_time,t_sn,e_sn,num_SN,fecrtot
   real(kind=8),dimension(ncrgrp)::e_sn_crs
   real(kind=8),dimension(1:3)::xcen,xnei,vv,p_pt,v_new
   real(kind=8),dimension(1:nvar)::q

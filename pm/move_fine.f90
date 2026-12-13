@@ -475,7 +475,6 @@ subroutine tsc_kick_drift_part(s,p,ilevel,action_part)
   real(kind=8)::dx_loc,vol_loc,dteff
   real(kind=8)::gamma,norm2,fnorm,delta
   real(kind=8),dimension(1:ndim)::ff
-  logical::ok_level
   type(msg_four_realdp)::dummy_four_realdp
 
   associate(r=>s%r,g=>s%g,m=>s%m,mdl=>s%mdl)
@@ -658,7 +657,6 @@ subroutine pcs_kick_drift_part(s,p,ilevel,action_part)
   real(kind=8)::dx_loc,vol_loc,dteff
   real(kind=8)::gamma,norm2,fnorm,delta
   real(kind=8),dimension(1:ndim)::ff
-  logical::ok_level
   type(msg_four_realdp)::dummy_four_realdp
 
   associate(r=>s%r,g=>s%g,m=>s%m,mdl=>s%mdl)
@@ -1084,7 +1082,6 @@ subroutine cic_trace_gas_part(s,p,ilevel,action_part)
   real(kind=8)::dx_loc,vol_loc
   real(kind=8),dimension(1:ndim)::ff,v_pred
   logical :: ok_level
-  type(msg_three_realdp)::dummy_three_realdp
   type(msg_hydro_mflux)::dummy_hydro_mflux
 
   associate(r=>s%r,g=>s%g,m=>s%m,mdl=>s%mdl)
@@ -1298,8 +1295,6 @@ subroutine tsc_trace_gas_part(s,p,ilevel,action_part)
   real(kind=8)::xl,xc,xr
   real(kind=8)::dx_loc
   real(kind=8),dimension(1:ndim)::ff,v_pred
-  logical::ok_level
-  type(msg_three_realdp)::dummy_three_realdp
   type(msg_hydro_mflux)::dummy_hydro_mflux
 
   associate(r=>s%r,g=>s%g,m=>s%m,mdl=>s%mdl)
@@ -1445,7 +1440,6 @@ subroutine pcs_trace_gas_part(s,p,ilevel,action_part)
   real(kind=8)::xll,xl,xr,xrr
   real(kind=8)::dx_loc
   real(kind=8),dimension(1:ndim)::ff,v_pred
-  type(msg_large_realdp)::dummy_large_realdp
   type(msg_hydro_mflux)::dummy_hydro_mflux
 
   associate(r=>s%r,g=>s%g,m=>s%m,mdl=>s%mdl)
@@ -2583,7 +2577,7 @@ subroutine cic_kick_drift_dust(s,p,ilevel,action_part)
   integer,dimension(1:ndim)::ir2,il2
   real(kind=8),dimension(1:twotondim)::vol,vol2
   integer,dimension(1:ndim,1:twotondim)::ckey,ckey2
-  integer::icell,icell2,igrid
+  integer::icell2,igrid
   integer(kind=8),dimension(0:ndim)::hash_nbor
   integer::ipart,ind,idim,irad
   real(kind=8)::dx_loc,vol_loc
@@ -2593,10 +2587,9 @@ subroutine cic_kick_drift_dust(s,p,ilevel,action_part)
   real(kind=8),dimension(1:3)::bb
   real(kind=8)::emag
 #endif
-  real(kind=8)::rho_gas,c_sound,eint,coeff,wdrift2
+  real(kind=8)::rho_gas,c_sound,eint,coeff
   real(kind=8)::nu_stop,dens,etot,ekin,erad,cs2,pi=4.0d0*atan(1.0d0)
-  real(kind=8),dimension(1:ndim)::what,wdrift ! drift velocity unit vector
-  logical :: ok_level
+  real(kind=8),dimension(1:ndim)::wdrift! drift velocity unit vector
   type(msg_large_realdp)::dummy_large_realdp
 
   associate(r=>s%r,g=>s%g,m=>s%m,mdl=>s%mdl)
@@ -2779,14 +2772,13 @@ subroutine tsc_kick_drift_dust(s,p,ilevel,action_part)
   type(part_t)::p
   integer::ilevel
   integer::action_part
-  real(kind=8),dimension(1:ndim)::x,wl,wc,wr
+  real(kind=8),dimension(1:ndim)::x
   real(kind=8),dimension(1:ndim)::x_mid,wl2,wc2,wr2
-  integer,dimension(1:ndim)::cl,cc,cr
   integer,dimension(1:ndim)::cl2,cc2,cr2
-  real(kind=8),dimension(1:threetondim)::vol,vol2
-  integer,dimension(1:ndim,1:threetondim)::ckey,ckey2
+  real(kind=8),dimension(1:threetondim)::vol2
+  integer,dimension(1:ndim,1:threetondim)::ckey2
   integer(kind=8),dimension(0:ndim)::hash_nbor
-  integer::ipart,icell,icell2,igrid,ind,idim,irad
+  integer::ipart,icell2,igrid,ind,idim,irad
   real(kind=8)::xl,xc,xr
   real(kind=8)::dx_loc
   real(kind=8),dimension(1:ndim)::ff,uu,v_pred,wdrift
@@ -2990,12 +2982,12 @@ subroutine pcs_kick_drift_dust(s,p,ilevel,action_part)
   integer::ipart,icell,icell2,igrid,ind,idim
   real(kind=8)::xll,xl,xr,xrr
   real(kind=8)::dx_loc
-  real(kind=8),dimension(1:ndim)::ff,v_pred,uu,what,wdrift
+  real(kind=8),dimension(1:ndim)::ff,v_pred,uu,wdrift
 #ifdef MHD
   real(kind=8),dimension(1:3)::bb
   real(kind=8)::emag
 #endif
-  real(kind=8)::rho_gas,c_sound,eint,coeff,wdrift2
+  real(kind=8)::rho_gas,c_sound,eint,coeff
   real(kind=8)::nu_stop,dens,etot,ekin,erad,cs2,pi
   integer::irad
   type(msg_large_realdp)::dummy_large_realdp
@@ -3256,7 +3248,7 @@ function fully_implicit_drag(dt, nu, eta, w0) result(drag_value)
   real(kind=8), intent(in) :: dt, nu, eta, w0
   real(kind=8) :: drag_value, nu_stop
 
-  real(kind=8) :: sqrt_term, ratio
+  real(kind=8) :: sqrt_term
 
 
   ! Compute sqrt(1 + eta*w0^2) w0^2 is actually w0^2/c_sound^2

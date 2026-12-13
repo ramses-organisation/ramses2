@@ -505,7 +505,7 @@ end function bessel_i1
 function bessel_i2(x) result(iv2)
   implicit none
   real(kind=8), intent(in) :: x
-  real(kind=8) :: ax, iv2, x2, iv0, iv1
+  real(kind=8) :: ax, iv2
 
   ax = abs(x)
   if (ax == 0.0) then

@@ -42,7 +42,7 @@ subroutine input_hydro_condinit(r,g,m,ilevel)
   ! Input magnetic field if MHD is activated.
   ! Finally convert primitive to conservative variables.
   !------------------------------------------------------------
-  integer::igrid,ngrid,ind,idim,nstride,i,ivar,irad
+  integer::igrid,ngrid,ind,idim,nstride,i,ivar
   real(kind=8),dimension(1:nvector,1:ndim)::xx
 #ifdef MHD
   real(kind=8),dimension(1:nvector,1:nvar+3-ndim)::qq
@@ -302,7 +302,7 @@ subroutine cons_from_prim(r,g,m,ilevel)
   !--------------------------------------------
   ! Convert primitive to conservative variables
   !--------------------------------------------
-  integer::igrid,ind,idim,i,ivar,irad
+  integer::igrid,ind,idim,ivar,irad
   real(kind=8)::rr,vx,vy,vz,pp
   real(kind=8)::bx,by,bz
   real(kind=8)::eint,ekin,emag,erad
@@ -374,7 +374,7 @@ subroutine prim_from_cons(r,g,m,ilevel)
   !--------------------------------------------
   ! Convert primitive to conservative variables
   !--------------------------------------------
-  integer::igrid,ind,idim,i,ivar,irad
+  integer::igrid,ind,ivar,irad
   real(kind=8)::rr,vx,vy,vz,pp
   real(kind=8)::bx,by,bz
   real(kind=8)::eint,ekin,emag,erad,etot

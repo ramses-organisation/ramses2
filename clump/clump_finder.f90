@@ -25,7 +25,7 @@ subroutine m_clump_finder(pst,create_output,keep_alive)
   integer,dimension(1:flen/4)::input_array
   double precision::ttend, ttstart=0.0
   integer::dummy(1)
-  integer::no_halo,ic
+  integer::ic
 
 #if NDIM==3 && defined(GRAV)
 
@@ -366,16 +366,14 @@ subroutine collect_test(s)
   integer::info
   integer,dimension(1:s%g%ncpu)::ntest_cpu_all
 #endif
-  integer::ind,igrid,idim,icpu,ngrid,nleaf,now_level,next_level
-  integer::istep,ipart,jpart,ip,itest
-  integer::ilevel,i,levelmin_part
+  integer::ind,igrid,icpu
+  integer::itest
+  integer::ilevel,i
   integer,dimension(1:s%g%ncpu)::ntest_cpu
   integer(kind=8),dimension(0:s%g%ncpu)::ntest_cum
-  logical::verbose_all=.false.
-  integer::action,icellp,igridp
+  integer::icellp,igridp
   logical::ok
-  real(kind=8)::dx,vol
-  real(kind=8)::d,dx_loc
+  real(kind=8)::d
   real(kind=8),allocatable,dimension(:)::dens
   integer,allocatable,dimension(:)::isort
   integer,allocatable,dimension(:)::iswap
@@ -542,11 +540,11 @@ subroutine collect_peak(s)
   type(msg_int4_small_realdp)::dummy_int4_small_realdp
   integer::igridn
   integer::ilevel
-  integer::icpu,next_level,now_level,icelln,idim,igrid,ind,itest,j,k
-  integer::ipart,jpart,ip,i,icellp,icellpm,ipeak
+  integer::icpu,icelln,idim,igrid,ind,itest,j,k
+  integer::i
   integer,dimension(1:s%g%ncpu)::npeak_cpu
-  integer,dimension(1:ndim)::ckey,ckey_nbor
-  integer(kind=8),dimension(0:ndim)::hash_cell,hash_nbor
+  integer,dimension(1:ndim)::ckey_nbor
+  integer(kind=8),dimension(0:ndim)::hash_nbor
   real(kind=8),dimension(1:ndim)::xcen,xnei
   integer,parameter::nSnei=56
   integer,dimension(1:nSnei)::igrid_nbor

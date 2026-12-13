@@ -134,7 +134,7 @@ subroutine input_part_grafic(mdl,r,g,p,npart_tot)
   ! Reading initial conditions from single GRAFIC file
   !----------------------------------------------------
   integer::icpu,ipart,idim
-  integer::i1,i2,i3,i1_min,i1_max,i2_min,i2_max,i3_min,i3_max
+  integer::i1,i2,i3,i3_min,i3_max
   integer::plane_size
   real(kind=8)::dx,xx1,xx2,xx3
   real(kind=8)::dispmax=0.0
@@ -143,8 +143,7 @@ subroutine input_part_grafic(mdl,r,g,p,npart_tot)
   integer(kind=8),dimension(1:g%ncpu+1)::start_ind
   real(kind=4),dimension(:,:),allocatable::init_plane,init_plane_x,init_plane_m
   character(LEN=flen)::filename,filename_x,filename_m
-  character(LEN=5)::nchar
-  logical::ok,error,keep_part,read_pos=.false.,read_mass=.false.
+  logical::ok,keep_part,read_pos=.false.,read_mass=.false.
 
   !-------------------------------------------
   ! Mesh size at levelmin in normalised units
@@ -417,7 +416,7 @@ subroutine input_trac_grafic(mdl,r,g,p,npart_tot)
    ! Reading initial conditions from single GRAFIC file
    !----------------------------------------------------
    integer::icpu,ipart,idim,ipercell,n_per_cell
-   integer::i1,i2,i3,i1_min,i1_max,i2_min,i2_max,i3_min,i3_max
+   integer::i1,i2,i3,i3_min,i3_max
    integer::plane_size
    real(kind=8)::dx,xx1,xx2,xx3
    real(kind=8)::dispmax=0.0
@@ -427,8 +426,7 @@ subroutine input_trac_grafic(mdl,r,g,p,npart_tot)
    real(kind=4),dimension(:,:),allocatable::init_plane,init_plane_x
    real(kind=8),dimension(:),allocatable::tdx,tdy,tdz
    character(LEN=flen)::filename,filename_x
-   character(LEN=5)::nchar
-   logical::ok,error,keep_part,read_pos=.false.
+   logical::ok,keep_part,read_pos=.false.
 
    !-------------------------------------------
    ! Mesh size at levelmin in normalised units
@@ -658,7 +656,7 @@ subroutine input_dust_grafic(mdl,r,g,p,npart_tot)
   ! Reading initial conditions from single GRAFIC file
   !----------------------------------------------------
   integer::icpu,ipart,idim,ipercell,n_per_cell
-  integer::i1,i2,i3,i1_min,i1_max,i2_min,i2_max,i3_min,i3_max
+  integer::i1,i2,i3,i3_min,i3_max
   integer::plane_size
   real(kind=8)::dx,xx1,xx2,xx3
   real(kind=8)::dispmax=0.0
@@ -668,8 +666,7 @@ subroutine input_dust_grafic(mdl,r,g,p,npart_tot)
   real(kind=4),dimension(:,:),allocatable::init_plane,init_plane_x
   real(kind=8),dimension(:),allocatable::tdx,tdy,tdz
   character(LEN=flen)::filename,filename_x
-  character(LEN=5)::nchar
-  logical::ok,error,keep_part,read_pos=.false.
+  logical::ok,keep_part,read_pos=.false.
 
   !-------------------------------------------
   ! Mesh size at levelmin in normalised units

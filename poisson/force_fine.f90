@@ -25,7 +25,6 @@ subroutine m_force_fine(pst,ilevel,icount)
   ! This routine computes the gravitational acceleration,
   ! the maximum density rho_max, and the potential energy
   !----------------------------------------------------------
-  integer::dummy(2)
   real(kind=8)::rhomax,epot
   type(level_count_t)::level_count
 
@@ -480,7 +479,7 @@ subroutine compute_rhomax(r,g,m,ilevel,rhomax)
   !----------------------------------------------------------
   ! This routine computes the potential energy
   !----------------------------------------------------------
-  integer::igrid,ind,idim
+  integer::igrid,ind
 
   ! Compute maximum total mass density
   rhomax=0D0

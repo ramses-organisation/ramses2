@@ -298,7 +298,7 @@ subroutine pack_flush_initflag(mesh,igrid,msg_size,msg_array)
   integer::msg_size
   integer,dimension(1:msg_size),optional::msg_array
 
-  integer::ind,ivar
+  integer::ind
   type(msg_int4)::msg
 
   do ind=1,twotondim
@@ -405,7 +405,6 @@ subroutine user_flag(s,ilevel,nflag)
   ! This routine flag for refinement cells that satisfies
   ! some user-defined physical criteria at the level ilevel.
   ! -------------------------------------------------------------------
-  integer::level_lock
 
   ! Refinement rules for the gravity solver
   if(s%r%poisson)call poisson_flag(s,ilevel)
@@ -591,10 +590,8 @@ subroutine sink_flag(s,p,ilevel)
   ! from sink particles.
   !==================================================================
   real(kind=8),dimension(:,:),allocatable::x_nei
-  integer,dimension(1:ndim)::ckey,ckey_ref,ckey_nbor
-  integer(kind=8),dimension(0:ndim)::hash_cell,hash_nbor
-  integer::i,j,k,ipart,igridn,icelln,ind,idim,i_nei,n_nei,nrad
-  integer,dimension(1:ndim)::ix
+  integer(kind=8),dimension(0:ndim)::hash_nbor
+  integer::i,j,k,ipart,igridn,icelln,idim,i_nei,n_nei,nrad
   real(kind=8)::dx_loc,vol_loc,x,y,z,rrad,rr
   real(kind=8),dimension(1:3)::xcen,xnei
   type(msg_int4)::dummy_int4

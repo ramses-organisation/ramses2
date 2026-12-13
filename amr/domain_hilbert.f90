@@ -35,7 +35,7 @@ contains
     class(domain_t),                       intent(in) :: domain
     integer(kind=8), dimension(1:nhilbert), intent(in) :: key
     logical :: in_rank
-    integer :: isub, myid, ncpu
+    integer :: myid, ncpu
     !
     in_rank=.false.
     myid = domain%myid
@@ -58,7 +58,7 @@ contains
     implicit none
     class(domain_t),                        intent(inout) :: domain
     integer(kind=8), dimension(1:nhilbert), intent(in) :: key
-    integer :: rank, idom, ncpu
+    integer :: rank, ncpu
     !
     ncpu = domain%ncpu
 !    idom = modulo(domain%d2r(idom)-1,ncpu)+1
@@ -100,7 +100,6 @@ contains
     implicit none
     class(domain_t) :: domain
     integer, intent(in) :: myid, ncpu, n
-    integer :: i
     !
     if (domain%ncpu > 0) call destroy_domain(domain)
     domain%myid = myid
@@ -247,7 +246,7 @@ contains
     integer(kind=8), dimension(1:nhilbert), intent(in) :: key
     integer            :: dom
     !
-    integer            :: idom, myid
+    integer            :: myid
     !
     myid = domain%myid
     !

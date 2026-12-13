@@ -211,7 +211,7 @@ subroutine multipole_leaf_cells(r,g,m,ilevel)
   ! For pure particle runs, this is not necessary and the
   ! routine is not even called.
   !-------------------------------------------------------------------
-  integer::igrid,ind,idim,ivar,nstride,icell
+  integer::igrid,ind,idim,nstride
   real(kind=8),dimension(1:ndim)::xx
   real(kind=8)::dx_loc,vol_loc,mmm,dd
   logical::leaf_cell
@@ -329,10 +329,9 @@ subroutine multipole_split_cells(s,ilevel)
   ! For pure particle runs, this is not necessary and the
   ! routine is not even called.
   !-------------------------------------------------------------------
-  integer::ind,idim,ivar,ioct,icell,igrid
+  integer::ind,ivar,ioct,icell,igrid
   real(kind=8)::average
   integer(kind=8),dimension(0:ndim)::hash_key
-  logical::leaf_cell
   type(msg_realdp)::dummy_realdp
 
   associate(r=>s%r,g=>s%g,m=>s%m,mdl=>s%mdl)
@@ -820,7 +819,7 @@ subroutine cic_part(s,p,ilevel,rtype)
   integer::ilevel,rtype
   !
   ! Local variables
-  integer,dimension(1:ndim)::ir,il,ix
+  integer,dimension(1:ndim)::ir,il
   real(kind=8)::dx_loc,vol_loc
   real(kind=8),dimension(1:ndim)::x,dr,dl
   real(kind=8),dimension(1:twotondim)::vol
@@ -950,7 +949,7 @@ subroutine tsc_part(s,p,ilevel,rtype)
   integer::ilevel,rtype
   !
   ! Local variables
-  integer,dimension(1:ndim)::ix,cl,cc,cr
+  integer,dimension(1:ndim)::cl,cc,cr
   real(kind=8)::dx_loc,vol_loc,xl,xc,xr
   real(kind=8),dimension(1:ndim)::x,wl,wr,wc
   real(kind=8),dimension(1:threetondim)::vol
@@ -1084,7 +1083,7 @@ subroutine pcs_part(s,p,ilevel,rtype)
   integer::ilevel,rtype
   !
   ! Local variables
-  integer,dimension(1:ndim)::ix,cll,cl,cr,crr
+  integer,dimension(1:ndim)::cll,cl,cr,crr
   real(kind=8)::dx_loc,vol_loc,xll,xl,xr,xrr
   real(kind=8),dimension(1:ndim)::x,wll,wl,wr,wrr
   real(kind=8),dimension(1:fourtondim)::vol

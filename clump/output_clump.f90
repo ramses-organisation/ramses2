@@ -84,7 +84,7 @@ subroutine output_clump_properties(s,filename)
   !----------------------------------------------------------------
   ! This routine output the clump properties for each processor
   !----------------------------------------------------------------
-  integer::ilun,j,ind,igrid,hid
+  integer::ilun,j,hid
   character(LEN=flen)::fileloc
   integer(kind=8),dimension(s%r%levelmin:s%r%nlevelmax)::nskip
   real(kind=8)::pi,grav,rad,mass,r200c,rmax,concentration,purity
@@ -396,7 +396,7 @@ subroutine output_peak_part(s,p,filename)
   !------------------------------------
   ! Output peak id of particles to file
   !------------------------------------
-  integer::i,idim,ilun,ivar
+  integer::i,ilun
   integer(kind=8),dimension(1:p%nvaralloc+1)::nskip
   integer(kind=8)::offset
   integer,allocatable,dimension(:)::id

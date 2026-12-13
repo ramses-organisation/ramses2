@@ -101,9 +101,9 @@ subroutine input_part_gadget(s,mstar,mgas,mhalo,npart_star,npart_gas,npart_halo)
   ! Read particles positions and velocities from a Ramses
   ! restart file and allocate particle-based arrays.
   !------------------------------------------------------------
-  integer::ipart,i,j,k,idim,nrest,id
+  integer::i,j,k,nrest,id
   integer::npart,nhalo,ngas,nstar,ihalo,igas,istar
-  integer::type_index,kpart
+  integer::kpart
   integer::dummy_int,blck_size,jump_blck,blck_cnt,stat
   integer::head_blck,pos_blck,vel_blck,id_blck,mass_blck,u_blck,metal_blck,age_blck
   integer::head_size,pos_size,vel_size,id_size,mass_size,u_size,metal_size,age_size

@@ -32,8 +32,7 @@ subroutine m_phi_fine_cg(pst,ilevel,icount)
   ! x  : stored in phi
   ! b  : stored in rho
   !=========================================================
-  integer::igrid,ind,iter,itermax
-  integer,dimension(1)::dummy
+  integer::iter,itermax
   real(kind=8)::error,error_ini
   real(kind=8)::r2_old=0,alpha_cg,beta_cg
   real(kind=8)::r2,pAp,rhs_norm
@@ -226,7 +225,6 @@ recursive subroutine r_cmp_residual_cg(pst,input,input_size)
   integer,VALUE::input_size
   type(level_count_t)::input
 
-  integer::ilevel,icount
   integer::rID
 
   if(pst%nLower>0)then
@@ -535,7 +533,6 @@ recursive subroutine r_make_initial_phi(pst,input,input_size)
   integer,VALUE::input_size
   type(level_count_t)::input
 
-  integer::ilevel,icount
   integer::rID
 
   if(pst%nLower>0)then

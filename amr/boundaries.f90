@@ -9,7 +9,7 @@ subroutine get_bound(s,ix,ilevel,ibound)
   integer::ibound,ilevel
 
   logical::in_bound
-  integer::i,idim
+  integer::i
 
   associate(r=>s%r,g=>s%g,m=>s%m,mdl=>s%mdl)
 
@@ -49,7 +49,7 @@ subroutine init_bound_refine(r,g,m,igrid,igrid_ref,ibound)
   integer::igrid_ref
   integer::ibound
   real(kind=8)::scale_nH, scale_T2, scale_l, scale_d, scale_t, scale_v
-  real(kind=8)::scale_np, scale_fp, dx_cgs, dt_cgs
+  real(kind=8)::scale_np, scale_fp
 
   integer,dimension(1:8,1:3)::ref_right=reshape(&
        & (/ 0,1,0,3,0,5,0,7,&
@@ -650,7 +650,7 @@ subroutine init_bound_flag(r,g,m,igrid,igrid_ref,ibound)
        &    3,4,0,0,7,8,0,0,&
        &    5,6,7,8,0,0,0,0/),(/8,3/))
 
-  integer::idim, ind
+  integer::ind
   integer::type, dir, shift
 
   type = r%bound_type(ibound)
@@ -702,7 +702,7 @@ subroutine init_bound_flag2(r,g,m,igrid,igrid_ref,ibound)
        &    3,4,0,0,7,8,0,0,&
        &    5,6,7,8,0,0,0,0/),(/8,3/))
 
-  integer::idim, ind
+  integer::ind
   integer::type, dir, shift
 
   type = r%bound_type(ibound)

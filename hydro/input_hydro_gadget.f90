@@ -46,13 +46,13 @@ subroutine input_hydro_gadget(s,ilevel)
   ! Compute initial conditions from gadget gas particles
   !-----------------------------------------------------
   real(kind=8),dimension(1:ndim)::x,dd,dg
-  integer,dimension(1:ndim)::ig,id,ix
+  integer,dimension(1:ndim)::ig,id
   real(kind=8),dimension(1:twotondim)::vol
   integer,dimension(1:ndim,1:twotondim)::ckey
   integer(kind=8),dimension(0:ndim)::hash_nbor
   integer::igrid,ipart,icell,ind,idim,ivar
-  real(kind=8)::scale_l,scale_t,scale_d,scale_v,scale_nH,scale_T2,scale_m
-  real(kind=8)::dx_loc,vol_loc,ekin
+  real(kind=8)::scale_l,scale_t,scale_d,scale_v,scale_nH,scale_T2
+  real(kind=8)::dx_loc,vol_loc
   type(msg_large_realdp)::dummy_large_realdp
 
   associate(r=>s%r,g=>s%g,m=>s%m,p=>s%gas,mdl=>s%mdl)

@@ -257,19 +257,18 @@ subroutine init_refine_restart(s,ilevel,ncpu_file,levelmin_file,nlevelmax_file,n
   integer(kind=8),dimension(1:nhilbert,0:s%g%ncpu)::bound_key_target
 
   ! Local variables
-  integer::icpu,ilun
+  integer::icpu
 #ifdef _CUDA
   integer::nout
   character(LEN=64)::what
 #endif
   integer::nbyte=storage_size(1.0_dp)/8
   integer(kind=8)::iskip_amr,iskip_hydro,iskip_grav,iskip_rt,iskip_cr
-  integer::i,ind,istart,iend,noct_tmp,i1,j1,k1
+  integer::i,ind,istart,iend
   integer::igrid,igrid_start,ileft,iright
   integer(kind=8)::nleft,nright
-  character(LEN=flen)::file_params,file_amr,file_hydro,file_grav,file_rt,file_cr
+  character(LEN=flen)::file_amr,file_hydro,file_grav,file_rt,file_cr
   character(LEN=5)::nchar,ncharcpu
-  logical::clean
 
   integer(kind=8),dimension(1:ncpu_file)::noct_cum
   integer(kind=8)::nblock
