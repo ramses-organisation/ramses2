@@ -524,7 +524,12 @@ subroutine input_params(mdl,r,g,filename,nfile_file,ncpu_file,levelmin_file,nlev
   ! Read various constants
   read(ilun)g%const,g%mass_tot_0,g%rho_tot
   read(ilun)g%omega_m,g%omega_l,g%omega_k,g%omega_b,g%h0,g%aexp_ini,g%boxlen_ini
-  g%omega_k=1-g%omega_m-g%omega_l-omegaR_h2/(g%h0/100.d0)**2
+  ! Radiation in the expansion of cosmological runs only, as in init_cosmo
+  if(r%cosmo)then
+     g%omega_k=1-g%omega_m-g%omega_l-omegaR_h2/(g%h0/100.d0)**2
+  else
+     g%omega_k=1-g%omega_m-g%omega_l
+  endif
   read(ilun)g%aexp,g%texp,g%hexp
   read(ilun)g%aexp_old,g%epot_tot_int,g%epot_tot_old
   read(ilun)mass_sph_file
