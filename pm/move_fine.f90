@@ -860,9 +860,11 @@ subroutine unpack_fetch_kick(mesh,igrid,msg_size,msg_array,hash_key)
 #ifdef GRAV
   integer::ind
   type(msg_four_realdp)::msg
+#endif
 
   mesh%grid(igrid)%lev=hash_key(0)
   mesh%grid(igrid)%ckey(1:ndim)=hash_key(1:ndim)
+#ifdef GRAV
   msg=transfer(msg_array,msg)
 
   do ind=1,twotondim
