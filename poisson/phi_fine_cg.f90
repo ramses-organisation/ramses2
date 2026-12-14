@@ -30,12 +30,14 @@ subroutine m_phi_fine_cg(pst,ilevel,icount)
   ! p  : stored in f(2)
   ! A p: stored in f(3)
   ! x  : stored in phi
-  ! b  : stored in rho
+  ! b  : BC-modified RHS from rho and coarse phi (as in MG)
+  ! A  : zero-BC operator (as in MG)
   !=========================================================
-  integer::iter,itermax
-  real(kind=8)::error,error_ini
+  integer,parameter::MAXITER=10000
+  integer::iter
+  real(kind=8)::err
   real(kind=8)::r2_old=0,alpha_cg,beta_cg
-  real(kind=8)::r2,pAp,rhs_norm
+  real(kind=8)::r2,pAp,rhs_norm2,dx2
   type(level_count_t)::level_count
   type(recurrence_t)::recurrence
 
@@ -43,8 +45,7 @@ subroutine m_phi_fine_cg(pst,ilevel,icount)
 
   if(r%gravity_type>0)return
   if(m%noct_tot(ilevel)==0)return
-  if(r%verbose)write(*,111)ilevel
-111 format('   Entering phi_fine_cg for level ',I2)
+  if(r%verbose) print '(A,I2)','Entering CG at level ',ilevel
 
   !===============================
   ! Compute initial phi
@@ -53,31 +54,37 @@ subroutine m_phi_fine_cg(pst,ilevel,icount)
   level_count%icount=icount
   call r_make_initial_phi(pst,level_count,storage_size(level_count)/32)
 
-  !===============================
-  ! Compute right-hand side norm
-  !===============================
-  call r_cmp_rhs_norm(pst,ilevel,1,rhs_norm,storage_size(rhs_norm)/32)
-  rhs_norm=DSQRT(rhs_norm/dble(twotondim*m%noct_tot(ilevel)))
-
   !==============================================
   ! Compute r = b - Ax and store it into f(i,1)
   ! Also set p = r and store it into f(i,2)
+  ! Also compute the norm of the BC-modified RHS
   !==============================================
-  call r_cmp_residual_cg(pst,level_count,storage_size(level_count)/32)
+  call r_cmp_residual_cg(pst,level_count,storage_size(level_count)/32,rhs_norm2,storage_size(rhs_norm2)/32)
+  if(r%verbose) print '(A,1pE10.3)','RHS norm2=',rhs_norm2
+
+  ! Same floor as in MG, converted to CG units (b_CG = dx2/6 * b_MG)
+  dx2=(r%boxlen/2.0d0**ilevel)**2
+  rhs_norm2=rhs_norm2+1d-20*g%rho_tot**2*dx2/36.0d0
 
   !====================================
   ! Main iteration loop
   !====================================
-  iter=0; itermax=10000
-  error=1.0D0; error_ini=1.0D0
-  do while(error>r%epsilon*error_ini.and.iter<itermax)
-
-     iter=iter+1
+  iter=0
+  do
 
      !====================================
      ! Compute residual norm
      !====================================
      call r_cmp_r2_cg(pst,ilevel,1,r2,storage_size(r2)/32)
+     err=sqrt(r2/rhs_norm2)
+
+     ! Verbosity
+     if(r%verbose.and.iter>0) print '(A,I0,A,1pE10.3)','   ==> Step ',iter,' Error=',err
+
+     ! Converged?
+     if(err<r%epsilon .or. iter>=MAXITER) exit
+
+     iter=iter+1
 
      !====================================
      ! Compute beta factor
@@ -118,22 +125,11 @@ subroutine m_phi_fine_cg(pst,ilevel,icount)
      recurrence%cg=alpha_cg
      call r_recurrence_x_and_r(pst,recurrence,storage_size(recurrence)/32)
 
-     !====================================
-     ! Compute error
-     !====================================
-     error=DSQRT(r2/dble(twotondim*m%noct_tot(ilevel)))
-     if(iter==1)error_ini=error
-     if(r%verbose)write(*,112)iter,error/rhs_norm,error/error_ini
-112  format('   ==> Step=',i5,' Error=',2(1pe10.3,1x))
-
   end do
   ! End main iteration loop
 
-  write(*,115)ilevel,iter,error/rhs_norm,error/error_ini
-115 format('   ==> Level=',i5,' Step=',i5,' Error=',2(1pe10.3,1x))
-  if(iter>=itermax)then
-     write(*,*)'Poisson failed to converge...'
-  end if
+  print '(A,I0,A,I0,A,1pE10.3)','   ==> Level ',ilevel,' Step ',iter,' Error=',err
+  if(iter>=MAXITER) print *,'WARN: Fine CG Poisson failed to converge...'
 
   end associate
 
@@ -215,7 +211,7 @@ end subroutine r_recurrence_x_and_r
 !###########################################################
 !###########################################################
 !###########################################################
-recursive subroutine r_cmp_residual_cg(pst,input,input_size)
+recursive subroutine r_cmp_residual_cg(pst,input,input_size,rhs_norm2,output_size)
   use mdl_module
   use ramses_commons, only: pst_t
   use mdl_parameters
@@ -223,21 +219,24 @@ recursive subroutine r_cmp_residual_cg(pst,input,input_size)
   implicit none
   type(pst_t)::pst
   integer,VALUE::input_size
+  integer::output_size
   type(level_count_t)::input
+  real(kind=8)::rhs_norm2,next_rhs_norm2
 
   integer::rID
 
   if(pst%nLower>0)then
-     rID = mdl_send_request(pst%s%mdl,MDL_CMP_RESIDUAL_CG,pst%iUpper+1,input_size,0,input)
-     call r_cmp_residual_cg(pst%pLower,input,input_size)
-     call mdl_get_reply(pst%s%mdl,rID,0)
+     rID = mdl_send_request(pst%s%mdl,MDL_CMP_RESIDUAL_CG,pst%iUpper+1,input_size,output_size,input)
+     call r_cmp_residual_cg(pst%pLower,input,input_size,rhs_norm2,output_size)
+     call mdl_get_reply(pst%s%mdl,rID,output_size,next_rhs_norm2)
+     rhs_norm2=rhs_norm2+next_rhs_norm2
   else
-     call cmp_residual_cg(pst%s,input%ilevel,input%icount)
+     call cmp_residual_cg(pst%s,input%ilevel,input%icount,rhs_norm2)
   endif
 
 end subroutine r_cmp_residual_cg
 
-subroutine cmp_residual_cg(s,ilevel,icount)
+subroutine cmp_residual_cg(s,ilevel,icount,rhs_norm2)
   use mdl_module
   use amr_parameters, only: ndim, twondim, twotondim, threetondim, nvector
   use ramses_commons, only: ramses_t
@@ -248,18 +247,24 @@ subroutine cmp_residual_cg(s,ilevel,icount)
   implicit none
   type(ramses_t)::s
   integer::ilevel,icount
+  real(kind=8)::rhs_norm2
   !------------------------------------------------------------------
   ! This routine computes the residual for the Conjugate Gradient
   ! Poisson solver. The residual is stored in f(i,1) and f(i,2).
+  ! As in MG, the coarse boundary values are imposed on the cell faces
+  ! and moved into the BC-modified RHS b, so that r = b - A x with A
+  ! the zero-BC operator used in cmp_Ap_cg. The norm of b is returned
+  ! in rhs_norm2.
   !------------------------------------------------------------------
   integer::inbor,igrid,idim,ind,igridn
-  integer::id1,id2,ig1,ig2
+  integer::id,ig
   integer,dimension(1:8,1:8)::ccc
-  real(kind=8)::dx2,fourpi,oneoversix,fact,residu
+  real(kind=8)::dx2,fourpi,oneoversix,fact,residu,bc_rhs,phi_b
   real(kind=8)::aa,bb,cc,dd,tfrac
   real(kind=8),dimension(1:8)::bbb
   integer,dimension(1:3,1:2,1:8)::iii,jjj
   real(kind=8),dimension(1:twotondim,0:twondim)::phi_nbor
+  logical,dimension(0:twondim)::bc_nbor
   integer(kind=8),dimension(0:ndim)::hash_nbor
   integer,dimension(1:threetondim)::ind_nbor
   integer,dimension(1:threetondim)::igrid_nbor
@@ -317,6 +322,8 @@ subroutine cmp_residual_cg(s,ilevel,icount)
 
   hash_nbor(0)=ilevel
 
+  rhs_norm2=0.0d0
+
   ! Loop over grids
   do igrid=m%head(ilevel),m%tail(ilevel)
 
@@ -324,6 +331,7 @@ subroutine cmp_residual_cg(s,ilevel,icount)
      do ind=1,twotondim
         phi_nbor(ind,0)=m%phi(ind,igrid)
      end do
+     bc_nbor(0)=.false.
 
      ! Get neighboring octs potential
      do inbor=1,twondim
@@ -347,6 +355,7 @@ subroutine cmp_residual_cg(s,ilevel,icount)
            do ind=1,twotondim
               phi_nbor(ind,inbor)=m%phi(ind,igridn)
            end do
+           bc_nbor(inbor)=.false.
 
         ! Otherwise interpolate from coarser level
         else
@@ -356,6 +365,7 @@ subroutine cmp_residual_cg(s,ilevel,icount)
            do ind=1,threetondim
               call unlock_cache(m,igrid_nbor(ind))
            end do
+           bc_nbor(inbor)=.true.
         endif
 
      end do
@@ -364,14 +374,26 @@ subroutine cmp_residual_cg(s,ilevel,icount)
      ! Loop over cells
      do ind=1,twotondim
 
-        ! Compute residual using 6 neighbors potential
+        ! BC-modified RHS: source term plus boundary values
+        bc_rhs=fact*(m%rho(ind,igrid)-g%rho_tot)
+
+        ! Zero-BC operator applied to the current potential
         residu=m%phi(ind,igrid)
         do idim=1,ndim
-           id1=jjj(idim,1,ind); ig1=iii(idim,1,ind)
-           id2=jjj(idim,2,ind); ig2=iii(idim,2,ind)
-           residu=residu-oneoversix*(phi_nbor(id1,ig1)+phi_nbor(id2,ig2))
+           do inbor=1,2
+              id=jjj(idim,inbor,ind); ig=iii(idim,inbor,ind)
+              if(bc_nbor(ig))then
+                 ! Boundary value on the face, ghost value is -phi
+                 phi_b=0.5d0*(phi_nbor(id,ig)+m%phi(ind,igrid))
+                 bc_rhs=bc_rhs-2.0d0*oneoversix*phi_b
+                 residu=residu+oneoversix*m%phi(ind,igrid)
+              else
+                 residu=residu-oneoversix*phi_nbor(id,ig)
+              endif
+           end do
         end do
-        residu=residu+fact*(m%rho(ind,igrid)-g%rho_tot)
+        residu=residu+bc_rhs
+        rhs_norm2=rhs_norm2+bc_rhs**2
 
         ! Store results in f(ind,1)
         m%f(ind,1,igrid)=residu
@@ -485,9 +507,12 @@ subroutine cmp_Ap_cg(s,ilevel)
            do ind=1,twotondim
               phi_nbor(ind,inbor)=m%f(ind,2,igridn)
            end do
+
+        ! Otherwise zero on the face (as in MG): ghost value is minus the adjacent cell
         else
+           idim=(inbor+1)/2
            do ind=1,twotondim
-              phi_nbor(ind,inbor)=0.0
+              phi_nbor(ind,inbor)=-phi_nbor(jjj(idim,1,ind),0)
            end do
         endif
 
@@ -781,50 +806,6 @@ subroutine unpack_fetch_cg(mesh,igrid,msg_size,msg_array,hash_key)
 #endif
 
 end subroutine unpack_fetch_cg
-! ########################################################################
-! ########################################################################
-! ########################################################################
-! ########################################################################
-recursive subroutine r_cmp_rhs_norm(pst,ilevel,input_size,rhs_norm,output_size)
-  use mdl_module
-  use amr_parameters, only: twotondim,twondim
-  use ramses_commons, only: pst_t
-  use mdl_parameters
-  implicit none
-  type(pst_t)::pst
-  integer,VALUE::input_size
-  integer::output_size
-  ! ------------------------------------------------------------------------
-  ! Compute norm of residual
-  ! ------------------------------------------------------------------------
-  integer::ind,igrid,ilevel
-  real(kind=8)::rhs_norm,next_rhs_norm
-  real(kind=8)::dx2,fourpi,oneoversix,fact,fact2
-
-  integer::rID
-
-  if(pst%nLower>0)then
-     rID = mdl_send_request(pst%s%mdl,MDL_CMP_RHS_NORM,pst%iUpper+1,input_size,output_size,ilevel)
-     call r_cmp_rhs_norm(pst%pLower,ilevel,input_size,rhs_norm,output_size)
-     call mdl_get_reply(pst%s%mdl,rID,output_size,next_rhs_norm)
-     rhs_norm=rhs_norm+next_rhs_norm
-  else
-     ! Set constants
-     dx2=(pst%s%r%boxlen/2.0d0**ilevel)**2
-     fourpi=4.D0*ACOS(-1.0D0)
-     if(pst%s%r%cosmo)fourpi=1.5D0*pst%s%g%omega_m*pst%s%g%aexp
-     oneoversix=1.0D0/dble(twondim)
-     fact=oneoversix*fourpi*dx2
-     fact2=fact*fact
-     rhs_norm=0.d0
-     do igrid=pst%s%m%head(ilevel),pst%s%m%tail(ilevel)
-        do ind=1,twotondim
-           rhs_norm=rhs_norm+fact2*(pst%s%m%rho(ind,igrid)-pst%s%g%rho_tot)**2
-        end do
-     end do
-  endif
-
-end subroutine r_cmp_rhs_norm
 ! ########################################################################
 ! ########################################################################
 ! ########################################################################

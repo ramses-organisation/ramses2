@@ -127,7 +127,7 @@ function worker_init(mdl) result(pst)
   use force_fine_module, only: r_force_analytic,r_compute_epot,r_compute_rhomax,r_gradient_phi
   use rho_fine_module, only: r_multipole_leaf_cells,r_multipole_split_cells,r_broadcast_multipole,r_collect_multipole,&
                             r_cic_multipole,r_cic_part,r_reset_rho
-  use phi_fine_cg_module, only: r_cmp_Ap_cg,r_cmp_pAp_cg,r_cmp_r2_cg,r_cmp_residual_cg,r_cmp_rhs_norm,&
+  use phi_fine_cg_module, only: r_cmp_Ap_cg,r_cmp_pAp_cg,r_cmp_r2_cg,r_cmp_residual_cg,&
                                 r_make_initial_phi,r_recurrence_on_p,r_recurrence_x_and_r
   use multigrid_fine_commons, only: r_init_mg,r_build_mg,r_cleanup_mg,r_noct_used_mg_max,r_make_mask,r_make_bc_rhs,&
                                 r_cmp_rhs_norm2
@@ -303,10 +303,9 @@ function worker_init(mdl) result(pst)
   call mdl_add_service(pst%s%mdl,MDL_RECURRENCE_ON_P,        pst,C_FUNLOC(r_recurrence_on_p),0,0,"recurrence_on_p")
   call mdl_add_service(pst%s%mdl,MDL_RECURRENCE_X_AND_R,     pst,C_FUNLOC(r_recurrence_x_and_r),0,0,"recurrence_x_and_r")
   call mdl_add_service(pst%s%mdl,MDL_CMP_AP_CG,              pst,C_FUNLOC(r_cmp_Ap_cg),1,0,"cmp_Ap_cg")
-  call mdl_add_service(pst%s%mdl,MDL_CMP_RESIDUAL_CG,        pst,C_FUNLOC(r_cmp_residual_cg),0,0,"cmp_residual_cg")
+  call mdl_add_service(pst%s%mdl,MDL_CMP_RESIDUAL_CG,        pst,C_FUNLOC(r_cmp_residual_cg),0,2,"cmp_residual_cg")
   call mdl_add_service(pst%s%mdl,MDL_CMP_R2_CG,              pst,C_FUNLOC(r_cmp_r2_cg),0,2,"cmp_r2_cg")
   call mdl_add_service(pst%s%mdl,MDL_CMP_PAP_CG,             pst,C_FUNLOC(r_cmp_pAp_cg),0,2,"cmp_pAp_cg")
-  call mdl_add_service(pst%s%mdl,MDL_CMP_RHS_NORM,           pst,C_FUNLOC(r_cmp_rhs_norm),0,2,"cmp_rhs_norm")
   call mdl_add_service(pst%s%mdl,MDL_INIT_MG,                pst,C_FUNLOC(r_init_mg),1,0,"init_mg")
   call mdl_add_service(pst%s%mdl,MDL_BUILD_MG,               pst,C_FUNLOC(r_build_mg),1,0,"build_mg")
   call mdl_add_service(pst%s%mdl,MDL_CLEANUP_MG,             pst,C_FUNLOC(r_cleanup_mg),1,0,"cleanup_mg")

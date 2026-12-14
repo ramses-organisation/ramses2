@@ -100,7 +100,6 @@ module mdl_parameters
      enumerator::MDL_RECURRENCE_X_AND_R
      enumerator::MDL_CMP_RESIDUAL_CG
      enumerator::MDL_CMP_AP_CG
-     enumerator::MDL_CMP_RHS_NORM
      enumerator::MDL_CMP_R2_CG
      enumerator::MDL_CMP_PAP_CG
      enumerator::MDL_INIT_MG
