@@ -392,7 +392,10 @@ subroutine interpol_faces(B1,u,v,w,interpol_type)
   ! interpol_mag_type=1: linear interpolation with MinMod slope
   ! interpol_mag_type=2: linear interpolation with Monotonized Central slope
   ! interpol_mag_type=3: linear interpolation without limiters
-  integer::i,j,k,imax,jmax,kmax
+  integer::j,k,imax,jmax,kmax
+#if NDIM>1
+  integer::i
+#endif
   real(kind=8),dimension(0:4)::b
   real(kind=8),dimension(1:2)::s
 
@@ -544,7 +547,10 @@ subroutine copy_from_refined_faces(B3,refined,u,v,w)
   real(kind=8),dimension(0:1,0:1,-1:1)::w
 
   ! TVD interpolation from coarse faces
-  integer::i,j,k,ind,imax,jmax,kmax
+  integer::j,k,ind,imax,jmax,kmax
+#if NDIM>1
+  integer::i
+#endif
 
   imax=1; jmax=0; kmax=0
 #if NDIM>1
@@ -629,7 +635,13 @@ subroutine cmp_central_faces(u,v,w)
   real(kind=8),dimension(0:1,-1:1,0:1)::v
   real(kind=8),dimension(0:1,0:1,-1:1)::w
 
-  integer::i,j,k,ii,jj,kk,imax,jmax,kmax
+  integer::j,k,imax,jmax,kmax
+#if NDIM>1
+  integer::i,ii,jj
+#endif
+#if NDIM>2
+  integer::kk
+#endif
   real(kind=8)::UXX,VYY,WZZ,UXYZ,VXYZ,WXYZ
 
   imax=1; jmax=0; kmax=0

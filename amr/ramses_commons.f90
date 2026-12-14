@@ -66,7 +66,7 @@ subroutine open_file(s,filename,nskip,ilun)
   character(LEN=flen)::fileloc
   character(LEN=5)::nchar
   integer,dimension(1:s%r%nfile+1)::istart
-  integer::i,ifile,ncpufile,nremain,ilevel,ierr
+  integer::i,ifile,icpu_last,ncpufile,nremain,ilevel,ierr
   integer(kind=8)::iskip=0
   integer(kind=8),dimension(s%r%levelmin:s%r%nlevelmax)::noct
   logical::file_exist
@@ -85,15 +85,17 @@ subroutine open_file(s,filename,nskip,ilun)
   end do
 
   ifile=1
+  icpu_last=g%ncpu
   do i=1,r%nfile
      if(g%myid.GE.istart(i).AND.g%myid.LT.istart(i+1))then
         ifile=i
+        icpu_last=istart(i+1)-1
         exit
      end if
   end do
 
 #ifndef WITHOUTMPI
-  if(g%myid.EQ.istart(ifile+1)-1)then
+  if(g%myid.EQ.icpu_last)then
      noct=m%noct(s%r%levelmin:s%r%nlevelmax)
      if(g%myid.GT.istart(ifile))then
      call MPI_ISEND(noct,r%nlevelmax-r%levelmin+1,MPI_INTEGER8,g%myid-2,tag1,MPI_COMM_WORLD,reqsend,info)
@@ -227,7 +229,7 @@ subroutine close_file(s,filename,nskip,ilun)
 #endif
   integer,dimension(1:s%r%nfile+1)::istart
   integer::ncpufile,nremain
-  integer::i,ifile,ilevel
+  integer::i,ifile,icpu_last,ilevel
   integer(kind=8)::iskip
 
   associate(r=>s%r,g=>s%g,m=>s%m,mdl=>s%mdl)
@@ -244,16 +246,18 @@ subroutine close_file(s,filename,nskip,ilun)
   end do
 
   ifile=1
+  icpu_last=g%ncpu
   do i=1,r%nfile
      if(g%myid.GE.istart(i).AND.g%myid.LT.istart(i+1))then
         ifile=i
+        icpu_last=istart(i+1)-1
         exit
      end if
   end do
 
   close(ilun)
 
-  if(g%myid.LT.istart(ifile+1)-1)then
+  if(g%myid.LT.icpu_last)then
 
      do ilevel=r%levelmin,r%nlevelmax
         iskip=nskip(ilevel)
@@ -301,7 +305,7 @@ subroutine open_part_file(s,p,filename,nskip,ilun)
   character(LEN=flen)::fileloc
   character(LEN=5)::nchar
   integer,dimension(1:s%r%nfile+1)::istart
-  integer::i,idim,ivar,ifile,ncpufile,nremain,ierr
+  integer::i,idim,ivar,ifile,icpu_last,ncpufile,nremain,ierr
   integer(kind=8)::npart
   logical::file_exist
 
@@ -319,15 +323,17 @@ subroutine open_part_file(s,p,filename,nskip,ilun)
   end do
 
   ifile=1
+  icpu_last=g%ncpu
   do i=1,r%nfile
      if(g%myid.GE.istart(i).AND.g%myid.LT.istart(i+1))then
         ifile=i
+        icpu_last=istart(i+1)-1
         exit
      end if
   end do
 
 #ifndef WITHOUTMPI
-  if(g%myid.EQ.istart(ifile+1)-1)then
+  if(g%myid.EQ.icpu_last)then
      npart=p%npart
      if(g%myid.GT.istart(ifile))then
      call MPI_ISEND(npart,1,MPI_INTEGER8,g%myid-2,tag1,MPI_COMM_WORLD,reqsend,info)
@@ -493,7 +499,7 @@ subroutine close_part_file(s,p,filename,nskip,ilun)
 #endif
   integer,dimension(1:s%r%nfile+1)::istart
   integer::ncpufile,nremain
-  integer::i,ivar,idim,ifile
+  integer::i,ivar,idim,ifile,icpu_last
 
   associate(r=>s%r,g=>s%g)
 
@@ -509,16 +515,18 @@ subroutine close_part_file(s,p,filename,nskip,ilun)
   end do
 
   ifile=1
+  icpu_last=g%ncpu
   do i=1,r%nfile
      if(g%myid.GE.istart(i).AND.g%myid.LT.istart(i+1))then
         ifile=i
+        icpu_last=istart(i+1)-1
         exit
      end if
   end do
 
   close(ilun)
 
-  if(g%myid.LT.istart(ifile+1)-1)then
+  if(g%myid.LT.icpu_last)then
 
      ! Positions
      do ivar=1,ndim
@@ -642,7 +650,7 @@ subroutine hilbert_index_records(s,nitem,hrec,ishift)
   integer::info
 #endif
   integer,dimension(1:s%r%nfile+1)::istart
-  integer::i,ifile,ilevel,ncpufile,nremain,nlev,ipass
+  integer::i,ifile,icpu_last,ilevel,ncpufile,nremain,nlev,ipass
   integer(kind=8)::nrec,ioff,ic,ifirst,ilast,nprev,nbefore
   integer(kind=8),dimension(s%r%levelmin:s%r%nlevelmax,1:s%g%ncpu)::nitem_all
 
@@ -669,9 +677,11 @@ subroutine hilbert_index_records(s,nitem,hrec,ishift)
      endif
   end do
   ifile=1
+  icpu_last=g%ncpu
   do i=1,r%nfile
      if(g%myid.GE.istart(i).AND.g%myid.LT.istart(i+1))then
         ifile=i
+        icpu_last=istart(i+1)-1
         exit
      end if
   end do
@@ -700,7 +710,7 @@ subroutine hilbert_index_records(s,nitem,hrec,ishift)
      nbefore=0
      do ilevel=r%levelmin,r%nlevelmax
         ishift(ilevel)=nbefore+sum(nitem_all(ilevel,istart(ifile):g%myid-1))-nprev
-        nbefore=nbefore+sum(nitem_all(ilevel,istart(ifile):istart(ifile+1)-1))
+        nbefore=nbefore+sum(nitem_all(ilevel,istart(ifile):icpu_last))
      end do
   endif
 

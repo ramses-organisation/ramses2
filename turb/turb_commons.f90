@@ -220,9 +220,16 @@ subroutine find_conj_pair(i,j,k,ii,jj,kk)
   !=====================================================================================
   subroutine find_unitk(i,j,k,limit,unitk)
     implicit none
-    integer, intent(in)        :: i,j,k,limit
-    integer                    :: ii,jj,kk
+    integer, intent(in) :: i,j,k,limit
     real (kind=8), intent(out) :: unitk(1:NDIM)
+
+    integer :: ii
+#if NDIM>1
+    integer :: jj
+#endif
+#if NDIM>2
+    integer :: kk
+#endif
 
     ii = i
     if (i > limit) ii = i - TURB_GS

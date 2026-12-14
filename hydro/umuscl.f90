@@ -1956,12 +1956,13 @@ subroutine uslope(q,dq, &
   integer::idim, di, dj, dk
   integer::ilo, ihi, jlo, jhi, klo, khi
   real(kind=8)::dsgn, dlim, dcen, dlft, drgt, slop
-  real(kind=8)::vmin,vmax
 #if NDIM==2
+  real(kind=8)::vmin,vmax
   real(kind=8)::dfll,dflm,dflr,dfml,dfmm,dfmr,dfrl,dfrm,dfrr
   real(kind=8)::dfx,dfy,dff
 #endif
 #if NDIM==3
+  real(kind=8)::vmin,vmax
   real(kind=8)::dflll,dflml,dflrl,dfmll,dfmml,dfmrl,dfrll,dfrml,dfrrl
   real(kind=8)::dfllm,dflmm,dflrm,dfmlm,dfmmm,dfmrm,dfrlm,dfrmm,dfrrm
   real(kind=8)::dfllr,dflmr,dflrr,dfmlr,dfmmr,dfmrr,dfrlr,dfrmr,dfrrr

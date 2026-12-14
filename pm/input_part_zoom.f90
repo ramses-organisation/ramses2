@@ -83,6 +83,7 @@ subroutine input_part_zoom(mdl,r,g,p,m)
   !----------------------------------------------------
   ! Reading initial conditions from single GRAFIC file
   !----------------------------------------------------
+#if NDIM>2
   integer::ipart,idim,igrid,ilevel,ind
   integer::i1,i2,i3,i1_min,i1_max,i2_min,i2_max,i3_min,i3_max
   real(kind=8)::dx,xx1,xx2,xx3
@@ -94,8 +95,6 @@ subroutine input_part_zoom(mdl,r,g,p,m)
   real(kind=4),dimension(:,:),allocatable::init_plane
   character(LEN=flen)::filename,filename_x,filename_m
   logical::ok,error,read_pos=.false.,read_mass=.false.
-
-#if NDIM>2
 
   p%npart=0
   id_offset=0

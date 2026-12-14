@@ -92,6 +92,7 @@ subroutine tree_formation(r,g,m,p,c)
   ! Spawn tree particles from clumps using various formation criteria.
   ! We use the RAMSES clump finder PHEW for the clumps detection.
   !-------------------------------------------------------------------
+#if NDIM>2
 #ifndef WITHOUTMPI
   integer::info
   integer,dimension(1:g%ncpu)::nsite_cpu_tot,ntree_cpu_tot
@@ -102,7 +103,6 @@ subroutine tree_formation(r,g,m,p,c)
   real(kind=8)::purity
   logical::ok
 
-#if NDIM>2
   !---------------------------
   ! Count tree formation sites
   !---------------------------

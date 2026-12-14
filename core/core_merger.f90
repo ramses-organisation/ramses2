@@ -292,6 +292,8 @@ contains
     integer,intent(in)::nsearch,nnei,ilevel
     integer,dimension(1:ndim,1:nnei)::ckey
     real(kind=8),dimension(1:nnei)::vol
+
+#if NDIM==3
     integer::idim,idx,ii,jj,kk
     integer,dimension(1:ndim)::center,key
     logical::valid
@@ -306,7 +308,6 @@ contains
        center(idim)=int(x(idim))
     end do
 
-#if NDIM==3
     do kk=-nsearch,nsearch
        do jj=-nsearch,nsearch
           do ii=-nsearch,nsearch
@@ -333,9 +334,11 @@ contains
           end do
        end do
     end do
-#endif
 
     end associate
+
+#endif
+
   end subroutine core_enlarged_stencil
 
   !==============================================================================

@@ -17,7 +17,7 @@ subroutine gravana(r,g,x,f,dx,ncell)
   ! x(i,1:ndim) are cell center position in [0,boxlen] (user units).
   ! f(i,1:ndim) is the gravitational acceleration in user units.
   !================================================================
-  integer::idim,i
+  integer::i
   real(kind=8)::gmass,emass,xmass,ymass,zmass,rr,rx,ry,rz
 
   ! Point mass

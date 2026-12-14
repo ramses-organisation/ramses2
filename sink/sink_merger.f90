@@ -412,7 +412,10 @@ contains
     type(part_t)::p
     integer::n_pairs
 
-    integer::i, ipart
+    integer::i
+#if NDIM==3
+    integer::ipart
+#endif
 #ifndef WITHOUTMPI
     integer::ierr
 #endif
@@ -593,7 +596,10 @@ contains
     type(part_t)::p
     integer::n_total
 
-    integer::i, j, myrank, idim
+    integer::i, myrank, idim
+#if NDIM==3
+    integer::j
+#endif
     integer::id_keep, id_delete
     real(kind=8)::m1, m2, total_mass, tpnew
     real(kind=8),dimension(1:3)::com_position, com_velocity, rel, jnew
