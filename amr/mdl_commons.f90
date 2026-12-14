@@ -99,6 +99,10 @@ module mdl_parameters
      enumerator::MDL_RECURRENCE_ON_P
      enumerator::MDL_RECURRENCE_X_AND_R
      enumerator::MDL_CMP_RESIDUAL_CG
+     enumerator::MDL_BUILD_CG_GRAPH
+     enumerator::MDL_DESTROY_CG_GRAPH
+     enumerator::MDL_STEP_CG_GRAPH_A
+     enumerator::MDL_STEP_CG_GRAPH_B
      enumerator::MDL_CMP_AP_CG
      enumerator::MDL_CMP_RHS_NORM
      enumerator::MDL_CMP_R2_CG

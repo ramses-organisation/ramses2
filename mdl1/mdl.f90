@@ -321,6 +321,9 @@ contains
 #ifndef WITHOUTMPI
     include 'mpif.h'
     integer::info
+#if defined(_OPENMP) && defined(GRAV) && NDIM == 3 && !defined(_CUDA) && !defined(_METAL)
+    integer::thread_support
+#endif
 #endif
 #ifdef _CUDA
     integer::node_rank
@@ -330,7 +333,11 @@ contains
 #endif
 #endif
 #ifndef WITHOUTMPI
+#if defined(_OPENMP) && defined(GRAV) && NDIM == 3 && !defined(_CUDA) && !defined(_METAL)
+    call MPI_INIT_THREAD(MPI_THREAD_FUNNELED,thread_support,info)
+#else
     call MPI_INIT(info)
+#endif
     call MPI_COMM_RANK(MPI_COMM_WORLD,mdl%myid,info)
     call MPI_COMM_SIZE(MPI_COMM_WORLD,mdl%ncpu,info)
     mdl%myid=mdl%myid+1 ! Careful with this...

@@ -16,6 +16,11 @@ Two different Poisson solvers are available in RAMSES: conjugate gradient (CG) a
 | `mg_safe_mode_reset` | `integer` | 0  | Number of solves a level stays in Multigrid safe mode once it has switched to it, counting the solve that triggered the switch (`0` = never reset, `1` = only that solve). The state is saved in the restart files. |
 | `ngridmax_mg`       | `integer` | 0  | Maximum number of octs per MPI rank for the multigrid solver. 0 means `ngridmax`/7. |
 | `cg_levelmin`       | `integer`  | 999 | Minimum level from which the Conjugate Gradient solver is used in place of the Multigrid solver. |
+| `cg_graph_ip`       | `logical`  | .false. | Use preconditioned CG on refined CG levels in a periodic 3D CPU run with double-precision fields. |
+
+With `cg_graph_ip=.true.`, the solver builds the six face-neighbour connections once per solve, exchanges updated values at each stencil application and releases the graph on return. Missing fine-level neighbours have zero correction. The coarse-level potential enters through the usual residual. The preconditioner gives the central residual a weight of 13/12 and each available face neighbour a weight of 1/6, following [Han et al., section 2.3](https://arxiv.org/html/2411.14631v1#S2.SS3).
+
+Before accepting the potential the solver recomputes \(r=b-A\phi\) with the original AMR operator and checks \(\lVert r\rVert_2\leq\epsilon\lVert r_0\rVert_2\), where \(r_0\) is the residual of the initial potential. The coarse level still uses MG. Graph setup and storage add a cost when few iterations are needed.
 
 ## Particle mass deposition and force interpolation
 

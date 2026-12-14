@@ -104,6 +104,7 @@ module amr_commons
      integer :: gravity_type=0     ! Type of force computation
      integer :: cic_levelmax=0     ! Maximum level for CIC dark matter interpolation
      integer :: cg_levelmin=999    ! Min level for CG solver
+     logical :: cg_graph_ip=.false.
      logical :: fast_solver = .false. ! Fast solver with MPI pre-fetch (memory intensive)
      integer :: part_mass_deposition_scheme=1     ! part mass deposition schemes (CIC 1, TSC 2, PCS 3)
      integer :: part_dep_algo=2                   ! part GPU CIC deposition algorithm

@@ -375,7 +375,7 @@ MODOBJ +=  multigrid_fine_coarse.o rho_fine.o upload.o init_xion.o \
 	 init_rt.o init_cr.o input_part_grafic.o input_part_zoom.o input_part_ascii.o \
 	 input_part_restart.o input_part_ramses.o input_part_gadget.o input_part.o input_hydro_grafic.o \
 	 interpol_hydro.o update_time.o timer.o init_refine_basegrid.o load_balance.o refine_utils.o \
-	 grav_ana.o interpol_phi.o phi_fine_cg.o force_fine.o poisson_flag.o multigrid_fine_commons.o \
+	 grav_ana.o interpol_phi.o cg_graph.o phi_fine_cg.o force_fine.o poisson_flag.o multigrid_fine_commons.o \
 	 boundana.o cr_boundana.o godunov_utils.o write_screen.o courant_fine.o newdt_fine.o \
 	 godunov_fine.o umuscl.o synchro_hydro_fine.o source_hydro_fine.o cooling_fine.o \
 	 input_hydro_condinit.o input_hydro_gadget.o init_flow_fine.o \

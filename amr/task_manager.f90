@@ -127,6 +127,9 @@ function worker_init(mdl) result(pst)
   use force_fine_module, only: r_force_analytic,r_compute_epot,r_compute_rhomax,r_gradient_phi
   use rho_fine_module, only: r_multipole_leaf_cells,r_multipole_split_cells,r_broadcast_multipole,r_collect_multipole,&
                             r_cic_multipole,r_cic_part,r_reset_rho
+#if NDIM == 3 && !defined(_CUDA) && !defined(_METAL)
+  use poisson_graph_module, only: r_build_cg_graph,r_destroy_cg_graph,r_step_cg_graph_A,r_step_cg_graph_B,CG_GRAPH_STEP_WORDS
+#endif
   use phi_fine_cg_module, only: r_cmp_Ap_cg,r_cmp_pAp_cg,r_cmp_r2_cg,r_cmp_residual_cg,r_cmp_rhs_norm,&
                                 r_make_initial_phi,r_recurrence_on_p,r_recurrence_x_and_r
   use multigrid_fine_commons, only: r_init_mg,r_build_mg,r_cleanup_mg,r_noct_used_mg_max,r_make_mask,r_make_bc_rhs,&
@@ -304,6 +307,12 @@ function worker_init(mdl) result(pst)
   call mdl_add_service(pst%s%mdl,MDL_RECURRENCE_X_AND_R,     pst,C_FUNLOC(r_recurrence_x_and_r),0,0,"recurrence_x_and_r")
   call mdl_add_service(pst%s%mdl,MDL_CMP_AP_CG,              pst,C_FUNLOC(r_cmp_Ap_cg),1,0,"cmp_Ap_cg")
   call mdl_add_service(pst%s%mdl,MDL_CMP_RESIDUAL_CG,        pst,C_FUNLOC(r_cmp_residual_cg),0,0,"cmp_residual_cg")
+#if NDIM == 3 && !defined(_CUDA) && !defined(_METAL)
+  call mdl_add_service(pst%s%mdl,MDL_BUILD_CG_GRAPH,          pst,C_FUNLOC(r_build_cg_graph),1,0,"build_cg_graph")
+  call mdl_add_service(pst%s%mdl,MDL_DESTROY_CG_GRAPH,        pst,C_FUNLOC(r_destroy_cg_graph),1,0,"destroy_cg_graph")
+  call mdl_add_service(pst%s%mdl,MDL_STEP_CG_GRAPH_A,         pst,C_FUNLOC(r_step_cg_graph_A),CG_GRAPH_STEP_WORDS,2,"step_cg_graph_a")
+  call mdl_add_service(pst%s%mdl,MDL_STEP_CG_GRAPH_B,         pst,C_FUNLOC(r_step_cg_graph_B),CG_GRAPH_STEP_WORDS,4,"step_cg_graph_b")
+#endif
   call mdl_add_service(pst%s%mdl,MDL_CMP_R2_CG,              pst,C_FUNLOC(r_cmp_r2_cg),0,2,"cmp_r2_cg")
   call mdl_add_service(pst%s%mdl,MDL_CMP_PAP_CG,             pst,C_FUNLOC(r_cmp_pAp_cg),0,2,"cmp_pAp_cg")
   call mdl_add_service(pst%s%mdl,MDL_CMP_RHS_NORM,           pst,C_FUNLOC(r_cmp_rhs_norm),0,2,"cmp_rhs_norm")

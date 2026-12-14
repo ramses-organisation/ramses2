@@ -64,6 +64,12 @@ subroutine m_phi_fine_cg(pst,ilevel,icount)
   ! Also set p = r and store it into f(i,2)
   !==============================================
   call r_cmp_residual_cg(pst,level_count,storage_size(level_count)/32)
+#if NDIM == 3 && !defined(_CUDA) && !defined(_METAL)
+  if(r%cg_graph_ip.and.ilevel>r%levelmin)then
+     call m_phi_fine_graph_ip(pst,ilevel,icount,rhs_norm)
+     return
+  endif
+#endif
 
   !====================================
   ! Main iteration loop
@@ -138,6 +144,140 @@ subroutine m_phi_fine_cg(pst,ilevel,icount)
   end associate
 
 end subroutine m_phi_fine_cg
+
+#if NDIM == 3 && !defined(_CUDA) && !defined(_METAL)
+subroutine m_phi_fine_graph_ip(pst,ilevel,icount,rhs_norm)
+  use poisson_graph_module,only:r_build_cg_graph,r_destroy_cg_graph, &
+       cg_graph_step_t,CG_GRAPH_STEP_WORDS,r_step_cg_graph_A,r_step_cg_graph_B
+  use mdl_module,only:mdl_abort
+  use amr_parameters,only:twotondim
+  use ramses_commons,only:pst_t
+  use,intrinsic::ieee_arithmetic,only:ieee_is_finite
+  implicit none
+  type(pst_t)::pst
+  integer::ilevel,icount
+  real(kind=8),intent(in)::rhs_norm
+  integer::iter,last_verify_iter
+  integer,parameter::itermax=10000
+  real(kind=8)::r2,initial_r2,gamma,gamma_old,pAp,alpha,beta
+  real(kind=8)::error,error_ini,target,true_r2,cell_count
+  real(kind=8)::norms(2)
+  type(level_count_t)::level_count
+  type(recurrence_t)::recurrence
+  type(cg_graph_step_t)::step
+  logical::restart,verified
+  associate(r=>pst%s%r,m=>pst%s%m,mdl=>pst%s%mdl)
+  if(.not.ieee_is_finite(r%epsilon).or.r%epsilon<=0d0)then
+     write(*,*)'Invalid IP CG tolerance ',r%epsilon
+     call mdl_abort(mdl)
+  endif
+  cell_count=dble(twotondim)*dble(m%noct_tot(ilevel))
+  if(.not.ieee_is_finite(cell_count).or.cell_count<=0d0)then
+     write(*,*)'Invalid IP CG cell count ',ilevel,cell_count
+     call mdl_abort(mdl)
+  endif
+  level_count%ilevel=ilevel
+  level_count%icount=icount
+  if(.not.ieee_is_finite(rhs_norm).or.rhs_norm<0d0)then
+     write(*,*)'Invalid IP CG right hand side norm ',ilevel,rhs_norm
+     call mdl_abort(mdl)
+  endif
+  call r_cmp_r2_cg(pst,ilevel,1,initial_r2,storage_size(initial_r2)/32)
+  if(.not.ieee_is_finite(initial_r2).or.initial_r2<0d0)then
+     write(*,*)'Invalid IP CG initial Euclidean residual norm ',ilevel,initial_r2
+     call mdl_abort(mdl)
+  endif
+  error_ini=sqrt(initial_r2/cell_count)
+  target=r%epsilon*error_ini
+  if(.not.ieee_is_finite(target).or.(initial_r2>0d0.and.error_ini==0d0))then
+     write(*,*)'Unresolved IP CG tolerance scale ',ilevel,initial_r2,error_ini,target
+     call mdl_abort(mdl)
+  endif
+  call r_build_cg_graph(pst,ilevel,1)
+  iter=0;last_verify_iter=-1
+  gamma_old=0d0;error=error_ini
+  restart=.true.;verified=.false.
+  step%level=ilevel;step%update=0;step%coefficient=0d0
+  call r_step_cg_graph_B(pst,step,CG_GRAPH_STEP_WORDS,norms,size(norms)*storage_size(norms)/32)
+  do while(iter<itermax)
+     r2=norms(1);gamma=norms(2)
+     if(.not.all(ieee_is_finite(norms)).or.r2<0d0.or.gamma<0d0)then
+        write(*,*)'Invalid IP CG residual/preconditioned norm ',ilevel,norms
+        call mdl_abort(mdl)
+     endif
+     error=sqrt(r2/cell_count)
+     ! Certify with the original AMR residual, including interpolated parent potentials.
+     if(error<=target.and.iter/=last_verify_iter)then
+        call r_cmp_residual_cg(pst,level_count,storage_size(level_count)/32)
+        call r_cmp_r2_cg(pst,ilevel,1,true_r2,storage_size(true_r2)/32)
+        if(.not.ieee_is_finite(true_r2).or.true_r2<0d0)then
+           write(*,*)'Invalid IP CG true residual norm ',ilevel,true_r2
+           call mdl_abort(mdl)
+        endif
+        error=sqrt(true_r2/cell_count)
+        if(error<=target)then
+           verified=.true.
+           exit
+        endif
+        last_verify_iter=iter
+        restart=.true.
+        step%update=0;step%coefficient=0d0
+        call r_step_cg_graph_B(pst,step,CG_GRAPH_STEP_WORDS,norms,size(norms)*storage_size(norms)/32)
+        cycle
+     endif
+     if(gamma<=0d0)then
+        write(*,*)'Nonpositive IP CG preconditioned norm ',ilevel,gamma,r2
+        call mdl_abort(mdl)
+     endif
+     if(restart)then
+        beta=0d0
+     else
+        beta=gamma/gamma_old
+     endif
+     if(.not.ieee_is_finite(beta).or.beta<0d0)then
+        write(*,*)'Invalid IP CG beta ',ilevel,beta,gamma,gamma_old
+        call mdl_abort(mdl)
+     endif
+     step%update=0;step%coefficient=beta
+     call r_step_cg_graph_A(pst,step,CG_GRAPH_STEP_WORDS,pAp,storage_size(pAp)/32)
+     if(.not.ieee_is_finite(pAp).or.pAp>=0d0)then
+        write(*,*)'Invalid IP CG curvature ',ilevel,pAp
+        call mdl_abort(mdl)
+     endif
+     alpha=gamma/pAp
+     if(.not.ieee_is_finite(alpha).or.alpha>=0d0)then
+        write(*,*)'Invalid IP CG alpha ',ilevel,alpha,gamma,pAp
+        call mdl_abort(mdl)
+     endif
+     if(iter+1<itermax)then
+        step%update=1;step%coefficient=alpha
+        call r_step_cg_graph_B(pst,step,CG_GRAPH_STEP_WORDS,norms,size(norms)*storage_size(norms)/32)
+     else
+        recurrence%ilevel=ilevel;recurrence%cg=alpha
+        call r_recurrence_x_and_r(pst,recurrence,storage_size(recurrence)/32)
+     endif
+     gamma_old=gamma;restart=.false.;iter=iter+1
+  enddo
+  if(.not.verified)then
+     call r_cmp_residual_cg(pst,level_count,storage_size(level_count)/32)
+     call r_cmp_r2_cg(pst,ilevel,1,true_r2,storage_size(true_r2)/32)
+     if(.not.ieee_is_finite(true_r2).or.true_r2<0d0)then
+        write(*,*)'Invalid IP CG final true residual ',ilevel,true_r2
+        call mdl_abort(mdl)
+     endif
+     error=sqrt(true_r2/cell_count)
+     verified=error<=target
+  endif
+  if(.not.verified)then
+     write(*,*)'IP CG failed true residual convergence ',ilevel,iter,error,target
+     call mdl_abort(mdl)
+  endif
+  call r_destroy_cg_graph(pst,ilevel,1)
+  write(*,'(A,I5,A,I5,A,2(1PE10.3,1X))')'   ==> Level=',ilevel,' Step=',iter, &
+       ' Error=',error/max(rhs_norm,tiny(0d0)),error/max(error_ini,tiny(0d0))
+  end associate
+end subroutine m_phi_fine_graph_ip
+#endif
 !###########################################################
 !###########################################################
 !###########################################################

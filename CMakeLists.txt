@@ -458,6 +458,7 @@ set(fortran_files
   poisson/rho_ana.f90
   poisson/grav_ana.f90
   poisson/interpol_phi.f90
+  poisson/cg_graph.f90
   poisson/phi_fine_cg.f90
   poisson/force_fine.f90
   poisson/multigrid_fine_coarse.f90

@@ -365,6 +365,7 @@ subroutine m_read_params(pst)
   integer :: gravity_type=0 ! Type of gravity calculations (see user guide)
   integer :: cic_levelmax=0 ! Maximum level for CIC dark matter interpolation
   integer :: cg_levelmin=999   ! Min level for CG solver
+  logical :: cg_graph_ip=.false.
   ! level < cg_levelmin uses fine multigrid
   ! level >=cg_levelmin uses conjugate gradient
   logical :: fast_solver=.false.   ! Fast solver with MPI pre-fetch (memory intensive)
@@ -637,7 +638,7 @@ subroutine m_read_params(pst)
        & ,npartmax,nparttot,nexpand,boxlen
   ! Poisson solver parameters
   namelist/poisson_params/epsilon,nvcycle,mg_safe_mode_reset,ngridmax_mg,gravity_type,gravity_params &
-       & ,cg_levelmin,cic_levelmax,fast_solver,gravity_test &
+       & ,cg_levelmin,cg_graph_ip,cic_levelmax,fast_solver,gravity_test &
        & ,part_mass_deposition_scheme,part_dep_algo,part_force_interpolation_scheme &
        & ,star_mass_deposition_scheme,star_dep_algo,star_force_interpolation_scheme &
        & ,sink_mass_deposition_scheme,sink_dep_algo,sink_force_interpolation_scheme &
@@ -1716,6 +1717,22 @@ subroutine m_read_params(pst)
      endif
   end do
 
+  if(cg_graph_ip)then
+#if !defined(GRAV) || NDIM != 3 || defined(_CUDA) || defined(_METAL)
+     write(*,*)'cg_graph_ip requires a 3D CPU gravity build'
+     nml_ok=.false.
+#else
+     if(storage_size(0.0_dp)/=64)then
+        write(*,*)'cg_graph_ip requires double-precision gravity fields'
+        nml_ok=.false.
+     endif
+     if(any(.not.periodic(1:ndim)))then
+        write(*,*)'cg_graph_ip requires periodic physical boundaries'
+        nml_ok=.false.
+     endif
+#endif
+  endif
+
   if(.not. nml_ok)then
      write(*,*)'Too many errors in the namelist'
      write(*,*)'Aborting...'
@@ -1802,6 +1819,7 @@ subroutine m_read_params(pst)
   s%r%gravity_params=gravity_params
   s%r%cic_levelmax=cic_levelmax
   s%r%cg_levelmin=cg_levelmin
+  s%r%cg_graph_ip=cg_graph_ip
   s%r%fast_solver=fast_solver
   s%r%part_mass_deposition_scheme=part_mass_deposition_scheme
   s%r%part_dep_algo=part_dep_algo

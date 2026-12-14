@@ -313,7 +313,8 @@ init_refine_ramses.o: rho_fine.o
 init_refine_restart.o: rho_fine.o
 multigrid_fine_coarse.o: amr_commons.o amr_parameters.o boundaries.o cache.o cache_commons.o hash.o hilbert.o mdl.o mdl_commons.o nbors_utils.o ramses_commons.o
 multigrid_fine_commons.o: amr_commons.o amr_parameters.o boundaries.o cache.o cache_commons.o hash.o hilbert.o interpol_phi.o mdl.o mdl_commons.o multigrid_fine_coarse.o nbors_utils.o phi_fine_cg.o poisson_parameters.o ramses_commons.o
-phi_fine_cg.o: amr_commons.o amr_parameters.o boundaries.o cache.o cache_commons.o call_back.o interpol_phi.o mdl.o mdl_commons.o nbors_utils.o ramses_commons.o
+cg_graph.o: amr_commons.o amr_parameters.o cache.o cache_commons.o hash.o mdl.o mdl_commons.o multigrid_fine_coarse.o nbors_utils.o ramses_commons.o
+phi_fine_cg.o: cg_graph.o amr_commons.o amr_parameters.o boundaries.o cache.o cache_commons.o call_back.o interpol_phi.o mdl.o mdl_commons.o nbors_utils.o ramses_commons.o
 rho_fine.o: amr_commons.o amr_parameters.o cache.o cache_commons.o hilbert.o mdl.o mdl_commons.o multigrid_fine_coarse.o nbors_utils.o pm_commons.o pm_parameters.o ramses_commons.o
 sink_formation.o: rho_fine.o
 task_manager.o: force_fine.o multigrid_fine_coarse.o multigrid_fine_commons.o phi_fine_cg.o rho_fine.o
