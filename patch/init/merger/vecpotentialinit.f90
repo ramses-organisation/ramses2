@@ -22,10 +22,10 @@ subroutine vecpotentialinit(r,g,x,A,idim,nn)
   ! to direction idim.
   ! A(:) is in user (aka code) units.
   !================================================================
+#ifdef MHD
   integer::i
   real(dp)::xx,yy,zz,rc,xc,yc,zc
 
-#ifdef MHD
   ! Galaxy parameters from namelist
   xc = gal_center1(1)+r%boxlen/2
   yc = gal_center1(2)+r%boxlen/2

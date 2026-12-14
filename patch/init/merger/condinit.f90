@@ -173,12 +173,12 @@ subroutine condinit(r,g,x,q,dx,nn)
   ! scalars or non-thermnal energies in the hydro solver.
   ! Q(:,:) are in user (aka code) units.
   !================================================================
-  integer::ivar,i, ind_gal,j
-  real(dp)::v,M,rho,dzz,HH, rdisk, dpdr,dmax
+  integer::i, ind_gal,j
+  real(dp)::HH, rdisk
   real(dp)::rc, rr, rr1, rr2, abs_z, hcar1, hcar2, hcut1, hcut2
   real(dp), dimension(3)::vgal, axe_rot, xx1, xx2, xx, xx_rad, xc1, xc2, vg1, vg2
   real(dp)::rgal,dmin,pi
-  real(dp)::scale_l,scale_t,scale_d,scale_v,scale_nH,scale_T2,M_b,az,eps
+  real(dp)::scale_l,scale_t,scale_d,scale_v,scale_nH,scale_T2
   real(dp)::a2,aa,Vcirc, HH_max, rcar1, rcar2, rcut1, rcut2,rhohalo,phalo
   real(dp)::rho_0_1, rho_0_2, rho_0, weight, da1, Vrot,vflowx,vflowy,vflowz
   real(dp)::slabvol,GaFr,denslab
@@ -248,6 +248,9 @@ subroutine condinit(r,g,x,q,dx,nn)
      rho_0_1 = Mgaz_disk1 / (4.0D0 * pi * rcar1**2 * hcar1 * rho_0_1)
      rho_0_2 = (1.0D0 - exp(-rcut2 / rcar2) * (1.0D0 + rcut2 / rcar2) ) * (1.0D0 - exp(-hcut2 / hcar2))
      rho_0_2 = Mgaz_disk2 / (4.0D0 * pi * rcar2**2 * hcar2 * rho_0_2)
+  case default
+     write(*,*)'Error: rad_profile must be exponential, Toomre or exponentialslab, not ',trim(rad_profile)
+     stop
   end select
 
   ! Intergalactic gas density
@@ -266,7 +269,7 @@ subroutine condinit(r,g,x,q,dx,nn)
      case ('Toomre')
         dmin = min(dmin, rho_0_2 * exp(-hcut2 / hcar2) / sqrt(1.0D0 + rcut2**2/rcar2**2))
      case ('exponentialslab')
-        dmin = rho_0_1 * exp(-hcut1 / hcar1) * exp(-rcut1 / rcar1)
+        dmin = min(dmin, rho_0_2 * exp(-hcut2 / hcar2) * exp(-rcut2 / rcar2))
      end select
   end if
 
@@ -318,6 +321,7 @@ subroutine condinit(r,g,x,q,dx,nn)
         HH = hcar2
         HH_max = hcut2
         rho_0 = rho_0_2
+        GaFr = 1 - HIfr
      end if
 
      ! Cylindric radius : distance between the cell and the galactic rotation axis
@@ -362,11 +366,9 @@ subroutine condinit(r,g,x,q,dx,nn)
         ! V = Vrot * (u_rot^xx_rad)/r + Vx_gal
         !  -> Vrot = sqrt(Vcirc**2 - 3*Cs**2 + r/rho * grad(rho) * Cs**2)
         select case (rad_profile)
-        case ('exponential')
-           Vrot = sqrt(max(Vcirc**2 - 3.0D0*a2 - rc/rgal * a2,0.0D0))
         case ('Toomre')
            Vrot = sqrt(max(Vcirc**2 - 3.0D0*a2 - rc**2/(rc**2+rgal**2)*a2,0.0D0))
-        case ('exponentialslab')
+        case default ! exponential and exponentialslab
            Vrot = sqrt(max(Vcirc**2 - 3.0D0*a2 - rc/rgal * a2,0.0D0))
         end select
         Vrot = weight * Vrot
@@ -393,11 +395,11 @@ contains
 
   function find_Vcirc(rayon, indice)
     implicit none
-    real(dp), intent(in)		:: rayon
-    integer, intent(in)		:: indice
-    real(dp)					:: find_Vcirc
-    real(dp)					:: vitesse, rayon_bin, vitesse_old, rayon_bin_old
-    integer					:: k, indmax
+    real(dp), intent(in) :: rayon
+    integer, intent(in) :: indice
+    real(dp) :: find_Vcirc
+    real(dp) :: vitesse, rayon_bin, vitesse_old, rayon_bin_old
+    integer :: k, indmax
     k=2
     if (indice .EQ. 1) then
        indmax = size(Vcirc_dat1,1)
@@ -442,12 +444,6 @@ contains
     vect_prod(2) = a(3) * b(1) - a(1) * b(3)
     vect_prod(3) = a(1) * b(2) - a(2) * b(1)
   end function vect_prod
-  function norm2(x)
-    implicit none
-    real(dp), dimension(3), intent(in)::x
-    real(dp) :: norm2
-    norm2 = sqrt(dot_product(x,x))
-  end function norm2
 
 end subroutine condinit
 !-------------------------------------------------------------------------------------
