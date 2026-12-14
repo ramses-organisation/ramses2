@@ -116,7 +116,15 @@ if(DO_RTZ)
     math(EXPR NION "${N_HYDROGEN_IONS} + ${N_H2} + ${N_HELIUM_IONS} + ${N_CARBON_IONS} + ${N_NITROGEN_IONS} + ${N_OXYGEN_IONS} + ${N_NEON_IONS} + ${N_MAGNESIUM_IONS} + ${N_SILICON_IONS} + ${N_SULFUR_IONS} + ${N_IRON_IONS}")
 endif()
 
-# CR adds NCRGRP energy variables and forces MHD
+# CR forces MHD, and MHD forces HYDRO
+if(DO_CR)
+    set(MHD ON)
+endif()
+if(MHD)
+    set(HYDRO ON)
+endif()
+
+# CR adds NCRGRP energy variables
 if(DO_CR)
     math(EXPR NENER "${NENER} + ${NCRGRP}")
 endif()
@@ -186,7 +194,7 @@ if(DO_RTZ)
     )
 endif()
 if(DO_CR)
-    list(APPEND defines MHD DO_CR NCRGRP=${NCRGRP})
+    list(APPEND defines DO_CR NCRGRP=${NCRGRP})
 endif()
 if(TURB)
     list(APPEND defines TURB)

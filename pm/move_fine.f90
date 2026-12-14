@@ -928,9 +928,12 @@ subroutine unpack_fetch_kick_trac(mesh,igrid,msg_size,msg_array,hash_key)
 #ifdef HYDRO
   integer::ind,ivar
   type(msg_hydro_mflux)::msg
+#endif
 
   mesh%grid(igrid)%lev=hash_key(0)
   mesh%grid(igrid)%ckey(1:ndim)=hash_key(1:ndim)
+
+#ifdef HYDRO
   msg=transfer(msg_array,msg)
 
   do ivar=1,nvar

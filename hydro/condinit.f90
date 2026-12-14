@@ -46,8 +46,8 @@ subroutine condinit(r,g,x,q,dx,nn)
 
   real(kind=8)::pi
 #ifdef DO_CR
-  integer::i
-  real(kind=8)::xx,yy,zz,rr,theta,xcenter,ttmin,ttmax
+  integer::icr
+  real(kind=8)::xcr,ycr,zcr,rcr,theta,xcenter,ttmin,ttmax
 #endif
 #if INIT==CPAW
   integer::i
@@ -472,23 +472,23 @@ subroutine condinit(r,g,x,q,dx,nn)
      ttmin=-pi/12d0
      ttmax= pi/12d0
      xcenter=r%box_size(1)*0.5d0
-     do i=1,nn
-        xx=x(i,1)-xcenter
-        yy=0d0
-        zz=0d0
+     do icr=1,nn
+        xcr=x(icr,1)-xcenter
+        ycr=0d0
+        zcr=0d0
 #if NDIM>1
-        yy=x(i,2)-xcenter
+        ycr=x(icr,2)-xcenter
 #endif
 #if NDIM>2
-        zz=x(i,3)-xcenter
+        zcr=x(icr,3)-xcenter
 #endif
-        rr=sqrt(xx**2+yy**2)
-        theta=atan2(yy,xx)
-        if(rr>0.25d0*r%box_size(1) .and. rr<0.35d0*r%box_size(1) .and. theta>ttmin .and. &
-            & theta<ttmax .and. xx>0d0 .and. zz>-0.1d0*r%box_size(1) .and. zz<0.1d0*r%box_size(1))then
-          q(i,6)=1.2d1
+        rcr=sqrt(xcr**2+ycr**2)
+        theta=atan2(ycr,xcr)
+        if(rcr>0.25d0*r%box_size(1) .and. rcr<0.35d0*r%box_size(1) .and. theta>ttmin .and. &
+            & theta<ttmax .and. xcr>0d0 .and. zcr>-0.1d0*r%box_size(1) .and. zcr<0.1d0*r%box_size(1))then
+          q(icr,6)=1.2d1
         else
-          q(i,6)=1.0d1
+          q(icr,6)=1.0d1
         endif
      end do
   endif
