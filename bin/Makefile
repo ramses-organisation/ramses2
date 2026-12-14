@@ -405,6 +405,8 @@ cub_module_radix_sort_f.o: cub_module_radix_sort.cuf cub_module_radix_sort_c.o
 
 gpu_hydro.o gpu_runner.o: gpu_launch.h
 gpu_mpi.o: gpu_hash.cuf
+gpu_neq_cooling.o: gpu_neq_coupled.cuf
+neq_cooling_module.o: neq_coupled.f90
 
 %.o:%.cuf
 	$(F90) $(FFLAGS) -c $< -o $@
