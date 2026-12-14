@@ -85,16 +85,15 @@ subroutine upload_fine(s,ilevel)
   ! This routine performs a restriction operation (averaging down)
   ! for the hydro variables.
   !----------------------------------------------------------------------
-#if NENER>0
-  integer::irad
-#endif
+#ifdef HYDRO
   integer::ioct,ind,ivar,icell,idim,igrid
   integer(kind=8),dimension(0:ndim)::hash_key
   integer,dimension(1:6,1:4)::hh
   real(kind=8)::average,ekin,erad,emag
   type(msg_realdp)::dummy_realdp
-
-#ifdef HYDRO
+#if NENER>0
+  integer::irad
+#endif
 
   hh(1,1:4)=(/1,3,5,7/)
   hh(2,1:4)=(/2,4,6,8/)
@@ -288,20 +287,20 @@ subroutine init_flush_upload(mesh,igrid,hash_key)
   integer::igrid
   integer(kind=8),dimension(0:ndim)::hash_key
 
+#ifdef HYDRO
   integer::ind,ivar
 
   mesh%grid(igrid)%lev=hash_key(0)
   mesh%grid(igrid)%ckey(1:ndim)=hash_key(1:ndim)
 
-#ifdef HYDRO
   do ivar=1,nvar
      do ind=1,twotondim
         mesh%uold(ind,ivar,igrid)=0.0d0
      end do
   end do
+
 #ifdef TRCFLX
   mesh%mflux(:,:,igrid)=0.0d0
-#endif
 #endif
 
 #ifdef MHD
@@ -310,6 +309,8 @@ subroutine init_flush_upload(mesh,igrid,hash_key)
         mesh%bold(ind,ivar,igrid)=0.0d0
      end do
   end do
+#endif
+
 #endif
 
 end subroutine init_flush_upload
@@ -327,18 +328,18 @@ subroutine pack_flush_upload(mesh,igrid,msg_size,msg_array)
   integer::msg_size
   integer,dimension(1:msg_size),optional::msg_array
 
+#ifdef HYDRO
   integer::ind,ivar
   type(msg_realdp)::msg
 
-#ifdef HYDRO
   do ivar=1,nvar
      do ind=1,twotondim
         msg%realdp(ind,ivar)=mesh%uold(ind,ivar,igrid)
      end do
   end do
+
 #ifdef TRCFLX
   msg%realdp_mflux=mesh%mflux(:,:,igrid)
-#endif
 #endif
 
 #ifdef MHD
@@ -350,6 +351,8 @@ subroutine pack_flush_upload(mesh,igrid,msg_size,msg_array)
 #endif
 
   msg_array=transfer(msg,msg_array)
+
+#endif
 
 end subroutine pack_flush_upload
 !##########################################################################
@@ -367,6 +370,7 @@ subroutine unpack_flush_upload(mesh,igrid,msg_size,msg_array,hash_key)
   integer,dimension(1:msg_size),optional::msg_array
   integer(kind=8),dimension(0:ndim)::hash_key
 
+#ifdef HYDRO
   integer::ind,ivar
   type(msg_realdp)::msg
 
@@ -374,7 +378,6 @@ subroutine unpack_flush_upload(mesh,igrid,msg_size,msg_array,hash_key)
   mesh%grid(igrid)%ckey(1:ndim)=hash_key(1:ndim)
   msg=transfer(msg_array,msg)
 
-#ifdef HYDRO
   do ivar=1,nvar
      do ind=1,twotondim
         if(mesh%grid(igrid)%refined(ind))then
@@ -382,6 +385,7 @@ subroutine unpack_flush_upload(mesh,igrid,msg_size,msg_array,hash_key)
         endif
      end do
   end do
+
 #ifdef TRCFLX
   do ind=1,twotondim
      if(mesh%grid(igrid)%refined(ind))then
@@ -389,7 +393,7 @@ subroutine unpack_flush_upload(mesh,igrid,msg_size,msg_array,hash_key)
      endif
   end do
 #endif
-#endif
+
 #ifdef MHD
   do ivar=1,6
      do ind=1,twotondim
@@ -398,6 +402,8 @@ subroutine unpack_flush_upload(mesh,igrid,msg_size,msg_array,hash_key)
         endif
      end do
   end do
+#endif
+
 #endif
 
 end subroutine unpack_flush_upload

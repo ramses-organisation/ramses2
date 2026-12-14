@@ -58,7 +58,10 @@ subroutine close_cache(mdl)
   ! This routine closes all cache operations.
   ! It purges all remaining flush messages.
   !
-  integer::info,icache,igrid,icpu,ibuf,iskip,ipeak
+  integer::icache,igrid,ipeak
+  integer(kind=8),dimension(0:ndim)::hash_child
+#ifndef WITHOUTMPI
+  integer::info,icpu,ibuf,iskip
   integer::send_flush_id,send_flush_id_clump,nflush
   integer::close_id
   integer::i,ilevel,child,flush_guard,flush_clump_guard
@@ -66,8 +69,6 @@ subroutine close_cache(mdl)
   integer(kind=8)::global_peak_id
   integer(kind=8),dimension(1:ndim)::ix
   integer(kind=8),dimension(1:nhilbert)::hk
-  integer(kind=8),dimension(0:ndim)::hash_child
-#ifndef WITHOUTMPI
   integer,dimension(MPI_STATUS_SIZE)::reply_status,request_status,flush_status
   integer,dimension(MPI_STATUS_SIZE)::reply_status_clump,request_status_clump,flush_status_clump
   logical::flush_cancelled,flush_clump_cancelled
@@ -332,7 +333,10 @@ subroutine open_cache(mdl, m, pack_size, pack, unpack, init, flush, combine, bou
   procedure(cache_function_init),optional::init
   procedure(cache_function_unpack),optional::combine
   procedure(cache_function_bound),optional::bound
+
+#ifndef WITHOUTMPI
   integer::info,icpu
+#endif
 
   mdl%size_msg_array = pack_size
 
@@ -396,7 +400,10 @@ subroutine open_cache_clump(mdl, c, pack_size, pack, unpack, init, flush, combin
   procedure(cache_function_clump),optional::flush
   procedure(cache_function_init_clump),optional::init
   procedure(cache_function_unpack_clump),optional::combine
+
+#ifndef WITHOUTMPI
   integer::info,icpu
+#endif
 
   mdl%size_msg_array_clump = pack_size
 

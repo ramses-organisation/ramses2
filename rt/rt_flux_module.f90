@@ -10,6 +10,8 @@ MODULE rt_flux_module
   integer,parameter::kfrt1=1-ndim/3                                               ! 0 or 1
 
 
+#if NDIM==2
+  ! Tables for the 2D pressure tensor (interp_b)
   real(kind=8), dimension(1000), parameter :: Fx_arr = (/ &
     4.999999999999999e-09, 5.126558981454497e-09, 5.2563213980663445e-09, 5.3893683345336965e-09, 5.525782927954038e-09, &
     5.665650419774141e-09, 5.809058209054902e-09, 5.9560959070844765e-09, 6.10685539337366e-09, 6.261430873068703e-09, &
@@ -413,12 +415,15 @@ MODULE rt_flux_module
     493.304053506192, 505.79046521801365, 518.5929304394914, 531.7194490526764, 545.178223431007, &
     558.9776635647272, 573.1263923160407, 587.6332508072824, 602.5073039454729, 617.7578460867198, &
     633.3944068439718, 649.4267570418016, 665.8649148219032, 682.7191519031323, 700.0000000000001 /)
+#endif
 
 
   public rt_unsplit
 
 CONTAINS
 
+#if NDIM==2
+! Functions for the 2D pressure tensor in cmp_flux_tensors
 function interp_b(Fx) result(b)
   implicit none
   real(kind=8), intent(in) :: Fx
@@ -515,6 +520,7 @@ function bessel_i2(x) result(iv2)
       iv2 = bessel_i0(ax) - (2.0/ax)*bessel_i1(ax)
   endif
 end function bessel_i2
+#endif
 
 !************************************************************************
 subroutine cmp_flux_tensors(uin, iP0, F, rt_c &
@@ -544,10 +550,12 @@ subroutine cmp_flux_tensors(uin, iP0, F, rt_c &
   integer::i, j, k, p, q, nedge
   !---------------------------------------------------
   ! Additional variables added by Harley for 2D computations
+#if NDIM==2
   real(kind=8),dimension(1:ndim,1:ndim)::rotation_matrix
   real(kind=8),dimension(1:ndim,1:ndim)::pressure_tensor_2D, pressure_tensor_2D_rot
   real(kind=8),dimension(1:ndim)::F_norm, F_rot
   real(kind=8)::F_norm_norm, lagrange_a, lagrange_b
+#endif
   !------------------------------------------------------------------------
   ! Loop (N+2)X(N+2)X(N+2) cells in grid, where N=2*nsubgrid = 2 by
   ! default. All dimension indices go from 0 to N+1.

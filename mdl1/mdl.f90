@@ -196,9 +196,9 @@ contains
     integer,intent(in),optional::input_size,output_size
     type(*),intent(in),optional,target::input
 
-    integer::isize
 #ifndef WITHOUTMPI
     include 'mpif.h'
+    integer::isize
     integer::info
     integer::launch_id,launch_tag=101
     integer,dimension(MPI_STATUS_SIZE)::launch_status
@@ -285,7 +285,6 @@ contains
     integer,value,intent(in)::target_cpu
     integer,optional::output_length
     type(*),optional,target::output
-    integer,dimension(:),pointer::buffer
 
 #ifndef WITHOUTMPI
     include 'mpif.h'
@@ -293,6 +292,7 @@ contains
     integer::output_tag=203,output_id
     integer,dimension(1)::dummy
     integer,dimension(MPI_STATUS_SIZE)::output_status
+    integer,dimension(:),pointer::buffer
 
     ! Post a RECV for the output back from target_cpu
     if(present(output)) then
@@ -391,32 +391,32 @@ contains
   !##############################################################
   !##############################################################
   !##############################################################
-  integer function mdl_threads(mdl)
-    type(mdl_t)::mdl
+  pure integer function mdl_threads(mdl)
+    type(mdl_t),intent(in)::mdl
     mdl_threads = mdl%ncpu
   end function mdl_threads
   !##############################################################
   !##############################################################
   !##############################################################
   !##############################################################
-  integer function mdl_self(mdl)
-    type(mdl_t)::mdl
+  pure integer function mdl_self(mdl)
+    type(mdl_t),intent(in)::mdl
     mdl_self = mdl%myid
   end function mdl_self
   !##############################################################
   !##############################################################
   !##############################################################
   !##############################################################
-  integer function mdl_core(mdl)
-    type(mdl_t)::mdl
+  pure integer function mdl_core(mdl)
+    type(mdl_t),intent(in)::mdl
     mdl_core = 1
   end function mdl_core
   !##############################################################
   !##############################################################
   !##############################################################
   !##############################################################
-  integer function mdl_cores(mdl)
-    type(mdl_t)::mdl
+  pure integer function mdl_cores(mdl)
+    type(mdl_t),intent(in)::mdl
     mdl_cores = 1
   end function mdl_cores
   !##############################################################

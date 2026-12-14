@@ -137,6 +137,8 @@ subroutine pack_fetch_rt(mesh,igrid,msg_size,msg_array)
   integer::msg_size
   integer,dimension(1:msg_size),optional::msg_array
 
+#ifdef DO_RT
+
   integer::ind,ivar
   type(msg_realdp)::msg
 
@@ -148,15 +150,15 @@ subroutine pack_fetch_rt(mesh,igrid,msg_size,msg_array)
      endif
   end do
 
-#ifdef DO_RT
   do ivar=1,nrtvar
      do ind=1,twotondim
         msg%realdp_rt(ind,ivar)=mesh%rtuold(ind,ivar,igrid)
      end do
   end do
-#endif
 
   msg_array=transfer(msg,msg_array)
+
+#endif
 
 end subroutine pack_fetch_rt
 !#####################################################################
@@ -174,6 +176,8 @@ subroutine unpack_fetch_rt(mesh,igrid,msg_size,msg_array,hash_key)
   integer,dimension(1:msg_size),optional::msg_array
   integer(kind=8),dimension(0:ndim)::hash_key
 
+#ifdef DO_RT
+
   integer::ind,ivar
   type(msg_realdp)::msg
 
@@ -189,12 +193,12 @@ subroutine unpack_fetch_rt(mesh,igrid,msg_size,msg_array,hash_key)
      endif
   end do
 
-#ifdef DO_RT
   do ivar=1,nrtvar
      do ind=1,twotondim
         mesh%rtuold(ind,ivar,igrid)=msg%realdp_rt(ind,ivar)
      end do
   end do
+
 #endif
 
 end subroutine unpack_fetch_rt

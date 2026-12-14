@@ -76,11 +76,11 @@ subroutine turb_hydro(r,m,ilevel,dteff)
   !------------------------------------------------------------------
   ! Add turbulent driving source terms to uold with time step dteff.
   !------------------------------------------------------------------
+#ifdef HYDRO
   integer::igrid,ind
   integer::idim
   real(kind=8)::ener
 
-#ifdef HYDRO
   ! Loop over octs
   do igrid=m%head(ilevel),m%tail(ilevel)
      ! Loop over cells

@@ -123,15 +123,15 @@ subroutine m_update_time(pst,ilevel,done)
         if(r%hydro)then
 #ifdef MHD
            write(*,779)c_bold()//c_yellow(),g%nstep_coarse,c_reset(),mcons,econs,trim(estr),g%ekin_tot,g%eint_tot,g%emag_tot
+779        format(' ',a,'Main step= ',i0,a,' mcons=',1pe9.2,' econs=',1pe9.2,a,' ekin=',1pe9.2,' eint=',1pe9.2,' emag=',1pe9.2)
 #else
            write(*,778)c_bold()//c_yellow(),g%nstep_coarse,c_reset(),mcons,econs,trim(estr),g%ekin_tot,g%eint_tot
+778        format(' ',a,'Main step= ',i0,a,' mcons=',1pe9.2,' econs=',1pe9.2,a,' ekin=',1pe9.2,' eint=',1pe9.2)
 #endif
         else
            write(*,777)c_bold()//c_yellow(),g%nstep_coarse,c_reset(),mcons,econs,trim(estr),g%ekin_tot
         end if
 777     format(' ',a,'Main step= ',i0,a,' mcons=',1pe9.2,' econs=',1pe9.2,a,' ekin=',1pe9.2)
-778     format(' ',a,'Main step= ',i0,a,' mcons=',1pe9.2,' econs=',1pe9.2,a,' ekin=',1pe9.2,' eint=',1pe9.2)
-779     format(' ',a,'Main step= ',i0,a,' mcons=',1pe9.2,' econs=',1pe9.2,a,' ekin=',1pe9.2,' eint=',1pe9.2,' emag=',1pe9.2)
 
         !----------------------------------------------
         ! Output fine step information and used memory

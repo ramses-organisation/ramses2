@@ -16,7 +16,7 @@ subroutine pack_fetch_refine(mesh,igrid,msg_size,msg_array)
   integer::msg_size
   integer,dimension(1:msg_size),optional::msg_array
 
-  integer::idim,ind,ivar
+  integer::ind,ivar
   type(msg_large_realdp)::msg
 
   do ind=1,twotondim
@@ -44,9 +44,9 @@ subroutine pack_fetch_refine(mesh,igrid,msg_size,msg_array)
 #endif
 
 #ifdef GRAV
-  do idim=1,ndim
+  do ivar=1,ndim
      do ind=1,twotondim
-        msg%realdp_poisson(ind,idim)=mesh%f(ind,idim,igrid)
+        msg%realdp_poisson(ind,ivar)=mesh%f(ind,ivar,igrid)
      end do
   end do
   do ind=1,twotondim
@@ -91,7 +91,7 @@ subroutine unpack_fetch_refine(mesh,igrid,msg_size,msg_array,hash_key)
   integer,dimension(1:msg_size),optional::msg_array
   integer(kind=8),dimension(0:ndim)::hash_key
 
-  integer::idim,ind,ivar
+  integer::ind,ivar
   type(msg_large_realdp)::msg
 
   mesh%grid(igrid)%lev=hash_key(0)
@@ -123,9 +123,9 @@ subroutine unpack_fetch_refine(mesh,igrid,msg_size,msg_array,hash_key)
 #endif
 
 #ifdef GRAV
-  do idim=1,ndim
+  do ivar=1,ndim
      do ind=1,twotondim
-        mesh%f(ind,idim,igrid)=msg%realdp_poisson(ind,idim)
+        mesh%f(ind,ivar,igrid)=msg%realdp_poisson(ind,ivar)
      end do
   end do
   do ind=1,twotondim

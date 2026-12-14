@@ -80,6 +80,8 @@ subroutine init_xion(r,g,m,tables,ilevel)
   type(mesh_t)::m
   type(neq_cooling_t)::tables
   integer::ilevel
+
+#ifdef HYDRO
   integer::i,ind,igrid,idim,ngrid,nleaf
   real(kind=8)::scale_nH,scale_T2,scale_l,scale_d,scale_t,scale_v
   real(kind=8)::mu,x,ss_factor
@@ -101,7 +103,6 @@ subroutine init_xion(r,g,m,tables,ilevel)
   ! Conversion factor from user units to cgs units
   call units(r,g,scale_l,scale_t,scale_d,scale_v,scale_nH,scale_T2)
 
-#ifdef HYDRO
   ! Loop over cells
   do ind=1,twotondim
      ! Loop over octs with vector sweeps
@@ -267,8 +268,8 @@ subroutine init_xion(r,g,m,tables,ilevel)
      ! End loop over grid
   end do
   ! End loop over cells
-#endif
   end associate
+#endif
 
 end subroutine init_xion
 !#########################################################################
@@ -309,17 +310,23 @@ subroutine calc_equilibrium_xion(s, uold, &
 #endif
   integer::ilevel
   real(kind=8),dimension(nion)::xion
-!-------------------------------------------------------------------------
-  integer::ip, iI, idim, iNp
+
+#ifdef HYDRO
+
+  !-------------------------------------------------------------------------
+  integer::ip, idim, iNp
   real(kind=8)::scale_nH, scale_T2, scale_l, scale_d, scale_t, scale_v
-  real(kind=8)::scale_Np,scale_Fp,nH,T2,ekk,err,emag,mu,Zsolar,ss_factor
+  real(kind=8)::nH,T2,ekk,err,emag,mu,Zsolar,ss_factor
   real(kind=8),dimension(nion)::phI_rates    ! Photoionization rates [s-1]
   real(kind=8),dimension(7)::ns              !          Species abundances
 #if NENER>0
   integer::irad
 #endif
-!-------------------------------------------------------------------------
-#ifdef HYDRO
+#ifdef DO_RT
+  integer::iI
+  real(kind=8)::scale_Np,scale_Fp
+#endif
+  !-------------------------------------------------------------------------
   ! Conversion factor from user units to cgs units
   call units(s%r,s%g,scale_l,scale_t,scale_d,scale_v,scale_nH,scale_T2)
 #ifdef DO_RT

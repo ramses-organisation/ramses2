@@ -301,6 +301,7 @@ subroutine output_clump_field(s,filename)
   !----------------------------------------------------------------
   ! This routine output the peak patch fields for each processor
   !----------------------------------------------------------------
+#ifdef GRAV
   integer::ilevel,igrid,ilun,i,nchunk
   integer(kind=8),dimension(s%r%levelmin:s%r%nlevelmax)::nskip
   integer(kind=8)::offset,nbyte
@@ -308,8 +309,6 @@ subroutine output_clump_field(s,filename)
   type(pio_t)::f
 
   associate(g=>s%g,r=>s%r,m=>s%m,mdl=>s%mdl)
-
-#ifdef GRAV
 
   ! Buffer octs to write in large chunks (flag1, flag2, rho)
   nchunk=max(1,nbuf_io/(4*twotondim*3))
@@ -340,9 +339,9 @@ subroutine output_clump_field(s,filename)
 
   deallocate(pbuf)
 
-#endif
-
   end associate
+
+#endif
 
 end subroutine output_clump_field
 !###################################################

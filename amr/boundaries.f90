@@ -48,8 +48,15 @@ subroutine init_bound_refine(r,g,m,igrid,igrid_ref,ibound)
   integer::igrid
   integer::igrid_ref
   integer::ibound
+#ifdef DO_RT
   real(kind=8)::scale_nH, scale_T2, scale_l, scale_d, scale_t, scale_v
   real(kind=8)::scale_np, scale_fp
+#endif
+
+  integer::idim, ind
+  real(kind=8)::dx
+  real(kind=8),dimension(1:nvector,1:ndim)::xx
+  integer::type, dir, shift, nstride
 
   integer,dimension(1:8,1:3)::ref_right=reshape(&
        & (/ 0,1,0,3,0,5,0,7,&
@@ -59,6 +66,13 @@ subroutine init_bound_refine(r,g,m,igrid,igrid_ref,ibound)
        & (/ 2,0,4,0,6,0,8,0,&
        &    3,4,0,0,7,8,0,0,&
        &    5,6,7,8,0,0,0,0/),(/8,3/))
+
+#ifdef GRAV
+  real(kind=8),dimension(1:nvector,1:ndim)::ff
+  real(kind=8),dimension(1:nvector)::phi
+#endif
+
+#ifdef HYDRO
   integer,dimension(1:8,1:3)::ind1_right=reshape(&
        & (/ 2,1,4,3,6,5,8,7,&
        &    3,4,1,2,7,8,5,6,&
@@ -75,22 +89,21 @@ subroutine init_bound_refine(r,g,m,igrid,igrid_ref,ibound)
        & (/ 2,2,4,4,6,6,8,8,&
        &    3,4,3,4,7,8,7,8,&
        &    5,6,7,8,5,6,7,8/),(/8,3/))
-
-  integer::idim, ind, ivar, irad
-  integer::type, dir, shift, nstride
-  real(kind=8)::reverse, ek_bound
-  real(kind=8),dimension(1:nvector,1:ndim)::xx
   real(kind=8),dimension(1:nvector,1:nvar)::uu
   real(kind=8),dimension(1:nvector,1:nvar)::qq
-  real(kind=8),dimension(1:nvector,1:ndim)::ff
-  real(kind=8),dimension(1:nvector)::phi
-  real(kind=8)::dx,rr,vx,vy,vz,pp,eint,ekin,emag,erad
+  integer::ivar
+  real(kind=8)::reverse, ek_bound
+  real(kind=8)::rr,vx,vy,vz,pp,eint,ekin,emag,erad
+#endif
 #if defined(MHD) && NDIM>1
   integer::alt
   real(kind=8)::bface,dbn
 #endif
 #ifdef DO_CR
   real(kind=8),dimension(1:nvector,1:ncruvar)::cruu
+#endif
+#if NENER>0
+  integer::irad
 #endif
 
   type = r%bound_type(ibound)
@@ -531,12 +544,12 @@ subroutine init_bound_phi(r,g,m,igrid,igrid_ref,ibound)
   integer::igrid_ref
   integer::ibound
 
+#ifdef GRAV
+
   integer::idim, ind, nstride
   real(kind=8)::dx
   real(kind=8),dimension(1:nvector,1:ndim)::xx
   real(kind=8),dimension(1:nvector)::pp
-
-#ifdef GRAV
 
   ! Mesh size at level ilevel in code units
   dx=r%boxlen/2**m%grid(igrid)%lev
@@ -571,9 +584,9 @@ subroutine init_bound_mg(r,g,m,igrid,igrid_ref,ibound)
   integer::igrid_ref
   integer::ibound
 
+#ifdef GRAV
   integer::ind
 
-#ifdef GRAV
   do ind=1,twotondim
      m%phi(ind,igrid)=0.0
      m%f(ind,3,igrid)=-1
@@ -595,12 +608,12 @@ subroutine init_bound_grav(r,g,m,igrid,igrid_ref,ibound)
   integer::igrid_ref
   integer::ibound
 
+#ifdef GRAV
+
   integer::idim, ind, nstride
   real(kind=8)::dx
   real(kind=8),dimension(1:nvector,1:ndim)::xx
   real(kind=8),dimension(1:nvector,1:ndim)::ff
-
-#ifdef GRAV
 
   ! Without the Poisson solver, boundary grids have no force
   if(.not.r%poisson)then

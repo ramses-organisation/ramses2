@@ -34,9 +34,12 @@ subroutine m_rho_fine(pst,ilevel,rtype)
   ! refinement, and inside their level, they are sorted according to
   ! their grid Hilbert order.
   !------------------------------------------------------------------
+  integer::i
+#ifdef GRAV
   type(multipole_t)::multipole_tot
-  integer::i,input_size
+  integer::input_size
   integer,dimension(1:2)::input_array
+#endif
   associate(r=>pst%s%r,g=>pst%s%g,m=>pst%s%m,p=>pst%s%p,mdl=>pst%s%mdl)
 
   if(m%noct_tot(ilevel)==0)return
@@ -329,10 +332,13 @@ subroutine multipole_split_cells(s,ilevel)
   ! For pure particle runs, this is not necessary and the
   ! routine is not even called.
   !-------------------------------------------------------------------
-  integer::ind,ivar,ioct,icell,igrid
-  real(kind=8)::average
+  integer::ioct,icell,igrid
   integer(kind=8),dimension(0:ndim)::hash_key
   type(msg_realdp)::dummy_realdp
+#ifdef HYDRO
+  real(kind=8)::average
+  integer::ind,ivar
+#endif
 
   associate(r=>s%r,g=>s%g,m=>s%m,mdl=>s%mdl)
 
@@ -377,12 +383,12 @@ subroutine init_flush_multipole(mesh,igrid,hash_key)
   integer::igrid
   integer(kind=8),dimension(0:ndim)::hash_key
 
+#ifdef HYDRO
   integer::ind,ivar
 
   mesh%grid(igrid)%lev=hash_key(0)
   mesh%grid(igrid)%ckey(1:ndim)=hash_key(1:ndim)
 
-#ifdef HYDRO
   do ivar=1,ndim+1
      do ind=1,twotondim
         mesh%unew(ind,ivar,igrid)=0.0
@@ -404,18 +410,18 @@ subroutine pack_flush_multipole(mesh,igrid,msg_size,msg_array)
   integer::msg_size
   integer,dimension(1:msg_size),optional::msg_array
 
+#ifdef HYDRO
   integer::ind,ivar
   type(msg_realdp)::msg
 
-#ifdef HYDRO
   do ivar=1,ndim+1
      do ind=1,twotondim
         msg%realdp(ind,ivar)=mesh%unew(ind,ivar,igrid)
      end do
   end do
-#endif
 
   msg_array=transfer(msg,msg_array)
+#endif
 
 end subroutine pack_flush_multipole
 !################################################################
@@ -432,6 +438,7 @@ subroutine unpack_flush_multipole(mesh,igrid,msg_size,msg_array,hash_key)
   integer,dimension(1:msg_size),optional::msg_array
   integer(kind=8),dimension(0:ndim)::hash_key
 
+#ifdef HYDRO
   integer::ind,ivar
   type(msg_realdp)::msg
 
@@ -439,7 +446,6 @@ subroutine unpack_flush_multipole(mesh,igrid,msg_size,msg_array,hash_key)
   mesh%grid(igrid)%ckey(1:ndim)=hash_key(1:ndim)
   msg=transfer(msg_array,msg)
 
-#ifdef HYDRO
   do ivar=1,ndim+1
      do ind=1,twotondim
         if(mesh%grid(igrid)%refined(ind))then
@@ -577,7 +583,10 @@ subroutine cic_multipole(s,ilevel)
   integer,dimension(1:ndim,1:twotondim)::ckey
   integer(kind=8),dimension(0:ndim)::hash_nbor
   integer::inbor,ioct,ind,idim,icell,igrid
-  real(kind=8)::dx_loc,vol_loc,mmm,mask
+  real(kind=8)::dx_loc,vol_loc,mmm
+#ifdef HYDRO
+  real(kind=8)::mask
+#endif
   type(msg_twin_realdp)::dummy_twin_realdp
 
   associate(r=>s%r,g=>s%g,m=>s%m,mdl=>s%mdl)
@@ -597,6 +606,8 @@ subroutine cic_multipole(s,ilevel)
 
      ! Loop over cells
      do ind=1,twotondim
+
+        mmm=0d0
 
 #ifdef HYDRO
         ! Compute pseudo particle mass

@@ -1183,7 +1183,9 @@ subroutine update_UV_rates(r, tables, aexp)
   ! photoheating [erg s-1] rates per neutral species, switched on below
   ! z_reion. Off with DO_RT: the UV field is then left to the RT itself.
   !-------------------------------------------------------------------------
+#ifndef DO_RT
   use photoionization_UVB_module, only: update_UVB, HM12_UVB_z
+#endif
   implicit none
   type(run_t)::r
   type(neq_cooling_t)::tables
@@ -1192,8 +1194,8 @@ subroutine update_UV_rates(r, tables, aexp)
   real(kind=8)::z
   !-------------------------------------------------------------------------
   tables%UVrates=0d0
-#ifndef DO_RT
   z=1d0/aexp-1d0
+#ifndef DO_RT
   if(.not.r%haardt_madau .or. z>=r%z_reion)return
   call update_UVB(z)                         ! Zero above the last HM12 redshift
   tables%UVrates(r%ixHII,:)=HM12_UVB_z(1,1,:)     ! HI   -> HII

@@ -286,7 +286,9 @@ subroutine init_refine_restart(s,ilevel,ncpu_file,levelmin_file,nlevelmax_file,n
   real(dp),dimension(1:twotondim,1:nvar)::uold
   real(dp),dimension(1:twotondim,1:nrtvar)::rtuold
   real(dp),dimension(1:twotondim,1:ncruvar)::cruold
+#ifdef MHD
   real(dp),dimension(1:twotondim,1:6)::bold
+#endif
   real(dp),dimension(1:twotondim,1:3)::f
   real(dp),dimension(1:twotondim)::phi
 

@@ -162,7 +162,10 @@ subroutine sink_formation(r,g,m,p,c,msink_loc)
   integer(kind=8),dimension(0:g%ncpu)::nsink_cum
   integer,dimension(1:g%ncpu)::nsink_cpu
   integer::i,j,icpu,ilevel,nsink_loc,igrid,ind,idim
-  real(kind=8)::purity,mgas,mseed,dgas,dseed,mass_frac
+  real(kind=8)::purity,mseed
+#ifdef HYDRO
+  real(kind=8)::mgas,dgas,dseed,mass_frac
+#endif
   logical::ok
 
 #if NDIM>2

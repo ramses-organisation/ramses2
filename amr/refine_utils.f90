@@ -550,7 +550,7 @@ subroutine pack_flush_refine(mesh,igrid,msg_size,msg_array)
   integer::msg_size
   integer,dimension(1:msg_size),optional::msg_array
 
-  integer::ind,ivar,idim
+  integer::ind,ivar
   type(msg_large_realdp)::msg
 
 #ifdef HYDRO
@@ -570,9 +570,9 @@ subroutine pack_flush_refine(mesh,igrid,msg_size,msg_array)
 #endif
 
 #ifdef GRAV
-  do idim=1,ndim
+  do ivar=1,ndim
      do ind=1,twotondim
-        msg%realdp_poisson(ind,idim)=mesh%f(ind,idim,igrid)
+        msg%realdp_poisson(ind,ivar)=mesh%f(ind,ivar,igrid)
      end do
   end do
   do ind=1,twotondim
@@ -617,7 +617,7 @@ subroutine unpack_flush_refine(mesh,igrid,msg_size,msg_array,hash_key)
   integer,dimension(1:msg_size),optional::msg_array
   integer(kind=8),dimension(0:ndim)::hash_key
 
-  integer::ind,ivar,idim
+  integer::ind,ivar
   type(msg_large_realdp)::msg
 
   mesh%grid(igrid)%lev=hash_key(0)
@@ -645,9 +645,9 @@ subroutine unpack_flush_refine(mesh,igrid,msg_size,msg_array,hash_key)
 #endif
 
 #ifdef GRAV
-  do idim=1,ndim
+  do ivar=1,ndim
      do ind=1,twotondim
-        mesh%f(ind,idim,igrid)=msg%realdp_poisson(ind,idim)
+        mesh%f(ind,ivar,igrid)=msg%realdp_poisson(ind,ivar)
      end do
   end do
   do ind=1,twotondim
@@ -774,15 +774,16 @@ subroutine make_new_oct(s,iparent,icell,ilevel)
   ! The parent cell is labeled with the parent oct index iparent
   ! and the cell index icell (from 1 to 8).
   !--------------------------------------------------------------
-  integer::idim,ivar,ind,ichild,inbor,nstride,grid_cpu
+  integer::idim,ind,ichild,nstride,grid_cpu
   integer(kind=8),dimension(1:nhilbert)::hk
   integer(kind=8),dimension(1:ndim)::ix
   integer(kind=8),dimension(1:ndim)::cart_key
   integer(kind=8),dimension(0:ndim)::hash_key
+#ifdef HYDRO
+  logical::ok
+  integer::ivar,inbor
   integer,dimension(0:twondim)::ind_nbor
   integer,dimension(0:twondim)::igrid_nbor
-  logical::ok
-#ifdef HYDRO
   real(kind=8),dimension(0:twondim,1:nvar)::u1
   real(kind=8),dimension(1:twotondim,1:nvar)::u2
 #endif

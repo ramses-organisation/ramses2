@@ -123,9 +123,9 @@ subroutine set_unew(r,g,m,ilevel)
   ! This routine sets array unew to its initial value uold before calling
   ! the hydro scheme. unew is set to zero in virtual boundaries.
   !--------------------------------------------------------------------------
+#ifdef HYDRO
   integer::i
 
-#ifdef HYDRO
   ! Set unew to uold for myid cells
   !$OMP PARALLEL DO
   do i = m%head(ilevel),m%tail(ilevel)
@@ -135,7 +135,7 @@ subroutine set_unew(r,g,m,ilevel)
 #endif
   end do
   !$OMP END PARALLEL DO
-#endif
+
 #ifdef MHD
   ! Set bnew to bold for myid cells
   !$OMP PARALLEL DO
@@ -143,6 +143,8 @@ subroutine set_unew(r,g,m,ilevel)
      m%bnew(:,:,i) = m%bold(:,:,i)
   end do
   !$OMP END PARALLEL DO
+#endif
+
 #endif
 
 end subroutine set_unew
@@ -192,16 +194,16 @@ subroutine set_uold(r,g,m,ilevel)
   ! This routine sets array uold to its new value unew
   ! after the hydro step.
   !---------------------------------------------------------
+#ifdef HYDRO
   integer::i
 
-#ifdef HYDRO
   ! Set uold to unew
   !$OMP PARALLEL DO
   do i = m%head(ilevel),m%tail(ilevel)
      m%uold(:,:,i) = m%unew(:,:,i)
   end do
   !$OMP END PARALLEL DO
-#endif
+
 #ifdef MHD
   ! Set bold to bnew
   !$OMP PARALLEL DO
@@ -209,6 +211,8 @@ subroutine set_uold(r,g,m,ilevel)
      m%bold(:,:,i) = m%bnew(:,:,i)
   end do
   !$OMP END PARALLEL DO
+#endif
+
 #endif
 
 end subroutine set_uold
@@ -262,7 +266,8 @@ subroutine godfine1(s,ind_grid,ilevel,h)
   ! and stored in array unew(:), both at the current level and at the
   ! coarser level if necessary.
   !-------------------------------------------------------------------
-  integer::ivar,idim,ind,ind_son,ind_oct
+#ifdef HYDRO
+  integer::ivar,idim,ind_son,ind_oct
   integer::icell,inbor,ipass
   integer::i0,j0,k0,i1,j1,k1,i2,j2,k2,i3,j3,k3
   integer::ii0,jj0,kk0,ii1,jj1,kk1
@@ -278,22 +283,25 @@ subroutine godfine1(s,ind_grid,ilevel,h)
   logical,dimension(1:twondim)::refined
   integer,dimension(1:3,1:6),save::shift=reshape(&
        & (/-1,0,0,1,0,0,0,-1,0,0,1,0,0,0,-1,0,0,1/),(/3,6/))
-  integer::igrid1,igrid2,igrid3,igridn
+  integer::igrid1,igrid2,igrid3,igridn,ind
   integer::icell1,icell2,icell3
   real(kind=8)::dflux,dflux_x,dflux_y,dflux_z,weight
   integer,dimension(1:twondim)::igrid_son_nbor
+  integer(kind=8),dimension(0:ndim)::hash_son_nbor
+  logical::ok1,ok2,ok3
 #endif
   integer,dimension(1:ndim)::ckey_corner,ckey
-  integer(kind=8),dimension(0:ndim)::hash_nbor,hash_son_nbor
+  integer(kind=8),dimension(0:ndim)::hash_nbor
   integer,dimension(0:twondim)::ind_nbor
   integer,dimension(0:twondim)::igrid_nbor
   real(kind=8)::dx,oneontwotondim
   real(kind=8),dimension(0:twondim  ,1:nvar)::u1
   real(kind=8),dimension(1:twotondim,1:nvar)::u2
   logical::okx,oky,okz,oknbor
-  logical::ok1,ok2,ok3
   integer::igrid,ichild
+#ifdef TRCFLX
   real(kind=8)::fluxL,fluxR
+#endif
 
 #ifdef MHD
   jj(1:8,1)=(/4,1,4,1,4,1,4,1/)
@@ -303,8 +311,6 @@ subroutine godfine1(s,ind_grid,ilevel,h)
   i2min=0; i2max=0; j2min=0; j2max=0; k2min=0; k2max=0
   i3min=1; i3max=1; j3min=1; j3max=1; k3min=1; k3max=1
   okx=.true.; oky=.true.; okz=.true.
-
-#ifdef HYDRO
 
   associate(r=>s%r,g=>s%g,m=>s%m,mdl=>s%mdl)
 
@@ -1352,12 +1358,12 @@ subroutine init_flush_godunov(mesh,igrid,hash_key)
   integer::igrid
   integer(kind=8),dimension(0:ndim)::hash_key
 
+#ifdef HYDRO
   integer::ind,ivar
 
   mesh%grid(igrid)%lev=int(hash_key(0),kind=4)
   mesh%grid(igrid)%ckey(1:ndim)=int(hash_key(1:ndim),kind=4)
 
-#ifdef HYDRO
   do ivar=1,nvar
      do ind=1,twotondim
         mesh%unew(ind,ivar,igrid)=0.0d0
@@ -1366,7 +1372,6 @@ subroutine init_flush_godunov(mesh,igrid,hash_key)
 #ifdef TRCFLX
   mesh%mflux(:,:,igrid)=0.0d0
 #endif
-#endif
 
 #ifdef MHD
   do ivar=1,6
@@ -1374,6 +1379,8 @@ subroutine init_flush_godunov(mesh,igrid,hash_key)
         mesh%bnew(ind,ivar,igrid)=0.0d0
      end do
   end do
+#endif
+
 #endif
 
 end subroutine init_flush_godunov
@@ -1391,19 +1398,20 @@ subroutine pack_flush_godunov(mesh,igrid,msg_size,msg_array)
   integer::msg_size
   integer,dimension(1:msg_size),optional::msg_array
 
+#ifdef HYDRO
   integer::ind,ivar
   type(msg_large_realdp)::msg
 
-#ifdef HYDRO
   do ivar=1,nvar
      do ind=1,twotondim
         msg%realdp_hydro(ind,ivar)=mesh%unew(ind,ivar,igrid)
      end do
   end do
+
 #ifdef TRCFLX
   msg%realdp_mflux=mesh%mflux(:,:,igrid)
 #endif
-#endif
+
 #ifdef MHD
   do ivar=1,6
      do ind=1,twotondim
@@ -1413,6 +1421,8 @@ subroutine pack_flush_godunov(mesh,igrid,msg_size,msg_array)
 #endif
 
   msg_array=transfer(msg,msg_array)
+
+#endif
 
 end subroutine pack_flush_godunov
 !###########################################################
@@ -1430,6 +1440,7 @@ subroutine unpack_flush_godunov(mesh,igrid,msg_size,msg_array,hash_key)
   integer,dimension(1:msg_size),optional::msg_array
   integer(kind=8),dimension(0:ndim)::hash_key
 
+#ifdef HYDRO
   integer::ind,ivar
   type(msg_large_realdp)::msg
 
@@ -1437,15 +1448,14 @@ subroutine unpack_flush_godunov(mesh,igrid,msg_size,msg_array,hash_key)
   mesh%grid(igrid)%ckey(1:ndim)=int(hash_key(1:ndim),kind=4)
   msg=transfer(msg_array,msg)
 
-#ifdef HYDRO
   do ivar=1,nvar
      do ind=1,twotondim
         mesh%unew(ind,ivar,igrid)=mesh%unew(ind,ivar,igrid)+msg%realdp_hydro(ind,ivar)
      end do
   end do
+
 #ifdef TRCFLX
   mesh%mflux(:,:,igrid)=mesh%mflux(:,:,igrid)+msg%realdp_mflux
-#endif
 #endif
 
 #ifdef MHD
@@ -1454,6 +1464,8 @@ subroutine unpack_flush_godunov(mesh,igrid,msg_size,msg_array,hash_key)
         mesh%bnew(ind,ivar,igrid)=mesh%bnew(ind,ivar,igrid)+msg%realdp_mhd(ind,ivar)
      end do
   end do
+#endif
+
 #endif
 
 end subroutine unpack_flush_godunov

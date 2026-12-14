@@ -1528,7 +1528,9 @@ subroutine cmpflxm(qm,im1,im2,jm1,jm2,km1,km2, &
   integer::n
 #endif
   real(kind=8)::switch_llf_dmin,switch_llf_pmin
+#ifdef MHD
   logical::switch_to_llf
+#endif
 
   riemann=params%riemann
   switch_llf_dmin=params%switch_llf_dmin

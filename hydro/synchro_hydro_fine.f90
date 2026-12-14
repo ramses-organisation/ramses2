@@ -80,11 +80,11 @@ subroutine synchro_hydro_fine(r,m,ilevel,dteff)
   !--------------------------------------------------------------
   ! Add gravity source terms to uold with time step dteff.
   !--------------------------------------------------------------
+#ifdef HYDRO
   integer::igrid,ind
   integer::idim
   real(kind=8)::ener
 
-#ifdef HYDRO
   ! Loop over octs
   do igrid=m%head(ilevel),m%tail(ilevel)
      ! Loop over cells
@@ -169,10 +169,10 @@ subroutine gravity_hydro_fine(r,g,m,ilevel)
   ! with only half a time step. Only the momentum and the
   ! total energy are modified in array unew.
   !--------------------------------------------------------------
+#ifdef HYDRO
   integer::igrid,ind
   real(kind=8)::d,u,v,w,e_kin,e_prim,d_old,fact
 
-#ifdef HYDRO
 
   if(r%verbose.and.g%myid==1)write(*,'("   Entering gravity_hydro_fine for level ",I2)')ilevel
 

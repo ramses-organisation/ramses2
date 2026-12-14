@@ -38,11 +38,13 @@ subroutine cr_input_condinit(r,g,m,ilevel)
   integer::ilevel
 
   ! Local variables
-  integer::igrid,ngrid,ind,idim,nstride,i,ivar
-  !integer::l
+  integer::igrid,ngrid,ind,idim,nstride,i
   real(kind=8),dimension(1:nvector,1:ndim)::xx
   real(kind=8),dimension(1:nvector,1:ncruvar)::qq
   real(kind=8)::dx
+#ifdef DO_CR
+  integer::ivar
+#endif
 
   if(m%noct(ilevel)==0)return
   !-----------------------------------------------------------

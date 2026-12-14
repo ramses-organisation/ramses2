@@ -381,10 +381,10 @@ subroutine mdl_wait(pst)
   end type generic
 
   procedure(ramses_function),pointer::mdl_function
-  type(generic),pointer::ipar,opar
 
 #ifndef WITHOUTMPI
 
+  type(generic),pointer::ipar,opar
   logical::stop_order_received,order_received
   integer::order_id,order_tag=101,output_tag=203,output_id
   integer,dimension(MPI_STATUS_SIZE)::order_status,output_status
@@ -470,10 +470,10 @@ subroutine init_cache(mdl)
   implicit none
   type(mdl_t)::mdl
 
-  integer::ncpu,ibuf
-  type(msg_large_realdp)::dummy_large_realdp
+  integer::ncpu
 #ifndef WITHOUTMPI
-  integer::info
+  type(msg_large_realdp)::dummy_large_realdp
+  integer::info,ibuf
 #endif
 
   ncpu=mdl_threads(mdl)
@@ -530,9 +530,9 @@ subroutine kill_cache(mdl)
   implicit none
   type(mdl_t)::mdl
 
-  integer::ibuf
-
 #ifndef WITHOUTMPI
+
+  integer::ibuf
 
   do ibuf=1,mdl%nbuffer_fetch
      deallocate(mdl%send_fetch(ibuf)%array)
@@ -566,8 +566,11 @@ subroutine init_cache_clump(mdl)
   implicit none
   type(mdl_t)::mdl
 
-  integer::ncpu,ibuf
+  integer::ncpu
+#ifndef WITHOUTMPI
+  integer::ibuf
   type(msg_unbind_clump)::dummy_large_clump
+#endif
 
   ncpu=mdl_threads(mdl)
 
@@ -620,9 +623,9 @@ subroutine kill_cache_clump(mdl)
   implicit none
   type(mdl_t)::mdl
 
-  integer::ibuf
-
 #ifndef WITHOUTMPI
+
+  integer::ibuf
 
   do ibuf=1,mdl%nbuffer_fetch_clump
      deallocate(mdl%send_fetch_clump(ibuf)%array)
@@ -672,15 +675,14 @@ subroutine check_mail(mdl,comm_id)
   ! It can be a flush message, and the routine
   ! unpacks it and combine it in the local memory.
   !
+#ifndef WITHOUTMPI
   integer::i,info,iskip
   integer::grid_cpu,peak_cpu,ilevel,itile,ntile_reply,nflush,ibuf
   integer::buffer_size_fetch_array,buffer_size_msg_array
   integer::buffer_size_fetch_array_clump,buffer_size_msg_array_clump
   logical::comm_completed,request_received,flush_received=.false.
-#ifndef WITHOUTMPI
   integer,dimension(MPI_STATUS_SIZE)::reply_status,request_status,flush_status,comm_status
   integer,dimension(MPI_STATUS_SIZE)::reply_status_clump,request_status_clump,flush_status_clump
-#endif
   integer(kind=8), dimension(1:nhilbert)::hk
   integer(kind=8), dimension(1:ndim)::ix
   integer(kind=8), dimension(0:ndim)::hash_key,hash_child
@@ -691,8 +693,6 @@ subroutine check_mail(mdl,comm_id)
   type(msg_large_realdp)::dummy_large_realdp
   type(msg_unbind_clump)::dummy_large_clump
   logical::child_exist
-
-#ifndef WITHOUTMPI
 
   associate(m=>mdl%m,c=>mdl%c)
 
@@ -1002,11 +1002,14 @@ subroutine destage(mdl,igrid)
   ! It assembles flush messages, and when the message
   ! buffer is full, it sends it to the target CPU.
   !
+  integer(kind=8),dimension(0:ndim)::hash_key
+
+#ifndef WITHOUTMPI
   integer::info,icache,iflush,grid_cpu,ibuf
   integer::send_flush_id,iskip,nflush
   integer::buffer_size_flush_array,buffer_size_msg_array
-  integer(kind=8),dimension(0:ndim)::hash_key
   type(msg_large_realdp)::dummy_large_realdp
+#endif
 
   associate(m=>mdl%m)
 
@@ -1102,11 +1105,15 @@ subroutine destage_clump(mdl,local_peak_id)
   ! It assembles flush messages, and when the message
   ! buffer is full, it sends it to the target CPU.
   !
-  integer::info,icache,iflush,peak_cpu,ibuf
+  integer::icache
+  integer(kind=8)::global_peak_id
+
+#ifndef WITHOUTMPI
+  integer::info,iflush,peak_cpu,ibuf
   integer::send_flush_id_clump,iskip,nflush
   integer::buffer_size_flush_array_clump,buffer_size_msg_array_clump
-  integer(kind=8)::global_peak_id
   type(msg_unbind_clump)::dummy_large_clump
+#endif
 
   associate(c=>mdl%c)
 

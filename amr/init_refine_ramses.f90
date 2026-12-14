@@ -255,7 +255,7 @@ subroutine init_refine_ramses(s,ilevel,ncpu_file,levelmin_file,nlevelmax_file,no
   character(LEN=64)::what
 #endif
   integer(kind=8)::iskip_amr=0_8,iskip_hydro=0_8
-  integer::i,n,ind,istart,iend
+  integer::i,ind,istart,iend
   integer::igrid,igrid_start,ileft,iright
   integer(kind=8)::nleft,nright
   character(LEN=flen)::file_amr,file_hydro
@@ -277,6 +277,9 @@ subroutine init_refine_ramses(s,ilevel,ncpu_file,levelmin_file,nlevelmax_file,no
   real(kind=4),dimension(1:twotondim,1:nprim)::qout
 #if NENER>0
   integer::irad
+#endif
+#if NVAR>5+NENER
+  integer::n
 #endif
 
   associate(r=>s%r,g=>s%g,m=>s%m,mdl=>s%mdl)

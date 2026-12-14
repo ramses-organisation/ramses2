@@ -44,8 +44,11 @@ subroutine condinit(r,g,x,q,dx,nn)
 #define COLLAPSE 11
 #define CPAW 12
 
+  real(kind=8)::pi
+#if defined(INIT) || defined(DO_CR)
   integer::i
-  real(kind=8)::xx,yy,zz,rr,theta,pi,xcenter,ttmin,ttmax
+  real(kind=8)::xx,yy,zz,rr,theta,xcenter,ttmin,ttmax
+#endif
 #if INIT==CPAW
   real(kind=8)::ss
 #endif

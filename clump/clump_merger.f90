@@ -24,15 +24,16 @@ subroutine get_peak(s,global_peak_id,local_peak_id,flush_cache,fetch_cache,lock)
   ! This routine implement the cache request for a peak patch
   ! that is in distant MPI memory.
   !-----------------------------------------------------------
-  logical::failed_request
 #ifndef WITHOUTMPI
+  logical::failed_request
   integer,dimension(MPI_STATUS_SIZE)::send_request_status_clump
   integer::info
-#endif
-  integer::i,iskip,ntile_response,icounter,peak_cpu
-  integer::send_request_id_clump,response_id_clump
-  integer(kind=8)::gpid
+  integer::ntile_response,peak_cpu,response_id_clump
+  integer::send_request_id_clump
+  integer::i,iskip,icounter
   integer::lpid
+  integer(kind=8)::gpid
+#endif
 
   associate(g=>s%g,c=>s%c,m=>s%m,mdl=>s%mdl)
 

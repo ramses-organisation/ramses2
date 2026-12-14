@@ -22,17 +22,16 @@ subroutine interpol_hydro(u1,u2,interpol_var,interpol_type,smallr)
   ! interpol_type=2 linear interpolation with Monotonized Central slope
   ! interpol_type=3 linear interpolation with unlimited Central slope
   !----------------------------------------------------------
-#if NENER>0
-  integer::irad
-#endif
+#ifdef HYDRO
   integer::j,ivar,idim,ind,ix,iy,iz
   real(kind=8),dimension(1:8,1:3)::xc
   real(kind=8),dimension(0:twondim)::a
   real(kind=8),dimension(1:ndim)::w
   real(kind=8)::ekin,erad,eint
   logical::pos_ok
-
-#ifdef HYDRO
+#if NENER>0
+  integer::irad
+#endif
 
   ! Set position of cell centers relative to grid center
   do ind=1,twotondim

@@ -412,7 +412,10 @@ contains
     type(part_t)::p
     integer::n_pairs
 
-    integer::i, ipart, ierr
+    integer::i, ipart
+#ifndef WITHOUTMPI
+    integer::ierr
+#endif
 
     ! 1. Initialize flat module arrays
     mass1(1:n_pairs) = 0.0d0

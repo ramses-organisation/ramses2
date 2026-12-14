@@ -93,7 +93,8 @@ subroutine cooling_fine(r,g,m,c,tables,ilevel)
   !-------------------------------------------------------------------
   ! Compute cooling for leaf cells at level ilevel
   !-------------------------------------------------------------------
-  integer::i,ii,jj,ind,igrid,idim,ngrid,nleaf,counter,e_counter
+#ifdef HYDRO
+  integer::i,ii,ind,igrid,idim,ngrid,nleaf
   real(kind=8)::scale_nH,scale_T2,scale_l,scale_d,scale_t,scale_v
   real(kind=8)::dtcool,nH_eos,nCOM
   integer,dimension(1:nvector)::ind_leaf
@@ -102,6 +103,7 @@ subroutine cooling_fine(r,g,m,c,tables,ilevel)
   real(kind=8)::factor1, factor2, factor3
   !  logical,dimension(1:nvector)::cooling_on=.true.
 #ifdef DO_RTZ
+  integer::jj,counter,e_counter
   real(kind=8),dimension(1:n_elements, 1:n_elements, 1:nvector):: xion
 #else
   real(kind=8),dimension(nion, 1:nvector):: xion
@@ -122,7 +124,6 @@ subroutine cooling_fine(r,g,m,c,tables,ilevel)
   integer::irad
 #endif
 
-#ifdef HYDRO
   if(r%verbose.and.g%myid==1)write(*,'("   Entering cooling_fine for level ",I2)')ilevel
 
   ! Conversion factor from user units to cgs units

@@ -30,7 +30,9 @@ subroutine init_neq_chem(r,g,tables)
 
   real(kind=8)::T2_sim
   real(kind=8),dimension(1:nion)::xion_sim
+#ifdef DO_RTZ
   real(kind=8)::xHII_sim
+#endif
 
   if(g%myid==1)write(*,*)'Computing non-equilibrium chemistry model'
 

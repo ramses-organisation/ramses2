@@ -44,11 +44,14 @@ subroutine input_hydro_grafic(mdl,r,g,m,ilevel)
   ! with the grafic format.
   !--------------------------------------
   integer::igrid
-  integer::ind,idim,ivar
+  integer::ind,ivar
   integer::i1,i2,i3,i1_min,i1_max,i2_min,i2_max,i3_min,i3_max
 
   real(kind=8)::scale_nH,scale_T2,scale_l,scale_d,scale_t,scale_v
-  real(kind=8)::dx,rr,vx,vy=0,vz=0,ek,ei,pp,xx1,xx2,xx3,dx_loc
+  real(kind=8)::dx,xx1,xx2,xx3,dx_loc
+#ifdef HYDRO
+  real(kind=8)::rr,vx,vy=0,vz=0,ek,ei,pp
+#endif
 #ifdef MHD
   real(kind=8)::bx,by,bz,bdefault
 #endif
@@ -412,9 +415,9 @@ subroutine input_hydro_grafic(mdl,r,g,m,ilevel)
         m%uold(ind,5,igrid)=ei+ek
 #endif
         ! Compute momentum density
-        do idim=1,3
+        do ivar=1,3
            rr=m%uold(ind,1,igrid)
-           m%uold(ind,idim+1,igrid)=rr*m%uold(ind,idim+1,igrid)
+           m%uold(ind,ivar+1,igrid)=rr*m%uold(ind,ivar+1,igrid)
         end do
 #if NVAR>5
         ! Compute passive scalar density

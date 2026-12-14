@@ -176,18 +176,18 @@ subroutine pack_flush_upload_cr(mesh,igrid,msg_size,msg_array)
   integer::msg_size
   integer,dimension(1:msg_size),optional::msg_array
 
+#ifdef DO_CR
   integer::ind,ivar
   type(msg_realdp)::msg
 
   do ivar=1,ncruvar
      do ind=1,twotondim
-#ifdef DO_CR
         msg%realdp_cr(ind,ivar)=mesh%cruold(ind,ivar,igrid)
-#endif
      end do
   end do
 
   msg_array=transfer(msg,msg_array)
+#endif
 
 end subroutine pack_flush_upload_cr
 !##########################################################################
@@ -242,6 +242,7 @@ subroutine pack_fetch_cr(mesh,igrid,msg_size,msg_array)
   integer::msg_size
   integer,dimension(1:msg_size),optional::msg_array
 
+#ifdef HYDRO
   integer::ind,ivar
   type(msg_realdp)::msg
 
@@ -253,13 +254,12 @@ subroutine pack_fetch_cr(mesh,igrid,msg_size,msg_array)
      endif
   end do
 
-#ifdef HYDRO
   do ivar=1,nvar
      do ind=1,twotondim
         msg%realdp(ind,ivar)=mesh%uold(ind,ivar,igrid)
      end do
   end do
-#endif
+
 #ifdef DO_CR
   do ivar=1,ncruvar
      do ind=1,twotondim
@@ -269,6 +269,8 @@ subroutine pack_fetch_cr(mesh,igrid,msg_size,msg_array)
 #endif
 
   msg_array=transfer(msg,msg_array)
+
+#endif
 
 end subroutine pack_fetch_cr
 !#####################################################################
@@ -287,6 +289,7 @@ subroutine unpack_fetch_cr(mesh,igrid,msg_size,msg_array,hash_key)
   integer,dimension(1:msg_size),optional::msg_array
   integer(kind=8),dimension(0:ndim)::hash_key
 
+#ifdef HYDRO
   integer::ind,ivar
   type(msg_realdp)::msg
 
@@ -302,13 +305,11 @@ subroutine unpack_fetch_cr(mesh,igrid,msg_size,msg_array,hash_key)
      endif
   end do
 
-#ifdef HYDRO
   do ivar=1,nvar
      do ind=1,twotondim
         mesh%uold(ind,ivar,igrid)=msg%realdp(ind,ivar)
      end do
   end do
-#endif
 
 #ifdef DO_CR
   do ivar=1,ncruvar
@@ -316,6 +317,8 @@ subroutine unpack_fetch_cr(mesh,igrid,msg_size,msg_array,hash_key)
         mesh%cruold(ind,ivar,igrid)=msg%realdp_cr(ind,ivar)
      end do
   end do
+#endif
+
 #endif
 
 end subroutine unpack_fetch_cr

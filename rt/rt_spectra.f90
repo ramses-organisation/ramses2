@@ -335,15 +335,17 @@ SUBROUTINE init_SED_table(r, g, SED)
   real(kind=8),allocatable::ages(:), Zs(:), Ls(:), rebAges(:)
   real(kind=8),allocatable::SEDs(:,:,:)           ! SEDs f(lambda,age,met)
   real(kind=8),allocatable::tbl(:,:,:), reb_tbl(:,:,:)
-  integer::i,ia,iz,ip,ii,jj,dum,counter
+  integer::i,ia,iz,ip,ii,dum
   character(len=128)::fZs, fAges, fSEDs                        ! Filenames
   logical::ok,okAge,okZ
   real(kind=8)::dlgA, pL0, pL1, tmp
   integer::locid,ncpu2
-  integer::nv
   integer,parameter::tag=1132
-
-! set nv to the correct value depending on whether we are using rtz or not
+  integer::nv
+#ifdef DO_RTZ
+  integer::jj,counter
+#endif
+  ! set nv to the correct value depending on whether we are using rtz or not
 #ifdef DO_RTZ
   nv=3+2
   do i=1,n_elements
@@ -543,7 +545,7 @@ SUBROUTINE update_SED_group_props(r, g, SED, p)
   type(global_t) :: g
   type(sed_table_t) :: SED
   !-------------------------------------------------------------------------
-  integer :: i, ip, ii, jj, counter
+  integer :: i, ip, ii
 #ifndef WITHOUTMPI
   integer::info
 #endif
@@ -552,6 +554,7 @@ SUBROUTINE update_SED_group_props(r, g, SED, p)
   real(kind=8), dimension(1:nrtgrp) :: sum_L_cpu, sum_L_all
   real(kind=8), dimension(1:nrtgrp) :: sum_egy_cpu, sum_egy_all
 #ifdef DO_RTZ
+  integer :: jj, counter
   real(kind=8), dimension(1:nrtgrp,1:27,1:27) :: csn_star, cse_star
   real(kind=8), dimension(1:nrtgrp,1:27,1:27) :: sum_csn_cpu, sum_csn_all
   real(kind=8), dimension(1:nrtgrp,1:27,1:27) :: sum_cse_cpu, sum_cse_all
@@ -943,7 +946,10 @@ SUBROUTINE write_SED_table(SED, filedir)
   character(len=*) :: filedir
   !-------------------------------------------------------------------------
   character(len=len(filedir)+16) :: filename
-  integer :: ip, i, j, k, nv
+  integer :: ip, i, j, k
+#ifdef DO_RTZ
+  integer :: nv
+#endif
   !-------------------------------------------------------------------------
 
 #ifdef DO_RTZ

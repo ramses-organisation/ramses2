@@ -70,6 +70,8 @@ contains
     ! evolution and feedback routines.
     ! Written by Nicholas Choustikov (Apr 2025)
     !==================================================================
+#ifdef HYDRO
+#if NDIM==3
     ! Local variables
     real(kind=8)::scale_nH,scale_T2,scale_l,scale_d,scale_t,scale_v,factG,unit_yr ! Units
     real(kind=8)::dx_loc,vol_loc,current_time,previous_time
@@ -84,8 +86,6 @@ contains
     real(kind=8),dimension(1:ndim)::vel_gas
     logical::output_file
 
-#ifdef HYDRO
-#if NDIM==3
     associate(r=>s%r,g=>s%g,m=>s%m,mdl=>s%mdl)
 
     if(g%myid==1.and.r%verbose)write(*,*)'Entering sink_evolution...'
@@ -279,12 +279,15 @@ contains
     real(kind=8)::dx_loc,vol_loc
     real(kind=8)::macc_loc,lambda_sonic
     real(kind=8)::dMBH_overdt,dMEd_overdt,rho_inf,cs_gas,rho_av_all
+    real(kind=8),dimension(1:ndim)::vel_gas
     !==================================================================
     ! This is the RAMSES routine for sink (black hole) particle accretion.
     ! For now, it is focused on a simple Bondi-Hoyle-Lyttleton accretion scheme.
     ! The routine modifies hydro variables unew, as well as sink particle properties.
     ! Written by Nicholas Choustikov (Apr 2025)
     !==================================================================
+#ifdef HYDRO
+#if NDIM==3
     ! Local variables
     real(kind=8),dimension(1:ndim,1:nBHnei)::xBHnei
     integer,dimension(1:ndim,1:nBHnei)::ckeynei
@@ -294,9 +297,9 @@ contains
     integer,dimension(1:ndim)::ckey_div
     integer(kind=8),dimension(0:ndim)::hash_nbor
     real(kind=8)::m_acc,e_acc
-    real(kind=8),dimension(1:ndim)::p_acc,l_acc,vel_gas
+    real(kind=8),dimension(1:ndim)::p_acc,l_acc
     real(kind=8),dimension(1:nvar)::passive_acc
-    integer::j,icelln,igridn,idim,ivar
+    integer::j,icelln,igridn,idim
     real(kind=8)::d,e,ethermal,r2_sink,v_bondi,cs,rho_gas,velocity
     real(kind=8)::weight,r_rel
     real(kind=8)::d_acc,m_gas,bondi_mass
@@ -306,12 +309,13 @@ contains
     integer::irad
     real(kind=8)::erad
 #endif
+#if NVAR>5+NENER
+    integer::ivar
+#endif
 #ifdef MHD
     real(kind=8)::bx,by,bz,emag
 #endif
 
-#ifdef HYDRO
-#if NDIM==3
     associate(r=>s%r,g=>s%g,m=>s%m)
 
     if(r%accretion_type==0)return
@@ -753,6 +757,8 @@ contains
     ! depending on the accretion rate.
     ! Written by Nicholas Choustikov (Apr 2025)
     !==================================================================
+#ifdef HYDRO
+#if NDIM==3
     ! Local variables
     real(kind=8),dimension(1:ndim,1:nBH_fb_nei)::xBH_fb_nei
     integer,dimension(1:ndim,1:nBH_fb_nei)::ckey_fb_nei
@@ -773,8 +779,6 @@ contains
 #ifdef MHD
 #endif
 
-#ifdef HYDRO
-#if NDIM==3
     associate(r=>s%r,g=>s%g,m=>s%m)
 
     if(r%verbose_sink)write(*,*)'Entering AGN_feedback...'

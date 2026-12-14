@@ -20,14 +20,13 @@ subroutine m_clump_finder(pst,create_output,keep_alive)
   !-----------------------------------------------------------------------
   ! This is the master routine for the RAMSES clump finder.
   !-----------------------------------------------------------------------
+#if NDIM==3 && defined(GRAV)
   character(LEN=5)::nchar
   character(LEN=flen)::filename,filedir
   integer,dimension(1:flen/4)::input_array
   double precision::ttend, ttstart=0.0
   integer::dummy(1)
   integer::ic
-
-#if NDIM==3 && defined(GRAV)
 
   associate(r=>pst%s%r,g=>pst%s%g,mdl=>pst%s%mdl,p=>pst%s%p,star=>pst%s%star,sink=>pst%s%sink,tree=>pst%s%tree)
 

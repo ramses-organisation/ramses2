@@ -355,23 +355,23 @@ subroutine init_flush_cr_source_terms(mesh,igrid,hash_key)
   integer::igrid
   integer(kind=8),dimension(0:ndim)::hash_key
 
+#ifdef HYDRO
   integer::ind,ivar
 
   mesh%grid(igrid)%lev=hash_key(0)
   mesh%grid(igrid)%ckey(1:ndim)=hash_key(1:ndim)
-#ifdef HYDRO
   do ivar=1,nvar ! Joki: not sure this is needed. hydro vars are updated though...
      do ind=1,twotondim
         mesh%unew(ind,ivar,igrid)=0.0d0
      enddo
   enddo
-#endif
 #ifdef DO_CR
   do ivar=1,ncruvar
      do ind=1,twotondim
         mesh%crunew(ind,ivar,igrid)=0.0d0
      enddo
   enddo
+#endif
 #endif
 
 end subroutine init_flush_cr_source_terms
@@ -390,26 +390,26 @@ subroutine pack_flush_cr_source_terms(mesh,igrid,msg_size,msg_array)
   integer::msg_size
   integer,dimension(1:msg_size),optional::msg_array
 
+#ifdef HYDRO
   integer::ind,ivar
   type(msg_large_realdp)::msg
 
-#ifdef HYDRO
   do ivar=1,nvar
      do ind=1,twotondim
         msg%realdp_hydro(ind,ivar)=mesh%unew(ind,ivar,igrid)
      end do
   end do
-#endif
 
+#ifdef DO_CR
   do ivar=1,ncruvar
      do ind=1,twotondim
-#ifdef DO_CR
         msg%realdp_cr(ind,ivar)=mesh%crunew(ind,ivar,igrid)
-#endif
      end do
   end do
+#endif
 
   msg_array=transfer(msg,msg_array)
+#endif
 
 end subroutine pack_flush_cr_source_terms
 !###########################################################
@@ -428,6 +428,7 @@ subroutine unpack_flush_cr_source_terms(mesh,igrid,msg_size,msg_array,hash_key)
   integer,dimension(1:msg_size),optional::msg_array
   integer(kind=8),dimension(0:ndim)::hash_key
 
+#ifdef HYDRO
   integer::ind,ivar
   type(msg_large_realdp)::msg
 
@@ -435,21 +436,21 @@ subroutine unpack_flush_cr_source_terms(mesh,igrid,msg_size,msg_array,hash_key)
   mesh%grid(igrid)%ckey(1:ndim)=hash_key(1:ndim)
   msg=transfer(msg_array,msg)
 
-#ifdef HYDRO
   do ivar=1,nvar
      do ind=1,twotondim
         mesh%unew(ind,ivar,igrid)=mesh%unew(ind,ivar,igrid)+msg%realdp_hydro(ind,ivar)
      end do
   end do
-#endif
 
+#ifdef DO_CR
   do ivar=1,ncruvar
      do ind=1,twotondim
-#ifdef DO_CR
         mesh%crunew(ind,ivar,igrid)=mesh%crunew(ind,ivar,igrid)+msg%realdp_cr(ind,ivar)
-#endif
      end do
   end do
+#endif
+
+#endif
 
 end subroutine unpack_flush_cr_source_terms
 !###########################################################

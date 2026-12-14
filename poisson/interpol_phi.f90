@@ -27,11 +27,10 @@ subroutine interpol_phi(m,igrid_nbor,ind_nbor,ccc,bbb,tfrac,phi_int)
   ! timestepping is on - also in time (using linear extrapolation
   ! of the change in phi during the last coarse step onto the first fine step)
   !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+#ifdef GRAV
   integer::ind,ind_average,ind_father
   integer::igrid_nbr,ind_nbr,igrid_cen,ind_cen
   real(kind=8)::coeff,add
-
-#ifdef GRAV
 
   ! Store central cell
   igrid_cen=igrid_nbor(threetondim/2+1)
@@ -101,9 +100,9 @@ subroutine save_phi_old(m,ilevel)
   type(mesh_t)::m
   integer ilevel
   ! Save the old potential for time extrapolation in case of subcycling
-  integer::ind,igrid
-
 #ifdef GRAV
+
+  integer::ind,igrid
 
   ! Loop over level grids
   do igrid=m%head(ilevel),m%tail(ilevel)

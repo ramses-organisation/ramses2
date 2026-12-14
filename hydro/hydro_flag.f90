@@ -19,6 +19,7 @@ subroutine hydro_flag(s,ilevel)
   ! This routine flag for refinement cells that satisfies
   ! some user-defined physical criteria at the level ilevel.
   ! -------------------------------------------------------------------
+#ifdef HYDRO
   integer,dimension(1:3,1:8),save::iii=reshape(&
        & (/0,0,0,1,0,0,0,1,0,1,1,0,0,0,1,1,0,1,0,1,1,1,1,1/),(/3,8/))
   integer,dimension(1:3,1:6),save::shift=reshape(&
@@ -35,7 +36,6 @@ subroutine hydro_flag(s,ilevel)
   logical::ok
   type(msg_realdp)::dummy_realdp
 
-#ifdef HYDRO
   associate(r=>s%r,g=>s%g,m=>s%m,mdl=>s%mdl)
 
   ! Quasi-Lagrangian refinements without gravity
@@ -171,6 +171,7 @@ subroutine pack_fetch_hydro(mesh,igrid,msg_size,msg_array)
   integer::msg_size
   integer,dimension(1:msg_size),optional::msg_array
 
+#ifdef HYDRO
   integer::ind,ivar
   type(msg_realdp)::msg
 
@@ -182,13 +183,11 @@ subroutine pack_fetch_hydro(mesh,igrid,msg_size,msg_array)
      endif
   end do
 
-#ifdef HYDRO
   do ivar=1,nvar
      do ind=1,twotondim
         msg%realdp(ind,ivar)=mesh%uold(ind,ivar,igrid)
      end do
   end do
-#endif
 
 #ifdef MHD
   do ivar=1,6
@@ -199,6 +198,8 @@ subroutine pack_fetch_hydro(mesh,igrid,msg_size,msg_array)
 #endif
 
   msg_array=transfer(msg,msg_array)
+
+#endif
 
 end subroutine pack_fetch_hydro
 !#####################################################################
@@ -216,6 +217,7 @@ subroutine unpack_fetch_hydro(mesh,igrid,msg_size,msg_array,hash_key)
   integer,dimension(1:msg_size),optional::msg_array
   integer(kind=8),dimension(0:ndim)::hash_key
 
+#ifdef HYDRO
   integer::ind,ivar
   type(msg_realdp)::msg
 
@@ -231,13 +233,11 @@ subroutine unpack_fetch_hydro(mesh,igrid,msg_size,msg_array,hash_key)
      endif
   end do
 
-#ifdef HYDRO
   do ivar=1,nvar
      do ind=1,twotondim
         mesh%uold(ind,ivar,igrid)=msg%realdp(ind,ivar)
      end do
   end do
-#endif
 
 #ifdef MHD
   do ivar=1,6
@@ -245,6 +245,8 @@ subroutine unpack_fetch_hydro(mesh,igrid,msg_size,msg_array,hash_key)
         mesh%bold(ind,ivar,igrid)=msg%realdp_mhd(ind,ivar)
      end do
   end do
+#endif
+
 #endif
 
 end subroutine unpack_fetch_hydro

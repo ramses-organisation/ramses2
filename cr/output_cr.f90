@@ -141,11 +141,12 @@ subroutine backup_cr(r,g,m,mdl,filename)
   offset=offset-1
   call pio_open(f,ilun)
   do ilevel=r%levelmin,r%nlevelmax
-#ifdef DO_CR
      i=0
      do igrid=m%head(ilevel),m%tail(ilevel)
         i=i+1
+#ifdef DO_CR
         dbuf(:,:,i)=m%cruold(:,:,igrid)
+#endif
         if(i==nchunk.or.igrid==m%tail(ilevel))then
            nbyte=int((storage_size(1.0_dp)/8)*twotondim*ncruvar,kind=8)*i
            call pio_write(f,c_loc(dbuf),nbyte,offset)
@@ -153,7 +154,6 @@ subroutine backup_cr(r,g,m,mdl,filename)
            i=0
         endif
      end do
-#endif
   enddo
   call pio_close(f)
   close(ilun)

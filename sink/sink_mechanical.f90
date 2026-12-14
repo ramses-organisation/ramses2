@@ -108,6 +108,8 @@ contains
     ! across levels ilevel-1, ilevel and ilevel+1, so that sinks do not
     ! need sink_refine=.true.
     !==================================================================
+#ifdef HYDRO
+#if NDIM==3
     ! Parameters
     ! Number of sample points (4x4x4 half cells minus the 8 corners)
     integer,parameter::nSKnei=56
@@ -122,7 +124,7 @@ contains
     real(kind=8)::x,y,z
     integer,dimension(1:ndim)::ckey,ckey_nbor
     integer(kind=8),dimension(0:ndim)::hash_cell,hash_nbor
-    integer::i,j,k,ind,ipart,idim,ivar,istep,istep_old,igrid,icell,igridn,icelln,ilev_cell
+    integer::i,j,k,ind,ipart,idim,istep,istep_old,igrid,icell,igridn,icelln,ilev_cell
     real(kind=8),dimension(1:3)::xcen,xnei,xsink,x_rel,vv,v_rel,jet_direction,p_jet
     real(kind=8)::d,e,ethermal,cs,dm,dvol
     real(kind=8)::rho_gas,cs_gas,m_gas,rho_av_all,rho_inf
@@ -141,12 +143,13 @@ contains
 #if NENER>0
     integer::irad
 #endif
+#if NVAR>5+NENER
+    integer::ivar
+#endif
 #ifdef MHD
     real(kind=8)::bx,by,bz,emag
 #endif
 
-#ifdef HYDRO
-#if NDIM==3
     associate(r=>s%r,g=>s%g,m=>s%m,mdl=>s%mdl)
 
     if(g%myid==1.and.r%verbose)write(*,*)'Entering sink_mechanical...'

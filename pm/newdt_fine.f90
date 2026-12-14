@@ -42,13 +42,16 @@ subroutine m_newdt_fine(pst,ilevel)
   !-----------------------------------------------------------
   real(kind=8)::dx,tff,fourpi,threepi2
   real(kind=8)::ekin,vmax
-  real(kind=8)::dt_gyro, dt_courant, max_b, max_q, cr_c
+  real(kind=8)::dt_courant, cr_c
   real(kind=8)::tnext,trem,dtest
   integer::nrem,i
   type(out_courant_fine_t)::out_courant_fine
   type(out_newdt_part_t)::out_newdt_part
   type(in_broadcast_dt_t)::in_broadcast_dt
   type(in_broadcast_cr_c_t)::in_broadcast_cr_c
+#ifdef MHD
+  real(kind=8)::dt_gyro, max_b, max_q
+#endif
 
   associate(r=>pst%s%r,g=>pst%s%g,m=>pst%s%m,p=>pst%s%p,mdl=>pst%s%mdl)
 
@@ -233,8 +236,11 @@ subroutine max_B_and_Q(r,g,m,p,ilevel,max_b,max_q)
   integer::ilevel
   real(kind=8)::max_b, max_q
 
-  integer::igrid, ind, ipart
+  integer::ipart
+#ifdef MHD
+  integer::igrid, ind
   real(kind=8)::bx, by, bz, bmag
+#endif
 
   max_b = 0.0d0
   max_q = 0.0d0

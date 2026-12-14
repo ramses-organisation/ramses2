@@ -16,12 +16,12 @@ subroutine output_core_clump_catalogue(pst)
   !------------------------------------------------------------------
   ! Write the core clump catalogue of the output just written.
   !------------------------------------------------------------------
+#ifdef GRAV
   character(LEN=5)::nchar
   character(LEN=flen)::filename,filedir,fileprefix
   integer,dimension(1:flen/4)::input_array
   integer::dummy(1)
 
-#ifdef GRAV
   associate(r=>pst%s%r,g=>pst%s%g,mdl=>pst%s%mdl,p=>pst%s%p,star=>pst%s%star, &
             sink=>pst%s%sink,tree=>pst%s%tree,c=>pst%s%c)
 

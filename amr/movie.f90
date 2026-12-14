@@ -307,10 +307,12 @@ subroutine output_frame(s,ind_proj,ind_var,map_size,map)
   real(kind=8)::xxleft,xxright,yyleft,yyright,xxcen,yycen
   real(kind=8)::delx,dely,delz
   real(kind=8)::dx_frame,dy_frame,dx
-  real(kind=8)::dx_cell,dy_cell,dz_cell,dvol,weight,uvar
+  real(kind=8)::dx_cell,dy_cell,dz_cell,dvol
   logical::ok
   real(kind=8),dimension(1:ndim)::xx
-  real(kind=8)::temp,ekk
+#ifdef HYDRO
+  real(kind=8)::temp,ekk,weight,uvar
+#endif
   integer::igrid,idim,ilevel
   integer::box_xidx,box_yidx,box_zidx
   real(kind=8)::theta_cam,phi_cam,dist_cam,fov_camera

@@ -71,6 +71,8 @@ subroutine thermal_feedback(s,p,ilevel,texp_old,msn_loc)
   ! and modify hydro variables unew.
   ! Written by Romain Teyssier (mini-ramses version in June 2023).
   !==================================================================
+#ifdef HYDRO
+#if NDIM==3
   ! Local variables
   integer,dimension(1:ndim)::ckey
   integer(kind=8),dimension(0:ndim)::hash_cell
@@ -85,8 +87,6 @@ subroutine thermal_feedback(s,p,ilevel,texp_old,msn_loc)
   integer::igrp
 #endif
 
-#ifdef HYDRO
-#if NDIM==3
   associate(r=>s%r,g=>s%g,m=>s%m,mdl=>s%mdl)
 
   ! Conversion factor from user units to cgs units
@@ -313,6 +313,8 @@ subroutine mechanical_feedback(s,p,ilevel,texp_old,msn_loc)
   ! The routine modifies hydro variables unew.
   ! Written by Taysun Kimm (mini-ramses version in June 2023).
   !==================================================================
+#ifdef HYDRO
+#if NDIM==3
   ! Parameters
   ! Number of neighboring cells to deposit mass/momentum/energy
   integer,parameter::nSNnei=48
@@ -351,8 +353,6 @@ subroutine mechanical_feedback(s,p,ilevel,texp_old,msn_loc)
   type(msg_large_realdp)::dummy_large_realdp
   logical::ok_level,ok_leaf,ok,ok_face
 
-#ifdef HYDRO
-#if NDIM==3
   associate(r=>s%r,g=>s%g,m=>s%m,mdl=>s%mdl)
 
   ! Mechanical feedback parameters

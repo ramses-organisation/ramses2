@@ -116,15 +116,15 @@ subroutine set_crunew(r,m,ilevel)
   ! This routine sets array crunew to its initial value cruold before calling
   ! the hydro scheme. crunew is set to zero in virtual boundaries.
   !--------------------------------------------------------------------------
+#ifdef HYDRO
   integer::i
 
   ! For CR energies, stored in NENER
-#ifdef HYDRO
   do i=m%head(ilevel),m%tail(ilevel)
      m%unew(:,r%iecr:r%iecr+ncrgrp-1,i)=m%uold(:,r%iecr:r%iecr+ncrgrp-1,i)
      m%unew(:,5,i)=m%uold(:,5,i)
   end do
-#endif
+
   ! And for CR fluxes, stored in cruold
 #ifdef DO_CR
   do i=m%head(ilevel),m%tail(ilevel)
@@ -132,6 +132,7 @@ subroutine set_crunew(r,m,ilevel)
   end do
 #endif
 
+#endif
 
 end subroutine set_crunew
 !###########################################################
@@ -174,20 +175,25 @@ subroutine set_cruold(r, g, m, ilevel)
   type(global_t) :: g
   type(mesh_t) :: m
   integer :: ilevel
-  real(kind=8)::Ecrc,fred,sqrt3
   !---------------------------------------------------------
   ! This routine sets array cruold to its new value crunew
   ! after the hydro step.
   !---------------------------------------------------------
-  integer :: i, j, ig, iE, iFlx
+#ifdef HYDRO
+  integer :: i
+#endif
+#ifdef DO_CR
+  real(kind=8) :: Ecrc, fred, sqrt3
+  integer :: j, ig, iE, iFlx
+#endif
 
+ ! Set cruold to crunew
+#ifdef DO_CR
   if(r%cr_isotropic_pressure)then
      sqrt3=sqrt(3d0)
   else
      sqrt3=1.0d0
   endif
- ! Set cruold to crunew
-#ifdef DO_CR
   if (r%cr_reduced_flux_correction) then
      ! Make a CR conservation fix
      do ig = 1, ncrgrp
@@ -268,12 +274,13 @@ subroutine conserve_cr_flux(r, g, m, ilevel)
   type(global_t) :: g
   type(mesh_t) :: m
   integer :: ilevel
-  real(kind=8)::Ecrc,fred,sqrt3
   !---------------------------------------------------------
   ! This routine sets array cruold to its new value crunew
   ! after the hydro step.
   !---------------------------------------------------------
+#ifdef DO_CR
   integer :: i, j, ig, iE, iFlx
+  real(kind=8) :: Ecrc, fred, sqrt3
 
   if(r%cr_isotropic_pressure)then
      sqrt3=sqrt(3d0)
@@ -281,7 +288,6 @@ subroutine conserve_cr_flux(r, g, m, ilevel)
      sqrt3=1.0d0
   endif
 
-#ifdef DO_CR
   if (r%cr_reduced_flux_correction) then
      ! Make a CR conservation fix
      do ig = 1, ncrgrp
@@ -338,7 +344,7 @@ subroutine cr_godfine1(s,ind_grid,ilevel,h)
   ! and stored in array crunew(:), both at the current level and at the
   ! coarser level if necessary.
   !-------------------------------------------------------------------
-  integer::ivar,idim,ind_son,ind_oct,ind
+  integer::ivar,idim,ind_son,ind_oct
   integer::icell,inbor,ipass
   integer::igrid,ichild
   integer::i0,j0,k0,i1,j1,k1,i2,j2,k2,i3,j3,k3
@@ -355,11 +361,12 @@ subroutine cr_godfine1(s,ind_grid,ilevel,h)
   logical,dimension(1:twondim)::refined
   integer,dimension(1:3,1:6),save::shift=reshape(&
        & (/-1,0,0,1,0,0,0,-1,0,0,1,0,0,0,-1,0,0,1/),(/3,6/))
-  integer::igridn
+  integer::igridn,ind
   integer,dimension(1:twondim)::igrid_son_nbor
+  integer(kind=8),dimension(0:ndim)::hash_son_nbor
 #endif
   integer,dimension(1:ndim)::ckey_corner,ckey
-  integer(kind=8),dimension(0:ndim)::hash_nbor,hash_son_nbor
+  integer(kind=8),dimension(0:ndim)::hash_nbor
   integer,dimension(0:twondim)::ind_nbor
   integer,dimension(0:twondim)::igrid_nbor
   real(kind=8)::dx,oneontwotondim
@@ -999,18 +1006,17 @@ subroutine init_flush_cr_godunov(mesh,igrid,hash_key)
   integer::igrid
   integer(kind=8),dimension(0:ndim)::hash_key
 
+#ifdef HYDRO
   integer::ind,ivar
 
   mesh%grid(igrid)%lev=hash_key(0)
   mesh%grid(igrid)%ckey(1:ndim)=hash_key(1:ndim)
 
-#ifdef HYDRO
   do ivar=1,nvar
      do ind=1,twotondim
         mesh%unew(ind,ivar,igrid)=0.0d0
      enddo
   enddo
-#endif
 
 #ifdef DO_CR
   do ivar=1,ncruvar
@@ -1018,6 +1024,8 @@ subroutine init_flush_cr_godunov(mesh,igrid,hash_key)
         mesh%crunew(ind,ivar,igrid)=0.0d0
      enddo
   enddo
+#endif
+
 #endif
 
 end subroutine init_flush_cr_godunov
@@ -1036,16 +1044,16 @@ subroutine pack_flush_cr_godunov(mesh,igrid,msg_size,msg_array)
   integer::msg_size
   integer,dimension(1:msg_size),optional::msg_array
 
+#ifdef HYDRO
   integer::ind,ivar
   type(msg_large_realdp)::msg
 
-#ifdef HYDRO
   do ivar=1,nvar
      do ind=1,twotondim
         msg%realdp_hydro(ind,ivar)=mesh%unew(ind,ivar,igrid)
      end do
   end do
-#endif
+
 #ifdef DO_CR
   do ivar=1,ncruvar
      do ind=1,twotondim
@@ -1055,6 +1063,8 @@ subroutine pack_flush_cr_godunov(mesh,igrid,msg_size,msg_array)
 #endif
 
   msg_array=transfer(msg,msg_array)
+
+#endif
 
 end subroutine pack_flush_cr_godunov
 !###########################################################
@@ -1073,6 +1083,7 @@ subroutine unpack_flush_cr_godunov(mesh,igrid,msg_size,msg_array,hash_key)
   integer,dimension(1:msg_size),optional::msg_array
   integer(kind=8),dimension(0:ndim)::hash_key
 
+#ifdef HYDRO
   integer::ind,ivar
   type(msg_large_realdp)::msg
 
@@ -1080,13 +1091,11 @@ subroutine unpack_flush_cr_godunov(mesh,igrid,msg_size,msg_array,hash_key)
   mesh%grid(igrid)%ckey(1:ndim)=hash_key(1:ndim)
   msg=transfer(msg_array,msg)
 
-#ifdef HYDRO
   do ivar=1,nvar
      do ind=1,twotondim
         mesh%unew(ind,ivar,igrid)=mesh%unew(ind,ivar,igrid)+msg%realdp_hydro(ind,ivar)
      end do
   end do
-#endif
 
 #ifdef DO_CR
   do ivar=1,ncruvar
@@ -1095,6 +1104,8 @@ subroutine unpack_flush_cr_godunov(mesh,igrid,msg_size,msg_array,hash_key)
             & mesh%crunew(ind,ivar,igrid) + msg%realdp_cr(ind,ivar)
      end do
   end do
+#endif
+
 #endif
 
 end subroutine unpack_flush_cr_godunov

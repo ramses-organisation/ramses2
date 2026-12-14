@@ -152,12 +152,12 @@ subroutine init_flush_upload_rt(mesh,igrid,hash_key)
   integer::igrid
   integer(kind=8),dimension(0:ndim)::hash_key
 
+#ifdef DO_RT
   integer::ind,ivar
 
   mesh%grid(igrid)%lev=hash_key(0)
   mesh%grid(igrid)%ckey(1:ndim)=hash_key(1:ndim)
 
-#ifdef DO_RT
   do ivar=1,nrtvar
      do ind=1,twotondim
         mesh%rtuold(ind,ivar,igrid)=0.0d0
@@ -180,18 +180,18 @@ subroutine pack_flush_upload_rt(mesh,igrid,msg_size,msg_array)
   integer::msg_size
   integer,dimension(1:msg_size),optional::msg_array
 
+#ifdef DO_RT
   integer::ind,ivar
   type(msg_realdp)::msg
 
-#ifdef DO_RT
   do ivar=1,nrtvar
      do ind=1,twotondim
         msg%realdp_rt(ind,ivar)=mesh%rtuold(ind,ivar,igrid)
      end do
   end do
-#endif
 
   msg_array=transfer(msg,msg_array)
+#endif
 
 end subroutine pack_flush_upload_rt
 !##########################################################################
@@ -209,6 +209,7 @@ subroutine unpack_flush_upload_rt(mesh,igrid,msg_size,msg_array,hash_key)
   integer,dimension(1:msg_size),optional::msg_array
   integer(kind=8),dimension(0:ndim)::hash_key
 
+#ifdef DO_RT
   integer::ind,ivar
   type(msg_realdp)::msg
 
@@ -216,7 +217,6 @@ subroutine unpack_flush_upload_rt(mesh,igrid,msg_size,msg_array,hash_key)
   mesh%grid(igrid)%ckey(1:ndim)=hash_key(1:ndim)
   msg=transfer(msg_array,msg)
 
-#ifdef DO_RT
   do ivar=1,nrtvar
      do ind=1,twotondim
         if(mesh%grid(igrid)%refined(ind))then

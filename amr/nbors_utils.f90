@@ -323,16 +323,16 @@ subroutine get_grid(s,hash_key,child,flush_cache,fetch_cache,lock,use_ghost)
   ! "fetch" means read-only, "flush" means write-only.
   ! and both used together means read-write.
   !
-  integer(kind=8),dimension(1:nhilbert)::hk
   integer(kind=8),dimension(1:ndim)::ix
   integer(kind=8),dimension(0:ndim)::hash_child, hash_ref
-  integer::i,idim,iskip,ilevel,info,ibound
-  integer::grid_cpu,ntile_response,icounter,child_grid
-  integer::send_request_id,response_id
-  logical::failed_request,in_rank,in_domain,do_ghost
+  integer::idim,ilevel,ibound,child_grid,child_ref
   integer::null_val=-1
-  integer::child_ref
+  logical::in_domain,do_ghost
 #ifndef WITHOUTMPI
+  integer(kind=8),dimension(1:nhilbert)::hk
+  integer::i,iskip,info,grid_cpu,ntile_response,icounter
+  integer::send_request_id,response_id
+  logical::failed_request,in_rank
   integer,dimension(MPI_STATUS_SIZE)::send_request_status
 #endif
 

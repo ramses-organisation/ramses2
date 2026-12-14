@@ -827,19 +827,20 @@ subroutine pack_fetch_kick(mesh,igrid,msg_size,msg_array)
   integer::msg_size
   integer,dimension(1:msg_size),optional::msg_array
 
+#ifdef GRAV
   integer::ind
   type(msg_four_realdp)::msg
 
-#ifdef GRAV
   do ind=1,twotondim
      msg%force(ind,1:3)=mesh%f(ind,1:3,igrid)
 #ifdef OUTPUT_PARTICLE_POTENTIAL
      msg%phi(ind)=mesh%phi(ind,igrid)
 #endif
   end do
-#endif
 
   msg_array=transfer(msg,msg_array)
+
+#endif
 
 end subroutine pack_fetch_kick
 !#########################################################################
@@ -856,6 +857,7 @@ subroutine unpack_fetch_kick(mesh,igrid,msg_size,msg_array,hash_key)
   integer,dimension(1:msg_size),optional::msg_array
   integer(kind=8),dimension(0:ndim)::hash_key
 
+#ifdef GRAV
   integer::ind
   type(msg_four_realdp)::msg
 
@@ -863,13 +865,13 @@ subroutine unpack_fetch_kick(mesh,igrid,msg_size,msg_array,hash_key)
   mesh%grid(igrid)%ckey(1:ndim)=hash_key(1:ndim)
   msg=transfer(msg_array,msg)
 
-#ifdef GRAV
   do ind=1,twotondim
      mesh%f(ind,1:3,igrid)=msg%force(ind,1:3)
 #ifdef OUTPUT_PARTICLE_POTENTIAL
      mesh%phi(ind,igrid)=msg%phi(ind)
 #endif
   end do
+
 #endif
 
 end subroutine unpack_fetch_kick
@@ -889,10 +891,10 @@ subroutine pack_fetch_kick_trac(mesh,igrid,msg_size,msg_array)
   integer::msg_size
   integer,dimension(1:msg_size),optional::msg_array
 
+#ifdef HYDRO
   integer::ind, ivar
   type(msg_hydro_mflux)::msg
 
-#ifdef HYDRO
   do ivar=1,nvar
      do ind=1,twotondim
         msg%realdp_hydro(ind,ivar)=mesh%uold(ind,ivar,igrid)
@@ -903,9 +905,9 @@ subroutine pack_fetch_kick_trac(mesh,igrid,msg_size,msg_array)
      msg%realdp_mflux(ind,1:2*ndim+1)=mesh%mflux(ind,1:2*ndim+1,igrid)
   end do
 #endif
-#endif
 
   msg_array=transfer(msg,msg_array)
+#endif
 
 end subroutine pack_fetch_kick_trac
 !#########################################################################
@@ -920,6 +922,8 @@ subroutine unpack_fetch_kick_trac(mesh,igrid,msg_size,msg_array,hash_key)
   integer::msg_size
   integer,dimension(1:msg_size),optional::msg_array
   integer(kind=8),dimension(0:ndim)::hash_key
+
+#ifdef HYDRO
   integer::ind,ivar
   type(msg_hydro_mflux)::msg
 
@@ -927,7 +931,6 @@ subroutine unpack_fetch_kick_trac(mesh,igrid,msg_size,msg_array,hash_key)
   mesh%grid(igrid)%ckey(1:ndim)=hash_key(1:ndim)
   msg=transfer(msg_array,msg)
 
-#ifdef HYDRO
   do ivar=1,nvar
      do ind=1,twotondim
         mesh%uold(ind,ivar,igrid)=msg%realdp_hydro(ind,ivar)
@@ -966,9 +969,9 @@ subroutine pack_fetch_kick_dust(mesh,igrid,msg_size,msg_array)
 #endif
 #ifdef GRAV
   do ind=1,twotondim
-     msg%realdp_poisson(ind,1)=mesh%f(ind,1,igrid)
-     msg%realdp_poisson(ind,2)=mesh%f(ind,2,igrid)
-     msg%realdp_poisson(ind,3)=mesh%f(ind,3,igrid)
+     do ivar=1,3
+        msg%realdp_poisson(ind,ivar)=mesh%f(ind,ivar,igrid)
+     end do
   end do
 #endif
 #ifdef DO_RT
@@ -1026,9 +1029,9 @@ subroutine unpack_fetch_kick_dust(mesh,igrid,msg_size,msg_array,hash_key)
 #endif
 #ifdef GRAV
   do ind=1,twotondim
-     mesh%f(ind,1,igrid)=msg%realdp_poisson(ind,1)
-     mesh%f(ind,2,igrid)=msg%realdp_poisson(ind,2)
-     mesh%f(ind,3,igrid)=msg%realdp_poisson(ind,3)
+     do ivar=1,3
+        mesh%f(ind,ivar,igrid)=msg%realdp_poisson(ind,ivar)
+     end do
   end do
 #endif
 #ifdef DO_RT
@@ -1932,7 +1935,10 @@ subroutine cic_trace_gas_part_sgs_turb(s,p,ilevel,action_part)
    real(kind=8),dimension(1:2*ndim)::prob_face
    real(kind=8)::out_sum,scale,stay_prob,u,cum
    integer::ipart,idim,iface,selected,icell
-   real(kind=8)::rho_cell,denom,dx_loc,dist_to_face,tol_corner,dist_to_corner
+   real(kind=8)::denom,dx_loc,dist_to_face,tol_corner,dist_to_corner
+#ifdef TRCFLX
+   real(kind=8)::rho_cell
+#endif
    logical::near_corner
    integer,dimension(1:ndim)::corner_idx
    integer,dimension(1:ndim,1:twotondim)::corner_nbor_idx
@@ -2191,7 +2197,10 @@ subroutine cic_trace_gas_part_sgs_turb(s,p,ilevel,action_part)
    real(kind=8),dimension(1:ndim,1:twotondim)::u_cells,kappa_num_cells,skew_cells
    real(kind=8),dimension(1:ndim)::skewness_eff
    real(kind=8),dimension(1:ndim,1:2)::w1d,dw1d
-   real(kind=8)::dx_loc,dt_level,rho_cell,denom,fluxL,fluxR,noise_amp,cfl_plus,cfl_minus,pr,pl
+   real(kind=8)::dx_loc,dt_level,noise_amp
+#ifdef TRCFLX
+   real(kind=8)::rho_cell,denom,fluxL,fluxR,cfl_plus,cfl_minus,pr,pl
+#endif
    type(msg_hydro_mflux)::dummy_hydro_mflux
    type(RngStream),external::RngStream_CreateStream
    real(kind=8),external::RngStream_RandUni
@@ -2357,7 +2366,10 @@ subroutine cic_trace_gas_part_sgs_turb(s,p,ilevel,action_part)
    real(kind=8),dimension(1:ndim,1:threetondim)::u_cells,kappa_num_cells,skew_cells
    real(kind=8),dimension(1:ndim)::skewness_eff
    real(kind=8),dimension(1:ndim,1:3)::w1d,dw1d
-   real(kind=8)::dx_loc,dt_level,rho_cell,denom,fluxL,fluxR,noise_amp,cfl_plus,cfl_minus,pr,pl
+   real(kind=8)::dx_loc,dt_level,noise_amp
+#ifdef TRCFLX
+   real(kind=8)::rho_cell,denom,fluxL,fluxR,cfl_plus,cfl_minus,pr,pl
+#endif
    type(msg_hydro_mflux)::dummy_hydro_mflux
    type(RngStream),external::RngStream_CreateStream
    real(kind=8),external::RngStream_RandUni
@@ -2579,7 +2591,7 @@ subroutine cic_kick_drift_dust(s,p,ilevel,action_part)
   integer,dimension(1:ndim,1:twotondim)::ckey,ckey2
   integer::icell2,igrid
   integer(kind=8),dimension(0:ndim)::hash_nbor
-  integer::ipart,ind,idim,irad
+  integer::ipart,ind,idim
   real(kind=8)::dx_loc,vol_loc
   real(kind=8),dimension(1:ndim)::ff,v_pred
   real(kind=8),dimension(1:ndim)::uu
@@ -2588,9 +2600,15 @@ subroutine cic_kick_drift_dust(s,p,ilevel,action_part)
   real(kind=8)::emag
 #endif
   real(kind=8)::rho_gas,c_sound,eint,coeff
-  real(kind=8)::nu_stop,dens,etot,ekin,erad,cs2,pi=4.0d0*atan(1.0d0)
+#ifdef HYDRO
+  real(kind=8)::dens,etot,ekin,erad
+#endif
+  real(kind=8)::nu_stop,cs2,pi=4.0d0*atan(1.0d0)
   real(kind=8),dimension(1:ndim)::wdrift! drift velocity unit vector
   type(msg_large_realdp)::dummy_large_realdp
+#if NENER>0
+  integer::irad
+#endif
 
   associate(r=>s%r,g=>s%g,m=>s%m,mdl=>s%mdl)
 
@@ -2778,17 +2796,23 @@ subroutine tsc_kick_drift_dust(s,p,ilevel,action_part)
   real(kind=8),dimension(1:threetondim)::vol2
   integer,dimension(1:ndim,1:threetondim)::ckey2
   integer(kind=8),dimension(0:ndim)::hash_nbor
-  integer::ipart,icell2,igrid,ind,idim,irad
+  integer::ipart,icell2,igrid,ind,idim
   real(kind=8)::xl,xc,xr
   real(kind=8)::dx_loc
   real(kind=8),dimension(1:ndim)::ff,uu,v_pred,wdrift
   real(kind=8),dimension(1:3)::bb
   real(kind=8)::rho_gas,c_sound,eint,coeff
-  real(kind=8)::nu_stop,dens,etot,ekin,erad,emag,cs2,pi
+  real(kind=8)::nu_stop,emag,cs2,pi
+#ifdef HYDRO
+  real(kind=8)::dens,etot,ekin,erad
+#endif
   integer :: ii
   character(LEN=80)::filename,fileloc
   character(LEN=5)::nchar
   type(msg_large_realdp)::dummy_large_realdp
+#if NENER>0
+  integer::irad
+#endif
 
   associate(r=>s%r,g=>s%g,m=>s%m,mdl=>s%mdl)
 
@@ -2988,9 +3012,14 @@ subroutine pcs_kick_drift_dust(s,p,ilevel,action_part)
   real(kind=8)::emag
 #endif
   real(kind=8)::rho_gas,c_sound,eint,coeff
-  real(kind=8)::nu_stop,dens,etot,ekin,erad,cs2,pi
-  integer::irad
+  real(kind=8)::nu_stop,cs2,pi
+#ifdef HYDRO
+  real(kind=8)::dens,etot,ekin,erad
+#endif
   type(msg_large_realdp)::dummy_large_realdp
+#if NENER>0
+  integer::irad
+#endif
 
   associate(r=>s%r,g=>s%g,m=>s%m,mdl=>s%mdl)
 

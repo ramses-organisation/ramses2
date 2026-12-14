@@ -105,10 +105,8 @@ subroutine star_formation(r,g,m,s,ilevel,mstar_loc)
   ! Spawn star particles according to various star formation models.
   ! We use a random Poisson process.
   !-------------------------------------------------------------------
-#ifndef WITHOUTMPI
-  integer::info
-  integer,dimension(1:g%ncpu)::nsite_cpu_tot,nstar_cpu_tot
-#endif
+#if NDIM>2
+#ifdef HYDRO
   integer(kind=8),dimension(0:g%ncpu)::nsite_cum,nstar_cum
   integer,dimension(1:g%ncpu)::nsite_cpu,nstar_cpu
   integer::i,ind,igrid,icpu,nsite,nstar,nstar_loc
@@ -116,14 +114,14 @@ subroutine star_formation(r,g,m,s,ilevel,mstar_loc)
   real(kind=8)::scale_nH,scale_T2,scale_l,scale_d,scale_t,scale_v
   real(kind=8)::dx,vol,factG,n_star,nCOM,d,d0,mstar,dstar,t_ff,mcell,mgas,mask,PoissMean,Rand
   real(kind=8)::sfr_ff,t_dyn,p,cs2,sigma2,alpha_vir,sigs,scrit,Mach2,b_turb
-#if NENER>0
+#ifndef WITHOUTMPI
+  integer::info
+  integer,dimension(1:g%ncpu)::nsite_cpu_tot,nstar_cpu_tot
 #endif
   type(RngStream)::RngStream_CreateStream, gg
   real(kind=8)::RngStream_RandUni
   logical::ok
 
-#if NDIM>2
-#ifdef HYDRO
   ! Conversion factor from user units to cgs units
   call units(r,g,scale_l,scale_t,scale_d,scale_v,scale_nH,scale_T2)
 

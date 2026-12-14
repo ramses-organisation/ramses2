@@ -7,6 +7,8 @@ subroutine write_screen(r,m)
   type(run_t)::r
   type(mesh_t)::m
 
+#ifdef HYDRO
+
   ! Local variables
   integer::ilevel,nleaf,i
   integer,dimension(:),allocatable::ll,ii
@@ -28,8 +30,6 @@ subroutine write_screen(r,m)
   integer::igrid,ind
   logical::leaf
   real(kind=8)::ekin,emag,erad,dx
-
-#ifdef HYDRO
 
   if(ndim>1)return
 
@@ -152,6 +152,7 @@ subroutine write_screen(r,m)
              & BB(ii(i)), &
              & CC(ii(i))
      end do
+115  format(i3,1x,1pe12.5,1x,8(1pe10.3,1x))
      write(*,*)'================================================'
 #elif NENER>0
      write(*,*)'================================================'
@@ -166,6 +167,7 @@ subroutine write_screen(r,m)
              & pp(ii(i)), &
              & prad(1,ii(i))
      end do
+116  format(i3,1x,1pe12.5,1x,4(1pe10.3,1x))
      write(*,*)'================================================'
 #elif NION>0 && !defined(DO_RTZ)
      write(*,*)'================================================'
@@ -180,6 +182,7 @@ subroutine write_screen(r,m)
              & pp(ii(i)), &
              & xi(1:nx,ii(i))
      end do
+117  format(i3,1x,1pe12.5,1x,6(1pe10.3,1x))
      write(*,*)'================================================'
 #else
      write(*,*)'================================================'
@@ -193,6 +196,7 @@ subroutine write_screen(r,m)
              & uu(ii(i)), &
              & pp(ii(i))
      end do
+113  format(i3,1x,1pe12.5,1x,3(1pe10.3,1x))
      write(*,*)'================================================'
 #endif
      deallocate(ll)
@@ -217,11 +221,7 @@ subroutine write_screen(r,m)
 
   endif
 
-113 format(i3,1x,1pe12.5,1x,3(1pe10.3,1x))
 114 format(' ',a,'Output ',i5,' cells',a)
-115 format(i3,1x,1pe12.5,1x,8(1pe10.3,1x))
-116 format(i3,1x,1pe12.5,1x,4(1pe10.3,1x))
-117 format(i3,1x,1pe12.5,1x,6(1pe10.3,1x))
 
 #endif
 

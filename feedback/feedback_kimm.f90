@@ -72,6 +72,8 @@ subroutine mechanical_feedback_kimm(s,p,ilevel,texp_old,msn_loc)
   ! Collects the supernovae of level ilevel per host cell and deposits them.
   ! The routine modifies hydro variables unew.
   !==================================================================
+#ifdef HYDRO
+#if NDIM==3
   integer,dimension(1:ndim)::ckey
   integer(kind=8),dimension(0:ndim)::hash_cell
   integer::ipart,idim,igrid,icell
@@ -81,8 +83,6 @@ subroutine mechanical_feedback_kimm(s,p,ilevel,texp_old,msn_loc)
   logical::ok_level,ok_face
   type(msg_large_realdp)::dummy_large_realdp
 
-#ifdef HYDRO
-#if NDIM==3
   associate(r=>s%r,g=>s%g,m=>s%m,mdl=>s%mdl)
 
   call units(r,g,scale_l,scale_t,scale_d,scale_v,scale_nH,scale_T2)
@@ -370,7 +370,10 @@ subroutine nb_rebuild(mesh,cap,purge)
   real(kind=8),allocatable,dimension(:,:)::u_old,o_old,p_old
   real(kind=8),allocatable,dimension(:)::e_old,s_old
   integer(kind=8),dimension(0:ndim)::key_grid
-  integer::i,it,cap_old,igrid,ind,idim,ivar
+  integer::i,it,cap_old,igrid,ind,idim
+#ifdef HYDRO
+  integer::ivar
+#endif
   logical::keep
   cap_old=nb_cap
   call move_alloc(nb_key,key_old)
@@ -486,6 +489,7 @@ subroutine unpack_flush_kimm_mech(mesh,igrid,msg_size,msg_array,hash_key)
   ! The owner adds the deposits made on other ranks to the entry of each
   ! cell and sets the cell energy from the entry.
   !------------------------------------------------------------------
+#ifdef HYDRO
   type(msg_kimm_mech)::msg
   integer(kind=8),dimension(0:ndim)::key
   integer::ind,it,ivar
@@ -497,7 +501,6 @@ subroutine unpack_flush_kimm_mech(mesh,igrid,msg_size,msg_array,hash_key)
   mesh%grid(igrid)%lev=int(hash_key(0),kind=4)
   mesh%grid(igrid)%ckey(1:ndim)=int(hash_key(1:ndim),kind=4)
   msg=transfer(msg_array,msg)
-#ifdef HYDRO
   do ind=1,twotondim
      if(all(msg%du(ind,1:4)==0d0))cycle
      call cell_key(mesh,igrid,ind,key)
@@ -571,6 +574,8 @@ subroutine deposit_kimm(s)
   !==================================================================
   ! Deposits the record of every host cell of this rank into its stencil.
   !==================================================================
+#ifdef HYDRO
+#if NDIM==3
   integer::isn,igrid,icell,igridn,icelln,i,j,k,jj,ind,idim,ivar,igrp,it,nsend
   integer(kind=8),allocatable,dimension(:,:)::key_send
   integer,dimension(1:ndim)::ckey,ckey_nbor
@@ -598,8 +603,6 @@ subroutine deposit_kimm(s)
   type(msg_large_realdp)::dummy_large_realdp
   type(msg_kimm_mech)::dummy_mech
 
-#ifdef HYDRO
-#if NDIM==3
   associate(r=>s%r,g=>s%g,m=>s%m,mdl=>s%mdl)
 
   ! Arrays to define neighbors (center=[0,0,0])

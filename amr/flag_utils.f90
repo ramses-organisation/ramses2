@@ -589,6 +589,8 @@ subroutine sink_flag(s,p,ilevel)
   ! This routine flag for refinement cells that are close enough
   ! from sink particles.
   !==================================================================
+#ifdef HYDRO
+#if NDIM==3
   real(kind=8),dimension(:,:),allocatable::x_nei
   integer(kind=8),dimension(0:ndim)::hash_nbor
   integer::i,j,k,ipart,igridn,icelln,idim,i_nei,n_nei,nrad
@@ -596,8 +598,6 @@ subroutine sink_flag(s,p,ilevel)
   real(kind=8),dimension(1:3)::xcen,xnei
   type(msg_int4)::dummy_int4
 
-#ifdef HYDRO
-#if NDIM==3
   associate(r=>s%r,g=>s%g,m=>s%m,mdl=>s%mdl)
 
   ! Mesh spacing in that level

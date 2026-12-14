@@ -61,11 +61,12 @@ subroutine source_hydro_fine(s,ilevel)
   ! The dual energy fix for hich Mach number flow is also
   ! peerformed here if required.
   !--------------------------------------------------------------
+#ifdef HYDRO
   integer,dimension(1:3,1:8),save::iii=reshape(&
        & (/0,0,0,1,0,0,0,1,0,1,1,0,0,0,1,1,0,1,0,1,1,1,1,1/),(/3,8/))
   integer,dimension(1:3,1:6),save::shift=reshape(&
        & (/-1,0,0,1,0,0,0,-1,0,0,1,0,0,0,-1,0,0,1/),(/3,6/))
-  integer::igrid,ind,idim,jdim,irad,i_nbor
+  integer::igrid,ind,idim,jdim,i_nbor
   integer::igridd,igridg,icelld,icellg,igridp,icellp
   integer,dimension(1:twondim)::igridn,icelln
   real(kind=8),dimension(1:twondim)::dxn
@@ -74,11 +75,15 @@ subroutine source_hydro_fine(s,ilevel)
   real(kind=8),dimension(1:ndim)::dxg,dxd
   type(msg_realdp)::dummy_realdp
   real(kind=8)::dx,phi_diss,div,divu
-  real(kind=8)::d,u,v,w,bx,by,bz,d_old,sigma
+  real(kind=8)::d,u,v,w,d_old,sigma
+#ifdef MHD
+  real(kind=8)::bx,by,bz
+#endif
   real(kind=8)::e_kin,e_mag,e_cons,e_prim,e_turb,e_trunc,T2_cons,T2_fix
   real(kind=8)::scale_nH,scale_T2,scale_l,scale_d,scale_t,scale_v
-
-#ifdef HYDRO
+#if NENER>0
+  integer::irad
+#endif
 
   associate(r=>s%r,g=>s%g,m=>s%m,mdl=>s%mdl)
 

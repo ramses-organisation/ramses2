@@ -86,7 +86,10 @@ recursive subroutine r_set_emissivity(pst,ilevel,input_size)
   integer,VALUE::input_size
   integer::ilevel
 
-  integer::rID, i
+  integer::rID
+#if defined(DO_RT) && !defined(_CUDA)
+  integer::i
+#endif
 
   if(pst%nLower>0)then
      rID = mdl_send_request(pst%s%mdl,MDL_SET_EMISSIVITY,pst%iUpper+1,input_size,0,ilevel)
@@ -148,10 +151,10 @@ subroutine set_rtunew(m,ilevel)
   ! This routine sets array rtunew to its initial value rtuold before calling
   ! the hydro scheme. rtunew is set to zero in virtual boundaries.
   !--------------------------------------------------------------------------
+#ifdef DO_RT
   integer::i
 
   ! Set rtunew to rtuold for myid cells
-#ifdef DO_RT
   do i=m%head(ilevel),m%tail(ilevel)
      m%rtunew(:,:,i)=m%rtuold(:,:,i)
   end do
@@ -198,15 +201,15 @@ subroutine set_rtuold(r, g, m, ilevel)
   type(global_t) :: g
   type(mesh_t) :: m
   integer :: ilevel
-  real(kind=8)::Npc,fred
   !---------------------------------------------------------
   ! This routine sets array rtuold to its new value rtunew
   ! after the hydro step.
   !---------------------------------------------------------
+#ifdef DO_RT
   integer :: i, j, ig, iN
+  real(kind=8) :: Npc, fred
 
   ! Add emissivity source term
-#ifdef DO_RT
   if(.not.r%neq_chem)then
      do ig=1,nrtgrp
         iN=1+(ig-1)*(ndim+1)
@@ -840,12 +843,12 @@ subroutine init_flush_rt_godunov(mesh,igrid,hash_key)
   integer::igrid
   integer(kind=8),dimension(0:ndim)::hash_key
 
+#ifdef DO_RT
   integer::ind,ivar
 
   mesh%grid(igrid)%lev=hash_key(0)
   mesh%grid(igrid)%ckey(1:ndim)=hash_key(1:ndim)
 
-#ifdef DO_RT
   do ivar=1,nrtvar
      do ind=1,twotondim
         mesh%rtunew(ind,ivar,igrid)=0.0d0
@@ -868,18 +871,18 @@ subroutine pack_flush_rt_godunov(mesh,igrid,msg_size,msg_array)
   integer::msg_size
   integer,dimension(1:msg_size),optional::msg_array
 
+#ifdef DO_RT
   integer::ind,ivar
   type(msg_large_realdp)::msg
 
-#ifdef DO_RT
   do ivar=1,nrtvar
      do ind=1,twotondim
         msg%realdp_rt(ind,ivar)=mesh%rtunew(ind,ivar,igrid)
      end do
   end do
-#endif
 
   msg_array=transfer(msg,msg_array)
+#endif
 
 end subroutine pack_flush_rt_godunov
 !###########################################################
@@ -897,6 +900,7 @@ subroutine unpack_flush_rt_godunov(mesh,igrid,msg_size,msg_array,hash_key)
   integer,dimension(1:msg_size),optional::msg_array
   integer(kind=8),dimension(0:ndim)::hash_key
 
+#ifdef DO_RT
   integer::ind,ivar
   type(msg_large_realdp)::msg
 
@@ -904,7 +908,6 @@ subroutine unpack_flush_rt_godunov(mesh,igrid,msg_size,msg_array,hash_key)
   mesh%grid(igrid)%ckey(1:ndim)=hash_key(1:ndim)
   msg=transfer(msg_array,msg)
 
-#ifdef DO_RT
   do ivar=1,nrtvar
      do ind=1,twotondim
         mesh%rtunew(ind,ivar,igrid)=mesh%rtunew(ind,ivar,igrid)+msg%realdp_rt(ind,ivar)

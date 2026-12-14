@@ -42,6 +42,7 @@ subroutine input_hydro_condinit(r,g,m,ilevel)
   ! Input magnetic field if MHD is activated.
   ! Finally convert primitive to conservative variables.
   !------------------------------------------------------------
+#ifdef HYDRO
   integer::igrid,ngrid,ind,idim,nstride,i,ivar
   real(kind=8),dimension(1:nvector,1:ndim)::xx
 #ifdef MHD
@@ -53,7 +54,6 @@ subroutine input_hydro_condinit(r,g,m,ilevel)
 
   if(m%noct(ilevel)==0)return
 
-#ifdef HYDRO
   ! Mesh size at level ilevel in code units
   dx=r%boxlen/2**ilevel
   ! Loop over grids by vector sweeps
@@ -122,6 +122,7 @@ subroutine input_hydro_vecpot(r,g,m,ilevel)
   !------------------------------------------------------------------------------
   ! Compute magnetic field from vector potential from subroutine vecpotentialinit
   !------------------------------------------------------------------------------
+#ifdef MHD
   integer::igrid,ngrid,ind,i
   integer::l,nfine,ii,jj,kk
   real(kind=8),dimension(1:nvector,1:ndim)::xll,xrl,xlr,xrr
@@ -133,7 +134,6 @@ subroutine input_hydro_vecpot(r,g,m,ilevel)
 
   if(m%noct(ilevel)==0)return
 
-#ifdef MHD
 #if NDIM>1
   ! Mesh size at level ilevel in code units
   dx=r%boxlen/2**ilevel
@@ -302,14 +302,22 @@ subroutine cons_from_prim(r,g,m,ilevel)
   !--------------------------------------------
   ! Convert primitive to conservative variables
   !--------------------------------------------
-  integer::igrid,ind,idim,ivar,irad
+#ifdef HYDRO
+  integer::igrid,ind,idim
   real(kind=8)::rr,vx,vy,vz,pp
+#ifdef MHD
   real(kind=8)::bx,by,bz
+#endif
   real(kind=8)::eint,ekin,emag,erad
+#if NENER>0
+  integer::irad
+#endif
+#if NVAR>5+NENER
+  integer::ivar
+#endif
 
   if(m%noct(ilevel)==0)return
 
-#ifdef HYDRO
   ! Loop over grids
   do igrid=m%head(ilevel),m%tail(ilevel)
      ! Loop over cells
@@ -374,14 +382,22 @@ subroutine prim_from_cons(r,g,m,ilevel)
   !--------------------------------------------
   ! Convert primitive to conservative variables
   !--------------------------------------------
-  integer::igrid,ind,ivar,irad
+#ifdef HYDRO
+  integer::igrid,ind
   real(kind=8)::rr,vx,vy,vz,pp
+#ifdef MHD
   real(kind=8)::bx,by,bz
+#endif
   real(kind=8)::eint,ekin,emag,erad,etot
+#if NENER>0
+  integer::irad
+#endif
+#if NVAR>5+NENER
+  integer::ivar
+#endif
 
   if(m%noct(ilevel)==0)return
 
-#ifdef HYDRO
   ! Loop over grids
   do igrid=m%head(ilevel),m%tail(ilevel)
      ! Loop over cells

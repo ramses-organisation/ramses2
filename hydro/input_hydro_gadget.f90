@@ -45,6 +45,7 @@ subroutine input_hydro_gadget(s,ilevel)
   !-----------------------------------------------------
   ! Compute initial conditions from gadget gas particles
   !-----------------------------------------------------
+#ifdef HYDRO
   real(kind=8),dimension(1:ndim)::x,dd,dg
   integer,dimension(1:ndim)::ig,id
   real(kind=8),dimension(1:twotondim)::vol
@@ -57,7 +58,6 @@ subroutine input_hydro_gadget(s,ilevel)
 
   associate(r=>s%r,g=>s%g,m=>s%m,p=>s%gas,mdl=>s%mdl)
 
-#ifdef HYDRO
   !------------------------------------
   ! Reset conservative variables unew
   !------------------------------------
@@ -227,10 +227,9 @@ subroutine input_hydro_gadget(s,ilevel)
 
   ! Convert primitive to conservative
   call cons_from_prim(r,g,m,ilevel)
-#endif
 
   end associate
-
+#endif
 end subroutine input_hydro_gadget
 !################################################################
 !################################################################

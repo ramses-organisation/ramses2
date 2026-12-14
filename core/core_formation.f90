@@ -487,6 +487,7 @@ subroutine core_debit_host_cell(r,m,ilevel,igrid,ind,mseed_core,z_init,u_init)
   ! Remove the seed mass from the host cell, keeping velocity and specific
   ! thermal energy. Return the cell metallicity and thermal energy.
   !------------------------------------------------------------------
+#ifdef HYDRO
   real(kind=8)::dx,vol_loc,d,dnew,delta_d,e,ethermal,ekin
   real(kind=8),dimension(1:ndim)::vv
 #ifdef MHD
@@ -500,7 +501,6 @@ subroutine core_debit_host_cell(r,m,ilevel,igrid,ind,mseed_core,z_init,u_init)
   real(kind=8),dimension(1:nvar)::qpass
 #endif
 
-#ifdef HYDRO
   dx=r%boxlen/2d0**ilevel
   vol_loc=dx**ndim
   d=max(real(m%uold(ind,1,igrid),kind=8),r%smallr)
@@ -568,7 +568,10 @@ subroutine select_core_candidates(r,g,m,c,mseed)
   integer::j,ilevel,igrid,ind
   logical::ok
   real(kind=8)::scale_nH,scale_T2,scale_l,scale_d,scale_t,scale_v
-  real(kind=8)::dx,vol,mgas
+  real(kind=8)::dx,vol
+#ifdef HYDRO
+  real(kind=8)::mgas
+#endif
 
   !-------------------------------------------------------------------
   ! Flag the peaks that form a core.
@@ -635,6 +638,7 @@ logical function core_candidate_valid_now(r,g,m,c,ipeak) result(ok)
   !------------------------------------------------------------------
   ! Density test of the peak cell at formation (LP or fixed threshold).
   !------------------------------------------------------------------
+#ifdef HYDRO
   integer::ilevel,igrid,ind
   real(kind=8)::dx,dens
   real(kind=8)::e,ekin,ethermal,c_s2,d_core_LP,factG
@@ -646,8 +650,10 @@ logical function core_candidate_valid_now(r,g,m,c,ipeak) result(ok)
 #if NENER>0
   integer::irad
 #endif
+#endif
 
   ok=.true.
+
 #ifdef HYDRO
   if(r%rho_type_core.ne.4)return
   ilevel=c%peak_level(ipeak)
@@ -811,12 +817,16 @@ subroutine compute_core_clump_criteria(s,rtype)
   !------------------------------------------------------------------
   ! Virial and contraction criteria of each gas clump, from its test cells.
   !------------------------------------------------------------------
+#ifdef HYDRO
   type(msg_prop_clump)::dummy_prop_clump
   type(msg_core_clump)::dummy_core_clump
   integer(kind=8)::global_peak_id
   integer::itest,ipeak,peak_nr,ilevel,igrid,ind,idim,jdim,iaxis,irad
   real(kind=8)::dx_loc,dx_min,vol,d,etot,ekin,emag,erad,pres,pmag,support
-  real(kind=8),dimension(1:ndim)::xcell,vel,vrel,rrel,fgrav,xpeak
+  real(kind=8),dimension(1:ndim)::xcell,vel,vrel,rrel,xpeak
+#ifdef GRAV
+  real(kind=8),dimension(1:ndim)::fgrav
+#endif
   real(kind=8),dimension(1:3)::axis_rate
   real(kind=8),dimension(1:3,1:3)::inertia_mat,idot_mat,eigvec
   logical::all_axes_contracting
@@ -830,7 +840,6 @@ subroutine compute_core_clump_criteria(s,rtype)
   real(kind=8)::bx,by,bz
 #endif
 
-#ifdef HYDRO
   associate(r=>s%r,g=>s%g,m=>s%m,c=>s%c,mdl=>s%mdl)
 
   if(rtype.ne.4)return
@@ -999,6 +1008,7 @@ subroutine compute_core_clump_criteria(s,rtype)
 #endif
 
 contains
+#ifdef HYDRO
   subroutine jacobi_sym3(a,v)
     implicit none
     real(kind=8),dimension(1:3,1:3)::a,v
@@ -1065,7 +1075,7 @@ contains
        endif
     end do
   end subroutine core_clump_cell_position
-
+#endif
 end subroutine compute_core_clump_criteria
 !###########################################################
 !###########################################################

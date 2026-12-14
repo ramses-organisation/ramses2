@@ -49,20 +49,28 @@ subroutine output_hydro(s,filename)
   !-----------------------------------
   ! Output hydro data in file
   !-----------------------------------
-  integer::ilevel,igrid,ilun,irad,n,ind,i,nchunk
+#ifdef HYDRO
+  integer::ilevel,igrid,ilun,ind,i,nchunk
   integer(kind=8),dimension(s%r%levelmin:s%r%nlevelmax)::nskip
   integer(kind=8)::offset,nbyte
   real(kind=4),allocatable,dimension(:,:,:),target::qbuf
   type(pio_t)::f
   real(kind=8),dimension(1:twotondim,1:nprim)::qold
   real(kind=8),dimension(1:twotondim,1:nvar)::uold
+#ifdef MHD
   real(kind=8),dimension(1:twotondim,1:6)::bold
-  real(kind=8)::vx,vy,vz,bx,by,bz
+  real(kind=8)::bx,by,bz
+#endif
+  real(kind=8)::vx,vy,vz
   real(kind=8)::etot,ekin,emag,erad,dd,pp
+#if NENER>0
+  integer::irad
+#endif
+#if NVAR>5+NENER
+  integer::n
+#endif
 
   associate(r=>s%r,g=>s%g,m=>s%m,mdl=>s%mdl)
-
-#ifdef HYDRO
 
   ! Buffer octs to write in large chunks
   nchunk=max(1,nbuf_io/(4*twotondim*nprim))
@@ -155,9 +163,9 @@ subroutine output_hydro(s,filename)
 
   deallocate(qbuf)
 
-#endif
-
   end associate
+
+#endif
 
 end subroutine output_hydro
 !###################################################
@@ -178,6 +186,7 @@ subroutine backup_hydro(r,g,m,mdl,filename)
   type(mdl_t)::mdl
   character(LEN=flen)::filename
 
+#ifdef HYDRO
   integer::ilevel,igrid,ilun,ierr,nchunk,i,nvbkp
   character(LEN=5)::nchar
   character(LEN=flen)::fileloc
@@ -186,7 +195,6 @@ subroutine backup_hydro(r,g,m,mdl,filename)
   real(dp),allocatable,dimension(:,:,:),target::dbuf
   type(pio_t)::f
 
-#ifdef HYDRO
   ! Buffer octs to write in large chunks (uold, then bold for MHD)
 #ifdef MHD
   nvbkp=nvar+6

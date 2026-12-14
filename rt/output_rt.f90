@@ -48,6 +48,7 @@ subroutine output_rt(s,filename)
   !-----------------------------------
   ! Output rt data in file
   !-----------------------------------
+#ifdef DO_RT
   integer::ilevel,igrid,ilun,igrp,idim,ind,i,nchunk
   integer(kind=8),dimension(s%r%levelmin:s%r%nlevelmax)::nskip
   integer(kind=8)::offset,nbyte
@@ -58,7 +59,6 @@ subroutine output_rt(s,filename)
   logical::overflow_reported=.false.
 
   associate(r=>s%r,g=>s%g,m=>s%m,mdl=>s%mdl)
-#ifdef DO_RT
   ! Buffer octs to write in large chunks
   nchunk=max(1,nbuf_io/(4*twotondim*nrtvar))
   allocate(qbuf(1:twotondim,1:nrtvar,1:nchunk))
@@ -96,8 +96,8 @@ subroutine output_rt(s,filename)
   call pio_close(f)
   call close_file(s,filename,nskip,ilun)
   deallocate(qbuf)
-#endif
   end associate
+#endif
 
 end subroutine output_rt
 !###################################################
@@ -118,6 +118,7 @@ subroutine backup_rt(r,g,m,mdl,filename)
   type(mdl_t)::mdl
   character(LEN=flen)::filename
 
+#ifdef DO_RT
   integer::ilevel,igrid,ilun,ierr,nchunk,i
   character(LEN=5)::nchar
   character(LEN=flen)::fileloc
@@ -149,7 +150,6 @@ subroutine backup_rt(r,g,m,mdl,filename)
   offset=offset-1
   call pio_open(f,ilun)
   do ilevel=r%levelmin,r%nlevelmax
-#ifdef DO_RT
      i=0
      do igrid=m%head(ilevel),m%tail(ilevel)
         i=i+1
@@ -161,11 +161,11 @@ subroutine backup_rt(r,g,m,mdl,filename)
            i=0
         endif
      end do
-#endif
   enddo
   call pio_close(f)
   close(ilun)
   deallocate(dbuf)
+#endif
 end subroutine backup_rt
 !########################################################################
 !########################################################################
@@ -337,8 +337,10 @@ subroutine write_group_props(r, update, lun)
   type(run_t)::r
   logical :: update
   integer :: ip, lun
+#ifdef DO_RTZ
   integer :: iE
-!------------------------------------------------------------------------
+#endif
+  !------------------------------------------------------------------------
   if (.not. update) then
      write(lun,*) 'Photon group properties=------------------------------ '
   else
@@ -348,6 +350,7 @@ subroutine write_group_props(r, update, lun)
   write(lun, 902) r%group_L1(:)
 #ifndef DO_RTZ
   write(lun, 903) r%spec2group(:)
+903 format ('  spec2group     = ', 20I12)
 #endif
   do ip = 1, nrtgrp
      write(lun, 907) ip
@@ -359,24 +362,20 @@ subroutine write_group_props(r, update, lun)
            write(lun, 906) elements(iE)%element_name, r%group_cse(ip,iE,1:elements(iE)%n_ions+elements(iE)%n_mol)
         end if
      end do
+905 format ('  csn    [cm^2]  = ', A20, 27(1pe12.3))
+906 format ('  cse    [cm^2]  = ', A20, 27(1pe12.3))
 #else
      write(lun, 905) r%group_csn(ip,:)
      write(lun, 906) r%group_cse(ip,:)
+905 format ('  csn    [cm^2]  = ', 20(1pe12.3))
+906 format ('  cse    [cm^2]  = ', 20(1pe12.3))
 #endif
   end do
   write (lun,*) '=-----------------------------------------------------'
 
 901 format ('  groupL0  [eV]  = ', 20f12.3)
 902 format ('  groupL1  [eV]  = ', 20f12.3)
-903 format ('  spec2group     = ', 20I12)
 904 format ('  egy      [eV]  = ', 1pe12.3)
-#ifdef DO_RTZ
-905 format ('  csn    [cm^2]  = ', A20, 27(1pe12.3))
-906 format ('  cse    [cm^2]  = ', A20, 27(1pe12.3))
-#else
-905 format ('  csn    [cm^2]  = ', 20(1pe12.3))
-906 format ('  cse    [cm^2]  = ', 20(1pe12.3))
-#endif
 907 format ('  --=Group', I2)
 
 end subroutine write_group_props

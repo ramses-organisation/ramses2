@@ -48,6 +48,8 @@ subroutine output_poisson(s,filename)
   !-----------------------------------
   ! Output grav data in file
   !-----------------------------------
+#ifdef GRAV
+
   integer::ilevel,igrid,ilun,i,nchunk
   integer(kind=8),dimension(s%r%levelmin:s%r%nlevelmax)::nskip
   integer(kind=8)::offset,nbyte
@@ -55,8 +57,6 @@ subroutine output_poisson(s,filename)
   type(pio_t)::f
 
   associate(r=>s%r,g=>s%g,m=>s%m,mdl=>s%mdl)
-
-#ifdef GRAV
 
   ! Buffer octs to write in large chunks
   nchunk=max(1,nbuf_io/(4*twotondim*(ndim+1)))
@@ -86,9 +86,9 @@ subroutine output_poisson(s,filename)
 
   deallocate(fbuf)
 
-#endif
-
   end associate
+
+#endif
 
 end subroutine output_poisson
 !#########################################################
@@ -109,11 +109,11 @@ subroutine backup_poisson(r,g,m,mdl,filename)
   type(mdl_t)::mdl
   character(LEN=flen)::filename
 
+#ifdef GRAV
   integer::ilevel,igrid,ilun,ierr
   character(LEN=5)::nchar
   character(LEN=flen)::fileloc
   logical::file_exist
-#ifdef GRAV
   integer::i,nchunk
   integer(kind=8)::offset,nbyte
   real(dp),allocatable,dimension(:,:,:),target::dbuf
@@ -122,7 +122,6 @@ subroutine backup_poisson(r,g,m,mdl,filename)
   ! Buffer octs to write in large chunks (f always has 3 components)
   nchunk=max(1,nbuf_io/((storage_size(1.0_dp)/8)*twotondim*4))
   allocate(dbuf(1:twotondim,1:4,1:nchunk))
-#endif
 
   ilun=10+mdl_core(mdl)
   call title(g%myid,nchar)
@@ -140,7 +139,7 @@ subroutine backup_poisson(r,g,m,mdl,filename)
   do ilevel=r%levelmin,r%nlevelmax
      write(ilun)m%noct(ilevel)
   enddo
-#ifdef GRAV
+
   ! Bulk data starts right after the header
   inquire(unit=ilun,pos=offset)
   offset=offset-1
@@ -160,10 +159,9 @@ subroutine backup_poisson(r,g,m,mdl,filename)
      end do
   enddo
   call pio_close(f)
-#endif
+
   close(ilun)
 
-#ifdef GRAV
   deallocate(dbuf)
 #endif
 

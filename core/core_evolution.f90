@@ -277,6 +277,7 @@ contains
     ! cores sharing a cell take at most 0.75(rho-smallr) of it, and move
     ! the accreted gas from uold to the cores.
     !------------------------------------------------------------------
+#ifdef HYDRO
     type(msg_large_realdp)::dummy_large_realdp
     type(msg_small_realdp)::dummy_small_realdp
     integer::icontrib,igridn,ind,idim,itouch,ipart,n
@@ -291,7 +292,6 @@ contains
     real(kind=8),allocatable,dimension(:)::macc,uacc,zacc
     real(kind=8),allocatable,dimension(:,:)::xacc,pacc,lacc
 
-#ifdef HYDRO
     associate(r=>s%r,m=>s%m,mdl=>s%mdl)
     dx_loc=r%boxlen/2**input%ilevel; vol_loc=dx_loc**ndim
     if(.not.allocated(core_acc_req))then
@@ -450,6 +450,7 @@ contains
     ! Flux accretion rate of one core (Bleuler et al. 2014), with the
     ! Bondi rate below the sonic radius, spread over the B-spline cells.
     !------------------------------------------------------------------
+#ifdef HYDRO
     real(kind=8),dimension(1:ndim,1:n_acc_sample)::x_acc_sample
     integer,dimension(1:ndim,1:n_acc_sample)::ckeynei
     integer,dimension(1:ndim)::ckey_div
@@ -471,7 +472,6 @@ contains
     real(kind=8)::bx,by,bz,emag
 #endif
 
-#ifdef HYDRO
     associate(r=>s%r,g=>s%g,m=>s%m)
 
     hash_nbor(0) = ilevel+1
