@@ -735,6 +735,9 @@ subroutine check_mail(mdl,comm_id)
                  ibuf=mdl%ibuffer_fetch
               endif
 
+              ! Wait for the old SEND to free memory in corresponding MPI buffer
+              call MPI_WAIT(mdl%reply_id(grid_cpu),reply_status,info)
+
               child_exist=.true.
               child_exist=child_exist.and.(child>0)
               child_exist=child_exist.and.(child<=m%ngridmax)
@@ -766,9 +769,6 @@ subroutine check_mail(mdl,comm_id)
                     iskip=iskip+mdl%size_msg_array
                  end do
               endif
-
-              ! Wait for the old SEND to free memory in corresponding MPI buffer
-              call MPI_WAIT(mdl%reply_id(grid_cpu),reply_status,info)
 
               ! Send back the reply
               iskip=1
