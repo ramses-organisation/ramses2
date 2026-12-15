@@ -154,6 +154,7 @@ subroutine sink_formation(r,g,m,p,c,msink_loc)
   ! Spawn sink particles from clumps using various formation criteria.
   ! We use the RAMSES clump finder PHEW for the clumps detection.
   !-------------------------------------------------------------------
+#if NDIM>2
 #ifndef WITHOUTMPI
   integer::info
   integer,dimension(1:g%ncpu)::nsink_cpu_tot
@@ -168,7 +169,6 @@ subroutine sink_formation(r,g,m,p,c,msink_loc)
 #endif
   logical::ok
 
-#if NDIM>2
   ! Conversion factor from user units to cgs units
   call units(r,g,scale_l,scale_t,scale_d,scale_v,scale_nH,scale_T2)
   scale_m=scale_d*scale_l**3

@@ -85,9 +85,9 @@ subroutine condinit(r,g,x,q,dx,nn)
   ! scalars or non-thermal energies in the hydro solver.
   ! Q(:,:) are in user (aka code) units.
   !================================================================
-  integer::ivar,i
-  real(dp)::xx,yy,zz,rc,rr,v,xc,yc,zc,eps,rho,rrmin,rmax,rrmax,tol,c,pmin
-  real(dp)::fc,PI,IN,factor,Mr,v200,Hub,M200,dmin,fb,zhalo,r200,rs,hsmall
+  integer::i
+  real(dp)::xx,yy,zz,rc,rr,v,xc,yc,zc,eps,rrmin,rmax,rrmax,tol,c,pmin
+  real(dp)::PI,Mr,v200,Hub,M200,dmin,fb,r200,rs,hsmall
   real(dp)::scale_l,scale_t,scale_d,scale_v,scale_nH,scale_T2,rhos,rhocrit
   real(dp)::j_max
   logical, save:: init_nml=.false.

@@ -860,9 +860,11 @@ subroutine unpack_fetch_kick(mesh,igrid,msg_size,msg_array,hash_key)
 #ifdef GRAV
   integer::ind
   type(msg_four_realdp)::msg
+#endif
 
   mesh%grid(igrid)%lev=hash_key(0)
   mesh%grid(igrid)%ckey(1:ndim)=hash_key(1:ndim)
+#ifdef GRAV
   msg=transfer(msg_array,msg)
 
   do ind=1,twotondim
@@ -926,9 +928,12 @@ subroutine unpack_fetch_kick_trac(mesh,igrid,msg_size,msg_array,hash_key)
 #ifdef HYDRO
   integer::ind,ivar
   type(msg_hydro_mflux)::msg
+#endif
 
   mesh%grid(igrid)%lev=hash_key(0)
   mesh%grid(igrid)%ckey(1:ndim)=hash_key(1:ndim)
+
+#ifdef HYDRO
   msg=transfer(msg_array,msg)
 
   do ivar=1,nvar
@@ -1591,7 +1596,7 @@ subroutine cic_trace_gas_part_sgs_turb(s,p,ilevel,action_part)
    type(part_t)::p
    integer::ilevel
    integer::action_part
-   real(kind=8),dimension(1:ndim)::x,x_mid,v_pred,u_eff,u_mid,disp,xi,momentum
+   real(kind=8),dimension(1:ndim)::x,x_mid,v_pred,u_eff=0,u_mid,disp,xi=0,momentum
    real(kind=8),dimension(1:ndim)::grad_at_part
    real(kind=8),dimension(1:twotondim)::vol,kappa_cells
    integer,dimension(1:ndim)::il,ir
@@ -1760,7 +1765,7 @@ subroutine cic_trace_gas_part_sgs_turb(s,p,ilevel,action_part)
    type(part_t)::p
    integer::ilevel
    integer::action_part
-   real(kind=8),dimension(1:ndim)::x,x_mid,v_pred,u_eff,u_mid,disp,xi,momentum
+   real(kind=8),dimension(1:ndim)::x,x_mid,v_pred,u_eff=0,u_mid,disp,xi=0,momentum
    real(kind=8),dimension(1:ndim)::grad_at_part
    real(kind=8),dimension(1:threetondim)::vol,kappa_cells
    integer,dimension(1:ndim)::il,ic,ir
@@ -2189,7 +2194,7 @@ subroutine cic_trace_gas_part_sgs_turb(s,p,ilevel,action_part)
    type(part_t)::p
    integer::ilevel
    integer::action_part
-   real(kind=8),dimension(1:ndim)::x,disp,xi,u_eff,kappa_num
+   real(kind=8),dimension(1:ndim)::x,disp,xi=0,u_eff,kappa_num
    integer,dimension(1:ndim)::il,ir
    integer,dimension(1:ndim,1:twotondim)::ckey
    integer(kind=8),dimension(0:ndim)::hash_nbor
@@ -2358,7 +2363,7 @@ subroutine cic_trace_gas_part_sgs_turb(s,p,ilevel,action_part)
    type(part_t)::p
    integer::ilevel
    integer::action_part
-   real(kind=8),dimension(1:ndim)::x,disp,xi,u_eff,kappa_num
+   real(kind=8),dimension(1:ndim)::x,disp,xi=0,u_eff,kappa_num
    integer,dimension(1:ndim)::il,ic,ir
    integer,dimension(1:ndim,1:threetondim)::ckey
    integer(kind=8),dimension(0:ndim)::hash_nbor
@@ -2584,6 +2589,8 @@ subroutine cic_kick_drift_dust(s,p,ilevel,action_part)
   type(part_t)::p
   integer::ilevel
   integer::action_part
+
+#if NDIM==3
   real(kind=8),dimension(1:ndim)::x,x_mid,dr,dl,dr2,dl2
   integer,dimension(1:ndim)::ir,il
   integer,dimension(1:ndim)::ir2,il2
@@ -2622,7 +2629,6 @@ subroutine cic_kick_drift_dust(s,p,ilevel,action_part)
   ! Dust hydro+gravity cache
   call open_cache(mdl, m, pack_size=storage_size(dummy_large_realdp)/32, &
        pack=pack_fetch_kick_dust, unpack=unpack_fetch_kick_dust)
-#if NDIM==3
   do ipart=p%headp(ilevel),p%tailp(ilevel)
      ! Position in cell units and wrap
      do idim=1,ndim
@@ -2759,7 +2765,6 @@ subroutine cic_kick_drift_dust(s,p,ilevel,action_part)
         p%xp(ipart,1:ndim)=p%xp(ipart,1:ndim)+p%vp(ipart,1:ndim)*g%dtnew(ilevel)
      endif
   end do
-#endif
   call close_cache(mdl)
 
   ! Periodic boundary conditions
@@ -2774,6 +2779,7 @@ subroutine cic_kick_drift_dust(s,p,ilevel,action_part)
      end do
   end if
   end associate
+#endif
 end subroutine cic_kick_drift_dust
 
 subroutine tsc_kick_drift_dust(s,p,ilevel,action_part)
@@ -2790,6 +2796,8 @@ subroutine tsc_kick_drift_dust(s,p,ilevel,action_part)
   type(part_t)::p
   integer::ilevel
   integer::action_part
+
+#if NDIM==3
   real(kind=8),dimension(1:ndim)::x
   real(kind=8),dimension(1:ndim)::x_mid,wl2,wc2,wr2
   integer,dimension(1:ndim)::cl2,cc2,cr2
@@ -2826,7 +2834,6 @@ subroutine tsc_kick_drift_dust(s,p,ilevel,action_part)
 
   call open_cache(mdl, m, pack_size=storage_size(dummy_large_realdp)/32, &
        pack=pack_fetch_kick_dust, unpack=unpack_fetch_kick_dust)
-#if NDIM==3
   do ipart=p%headp(ilevel),p%tailp(ilevel)
      ! particle position in cell units and periodic wrap
      do idim=1,ndim
@@ -2967,7 +2974,6 @@ subroutine tsc_kick_drift_dust(s,p,ilevel,action_part)
         endif
      endif
   end do
-#endif
   call close_cache(mdl)
   if(action_part==action_kick_drift)then
      do ipart=p%headp(ilevel),p%tailp(ilevel)
@@ -2980,6 +2986,7 @@ subroutine tsc_kick_drift_dust(s,p,ilevel,action_part)
      end do
   end if
   end associate
+#endif
 end subroutine tsc_kick_drift_dust
 
 subroutine pcs_kick_drift_dust(s,p,ilevel,action_part)
@@ -2996,6 +3003,7 @@ subroutine pcs_kick_drift_dust(s,p,ilevel,action_part)
   type(part_t)::p
   integer::ilevel
   integer::action_part
+#if NDIM==3
   real(kind=8),dimension(1:ndim)::x,wll,wl,wr,wrr
   real(kind=8),dimension(1:ndim)::x_mid,wll2,wl2,wr2,wrr2
   integer,dimension(1:ndim)::cll,cl,cr,crr
@@ -3033,7 +3041,6 @@ subroutine pcs_kick_drift_dust(s,p,ilevel,action_part)
 
   call open_cache(mdl, m, pack_size=storage_size(dummy_large_realdp)/32, &
        pack=pack_fetch_kick_dust, unpack=unpack_fetch_kick_dust)
-#if NDIM==3
   do ipart=p%headp(ilevel),p%tailp(ilevel)
      do idim=1,ndim
         x(idim)=(p%xp(ipart,idim)+m%skip(idim))/dx_loc
@@ -3189,7 +3196,6 @@ subroutine pcs_kick_drift_dust(s,p,ilevel,action_part)
        p%xp(ipart,1:ndim)=p%xp(ipart,1:ndim)+p%vp(ipart,1:ndim)*g%dtnew(ilevel)
     endif
   end do
-#endif
   call close_cache(mdl)
   if(action_part==action_kick_drift)then
      do ipart=p%headp(ilevel),p%tailp(ilevel)
@@ -3202,6 +3208,7 @@ subroutine pcs_kick_drift_dust(s,p,ilevel,action_part)
      end do
   end if
   end associate
+#endif
 end subroutine pcs_kick_drift_dust
 !#########################################################################
 !#########################################################################
@@ -3301,11 +3308,12 @@ subroutine compute_lorentz(driftvel, bfield, dt, charge_parameter)
   real(kind=8), dimension(1:ndim), intent(in)    :: bfield
   real(kind=8), intent(in)                       :: dt
   real(dp), intent(in)                           :: charge_parameter
+
+#if NDIM==3
   real(kind=8) :: det, bsquared, dteff
   real(kind=8) :: v1_new, v2_new, v3_new
   real(kind=8), dimension(1:3,1:3) :: matrix
 
-#if NDIM==3
   dteff = -1.0d0 * dt * charge_parameter ! Accidentally flipped sign in the original code.
   bsquared = dot_product(bfield(1:ndim), bfield(1:ndim))
 
@@ -3370,9 +3378,9 @@ subroutine compute_lorentz_analytic(driftvel, bfield, dt, charge_parameter)
   real(kind=8), dimension(1:ndim), intent(in)    :: bfield
   real(kind=8), intent(in)                       :: dt
   real(dp), intent(in)                           :: charge_parameter
+#if NDIM==3
   real(kind=8) :: dteff, bsquared, bnorm, theta, costh, sinth, vdotb, t2
   real(kind=8), dimension(1:ndim) :: bhat, v, kxv
-#if NDIM==3
   dteff = dt * charge_parameter
   if (dteff == 0.0d0) return
 
@@ -3431,9 +3439,9 @@ subroutine cic_weights_and_derivs(x, w1d, dw1d, il_out, ir_out, vol_out)
   real(kind=8),intent(out)::w1d(1:ndim,1:2),dw1d(1:ndim,1:2)
   integer,intent(out),optional::il_out(1:ndim),ir_out(1:ndim)
   real(kind=8),intent(out),optional::vol_out(1:twotondim)
+#if NDIM==3
   integer::idim,ind,ix,iy,iz
   real(kind=8)::xd
-#if NDIM==3
   do idim=1,ndim
      xd = x(idim) + 0.5d0
      if(present(ir_out)) ir_out(idim) = int(xd)
@@ -3481,9 +3489,9 @@ subroutine tsc_weights_and_derivs(x, w1d, dw1d, il_out, ic_out, ir_out, vol_out)
   real(kind=8),intent(out)::w1d(1:ndim,1:3),dw1d(1:ndim,1:3)
   integer,intent(out),optional::il_out(1:ndim),ic_out(1:ndim),ir_out(1:ndim)
   real(kind=8),intent(out),optional::vol_out(1:threetondim)
+#if NDIM==3
   integer::idim,il,ic,ir,ind,ix,iy,iz
   real(kind=8)::xd,xl,xc,xr
-#if NDIM==3
   do idim=1,ndim
      xd = x(idim)
      il = int(xd)-1
@@ -3540,9 +3548,9 @@ subroutine compute_gradient_cic_scalar(w1d, dw1d, field, grad_out)
   real(kind=8),intent(in)::w1d(1:ndim,1:2),dw1d(1:ndim,1:2)
   real(kind=8),intent(in)::field(1:twotondim)
   real(kind=8),intent(out)::grad_out(1:ndim)
+#if NDIM==3
   integer::ix,iy,iz,ind
   grad_out = 0.d0
-#if NDIM==3
   ind = 0
   do iz=1,2
      do iy=1,2
@@ -3567,9 +3575,9 @@ subroutine compute_gradient_cic(w1d, dw1d, field, grad_out)
   real(kind=8),intent(in)::w1d(1:ndim,1:2),dw1d(1:ndim,1:2)
   real(kind=8),intent(in)::field(1:ndim,1:twotondim)
   real(kind=8),intent(out)::grad_out(1:ndim)
+#if NDIM==3
   integer::ix,iy,iz,ind
   grad_out = 0.d0
-#if NDIM==3
   ind = 0
   do iz=1,2
      do iy=1,2
@@ -3593,9 +3601,9 @@ subroutine compute_gradient_tsc_scalar(w1d, dw1d, field, grad_out)
   real(kind=8),intent(in)::w1d(1:ndim,1:3),dw1d(1:ndim,1:3)
   real(kind=8),intent(in)::field(1:threetondim)
   real(kind=8),intent(out)::grad_out(1:ndim)
+#if NDIM==3
   integer::ix,iy,iz,ind
   grad_out = 0.d0
-#if NDIM==3
   ind = 0
   do iz=1,3
      do iy=1,3
@@ -3619,9 +3627,9 @@ subroutine compute_gradient_tsc(w1d, dw1d, field, grad_out)
   real(kind=8),intent(in)::w1d(1:ndim,1:3),dw1d(1:ndim,1:3)
   real(kind=8),intent(in)::field(1:ndim,1:threetondim)
   real(kind=8),intent(out)::grad_out(1:ndim)
+#if NDIM==3
   integer::ix,iy,iz,ind
   grad_out = 0.d0
-#if NDIM==3
   ind = 0
   do iz=1,3
      do iy=1,3
@@ -3646,9 +3654,9 @@ subroutine wrap_cell_coords(st,x_cell,levelp1)
   type(ramses_t),intent(in)::st
   real(kind=8),intent(inout)::x_cell(1:ndim)
   integer,intent(in)::levelp1
+#if NDIM==3
   integer::jd
   real(kind=8)::range
-#if NDIM==3
   do jd=1,ndim
      if(st%r%periodic(jd))then
         range=dble(st%m%box_ckey_max(jd,levelp1)-st%m%box_ckey_min(jd,levelp1))
@@ -3664,8 +3672,8 @@ real(dp) function tracer_cell_kappa(dens_in,eturb_in,dx_in,smallr_in) result(kap
   use amr_parameters, only: dp
   implicit none
   real(dp),intent(in)::dens_in,eturb_in,dx_in,smallr_in
-  real(dp)::rho_eff,sigma_sq
 #if NDIM==3
+  real(dp)::rho_eff,sigma_sq
   rho_eff = max(dens_in,smallr_in)
   sigma_sq = max(2.0_dp*max(eturb_in,0.0_dp)/rho_eff,0.0_dp)
   if(sigma_sq>0.0_dp)then
@@ -3682,12 +3690,12 @@ subroutine sample_tracer_gaussian(vec)
   use amr_parameters, only: ndim
   implicit none
   real(kind=8),intent(out)::vec(1:ndim)
+#if NDIM==3
   integer :: jd
   real(kind=8)::u_rand,tmp
   real(kind=8), external :: RngStream_RandUni
   external :: gaussdev
   vec=0.0d0
-#if NDIM==3
   do jd=1,ndim
      u_rand = RngStream_RandUni(tracer_rng)
      call gaussdev(u_rand,tmp)
@@ -3700,11 +3708,11 @@ subroutine sample_tracer_uniform(vec)
   use amr_parameters, only: ndim
   implicit none
   real(kind=8),intent(out)::vec(1:ndim)
+#if NDIM==3
   integer :: jd
   real(kind=8)::u_rand
   real(kind=8), external :: RngStream_RandUni
   vec=0.0d0
-#if NDIM==3
   do jd=1,ndim
      u_rand = RngStream_RandUni(tracer_rng)
      ! Uniform distribution [-sqrt(3), sqrt(3)] with variance 1
@@ -3722,11 +3730,11 @@ subroutine sample_tracer_piecewise_skew_uniform(vec, gamma1_vec)
   implicit none
   real(kind=8),intent(out)::vec(1:ndim)
   real(kind=8),intent(in)::gamma1_vec(1:ndim)
+#if NDIM==3
   integer :: jd
   real(kind=8)::u_rand,gamma1,k,a,b,p_left,apb
   real(kind=8), external :: RngStream_RandUni
   vec=0.0d0
-#if NDIM==3
   do jd=1,ndim
      gamma1 = gamma1_vec(jd)
      ! Compute two-piece uniform parameters from skewness
@@ -3752,8 +3760,8 @@ real(kind=8) function mc_kernel_skewness(pr, pl) result(gamma1)
   !------------------------------------------------------------------------
   implicit none
   real(kind=8),intent(in)::pr, pl
-  real(kind=8)::mu3, variance
 #if NDIM==3
+  real(kind=8)::mu3, variance
   mu3 = (pr - pl) * (1.0d0 - 3.0d0*pl + 4.0d0*pl**2 - 2.0d0*pl**3 &
        & - 3.0d0*pr - 8.0d0*pl*pr + 2.0d0*pl**2*pr &
        & + 4.0d0*pr**2 + 2.0d0*pl*pr**2 - 2.0d0*pr**3)
@@ -3781,6 +3789,7 @@ subroutine gather_cic_state(st,x_cell,level_in,dx_cell,use_sgs_in,vel_out,kappa_
   logical,intent(in)::use_sgs_in
   real(kind=8),intent(out)::vel_out(1:ndim)
   real(kind=8),intent(out)::kappa_out
+#if NDIM==3
   integer,dimension(1:ndim)::il,ir
   real(kind=8),dimension(1:twotondim)::vol
   integer,dimension(1:ndim,1:twotondim)::ckey
@@ -3794,7 +3803,6 @@ subroutine gather_cic_state(st,x_cell,level_in,dx_cell,use_sgs_in,vel_out,kappa_
   rho=0.d0
   kappa_sum=0.d0
   kappa_out=0.d0
-#if NDIM==3
   ! Build CIC weights, indices, and volume weights
   call cic_weights_and_derivs(x_cell, w1d, dw1d, il, ir, vol)
   do jd=1,ndim
@@ -3848,6 +3856,7 @@ subroutine gather_tsc_state(st,x_cell,level_in,dx_cell,use_sgs_in,vel_out,kappa_
   logical,intent(in)::use_sgs_in
   real(kind=8),intent(out)::vel_out(1:ndim)
   real(kind=8),intent(out)::kappa_out
+#if NDIM==3
   integer,dimension(1:ndim)::il,ic,ir
   real(kind=8),dimension(1:threetondim)::vol
   integer,dimension(1:ndim,1:threetondim)::ckey
@@ -3861,7 +3870,6 @@ subroutine gather_tsc_state(st,x_cell,level_in,dx_cell,use_sgs_in,vel_out,kappa_
   rho=0.d0
   kappa_sum=0.d0
   kappa_out=0.d0
-#if NDIM==3
   ! Build TSC weights, indices, and volume weights
   call tsc_weights_and_derivs(x_cell, w1d, dw1d, il, ic, ir, vol)
   do jd=1,ndim

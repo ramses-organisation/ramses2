@@ -283,12 +283,18 @@ subroutine godfine1(s,ind_grid,ilevel,h)
   logical,dimension(1:twondim)::refined
   integer,dimension(1:3,1:6),save::shift=reshape(&
        & (/-1,0,0,1,0,0,0,-1,0,0,1,0,0,0,-1,0,0,1/),(/3,6/))
-  integer::igrid1,igrid2,igrid3,igridn,ind
+  integer::igridn,ind
+#if NDIM>1
+  integer::igrid1,igrid2,igrid3
   integer::icell1,icell2,icell3
-  real(kind=8)::dflux,dflux_x,dflux_y,dflux_z,weight
+  real(kind=8)::dflux,dflux_x,dflux_y,weight
+  logical::ok1,ok2,ok3
+#endif
+#if NDIM==3
+  real(kind=8)::dflux_z
+#endif
   integer,dimension(1:twondim)::igrid_son_nbor
   integer(kind=8),dimension(0:ndim)::hash_son_nbor
-  logical::ok1,ok2,ok3
 #endif
   integer,dimension(1:ndim)::ckey_corner,ckey
   integer(kind=8),dimension(0:ndim)::hash_nbor

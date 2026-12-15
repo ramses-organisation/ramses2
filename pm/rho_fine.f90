@@ -577,6 +577,7 @@ subroutine cic_multipole(s,ilevel)
   integer::ilevel
   !
   ! Local variables
+#ifdef HYDRO
   real(kind=8),dimension(1:ndim)::x,dd,dg
   integer,dimension(1:ndim)::ig,id
   real(kind=8),dimension(1:twotondim)::vol
@@ -584,9 +585,7 @@ subroutine cic_multipole(s,ilevel)
   integer(kind=8),dimension(0:ndim)::hash_nbor
   integer::inbor,ioct,ind,idim,icell,igrid
   real(kind=8)::dx_loc,vol_loc,mmm
-#ifdef HYDRO
   real(kind=8)::mask
-#endif
   type(msg_twin_realdp)::dummy_twin_realdp
 
   associate(r=>s%r,g=>s%g,m=>s%m,mdl=>s%mdl)
@@ -607,9 +606,6 @@ subroutine cic_multipole(s,ilevel)
      ! Loop over cells
      do ind=1,twotondim
 
-        mmm=0d0
-
-#ifdef HYDRO
         ! Compute pseudo particle mass
         mmm=m%unew(ind,1,ioct)
 
@@ -626,7 +622,7 @@ subroutine cic_multipole(s,ilevel)
               g%multipole%q(idim)=g%multipole%q(idim)+m%unew(ind,idim,ioct)
            end do
         endif
-#endif
+
         ! Rescale particle position at level ilevel
         do idim=1,ndim
            x(idim)=(x(idim)+m%skip(idim))/dx_loc
@@ -663,7 +659,6 @@ subroutine cic_multipole(s,ilevel)
            call get_parent_cell(s,hash_nbor,igrid,icell,flush_cache=.true.,fetch_cache=.false.)
            if(igrid>0)then
               m%rho(icell,igrid)=m%rho(icell,igrid)+mmm*vol(inbor)/vol_loc
-#ifdef HYDRO
               if(r%m_refine(ilevel)>=0)then
                  if(r%ivar_refine>0)then
                     mask=m%uold(ind,r%ivar_refine,ioct)/m%uold(ind,1,ioct)
@@ -674,7 +669,6 @@ subroutine cic_multipole(s,ilevel)
                     m%nref(icell,igrid)=m%nref(icell,igrid)+mmm*vol(inbor)/r%mass_sph
                  endif
               endif
-#endif
            end if
         end do
 #endif
@@ -687,7 +681,7 @@ subroutine cic_multipole(s,ilevel)
   call close_cache(mdl)
 
   end associate
-
+#endif
 end subroutine cic_multipole
 !################################################################
 !################################################################

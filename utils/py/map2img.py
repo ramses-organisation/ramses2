@@ -12,6 +12,7 @@ parser.add_argument("--out", help="output a png image")
 parser.add_argument("--col", help="choose the color map")
 parser.add_argument("--min", help="minimum value", type=float)
 parser.add_argument("--max", help="maximum value", type=float)
+parser.add_argument("--zero-min", help="with --log, draw zero values in the lowest color instead of blank", action="store_true")
 parser.add_argument("--no-display", help="suppress plot display", action="store_true")
 args = parser.parse_args()
 args.no_display = set_backend(args.no_display)
@@ -52,7 +53,11 @@ vmin=None
 if args.min:
     vmin=args.min
 
-ax.imshow(dat[:, :].T, interpolation='nearest', origin='lower', cmap=col, vmin=vmin, vmax=vmax)
+cmap = plt.get_cmap(col).copy()
+if args.zero_min:
+    cmap.set_bad(cmap(0))
+
+ax.imshow(dat[:, :].T, interpolation='nearest', origin='lower', cmap=cmap, vmin=vmin, vmax=vmax)
 ax.set_xlabel("nx")
 ax.set_ylabel("ny")
 if args.out:

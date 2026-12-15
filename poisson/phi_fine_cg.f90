@@ -62,9 +62,8 @@ subroutine m_phi_fine_cg(pst,ilevel,icount)
   call r_cmp_residual_cg(pst,level_count,storage_size(level_count)/32,rhs_norm2,storage_size(rhs_norm2)/32)
   if(r%verbose) print '(A,1pE10.3)','RHS norm2=',rhs_norm2
 
-  ! Same floor as in MG, converted to CG units (b_CG = dx2/6 * b_MG)
   dx2=(r%boxlen/2.0d0**ilevel)**2
-  rhs_norm2=rhs_norm2+1d-20*g%rho_tot**2*dx2/dble(twondim**2)
+  rhs_norm2=rhs_norm2+1d-20*g%rho_tot**2*dx2/dble(twondim)**2
 
   !====================================
   ! Main iteration loop
@@ -77,11 +76,7 @@ subroutine m_phi_fine_cg(pst,ilevel,icount)
      !====================================
      call r_cmp_r2_cg(pst,ilevel,1,r2,storage_size(r2)/32)
      err=sqrt(r2/rhs_norm2)
-
-     ! Verbosity
      if(r%verbose.and.iter>0) print '(A,I0,A,1pE10.3)','   ==> Step ',iter,' Error=',err
-
-     ! Converged?
      if(err<r%epsilon .or. iter>=MAXITER) exit
 
      iter=iter+1
@@ -278,6 +273,7 @@ subroutine cmp_residual_cg(s,ilevel,icount,rhs_norm2)
   use nbors_utils
   use cache_commons
   use cache
+  use boundaries, only: init_bound_phi
   implicit none
   type(ramses_t)::s
   integer::ilevel,icount
@@ -293,7 +289,8 @@ subroutine cmp_residual_cg(s,ilevel,icount,rhs_norm2)
   integer::inbor,igrid,idim,ind,igridn
   integer::id,ig
   integer,dimension(1:8,1:8)::ccc
-  real(kind=8)::dx2,fourpi,oneoversix,fact,residu,bc_rhs,phi_b,rho_offset
+  real(kind=8)::dx2,fourpi,oneoversix,fact,residu,bc_rhs,phi_b,offset
+  logical::in_box
   real(kind=8)::aa,bb,cc,dd,tfrac
   real(kind=8),dimension(1:8)::bbb
   integer,dimension(1:3,1:2,1:8)::iii,jjj
@@ -314,8 +311,8 @@ subroutine cmp_residual_cg(s,ilevel,icount,rhs_norm2)
   if(r%cosmo)fourpi=1.5D0*g%omega_m*g%aexp
   oneoversix=1.0D0/dble(twondim)
   fact=oneoversix*fourpi*dx2
-  rho_offset=g%rho_tot
-  if(any(.not.r%periodic(1:ndim)))rho_offset=0d0
+  offset=g%rho_tot
+  if(any(.not.r%periodic(1:ndim)))offset=0d0
 
   iii(1,1,1:8)=(/1,0,1,0,1,0,1,0/); jjj(1,1,1:8)=(/2,1,4,3,6,5,8,7/)
   iii(1,2,1:8)=(/0,2,0,2,0,2,0,2/); jjj(1,2,1:8)=(/2,1,4,3,6,5,8,7/)
@@ -417,7 +414,7 @@ subroutine cmp_residual_cg(s,ilevel,icount,rhs_norm2)
      do ind=1,twotondim
 
         ! BC-modified RHS: source term plus boundary values
-        bc_rhs=fact*(m%rho(ind,igrid)-rho_offset)
+        bc_rhs=fact*(m%rho(ind,igrid)-offset)
 
         ! Zero-BC operator applied to the current potential
         residu=m%phi(ind,igrid)
@@ -495,6 +492,7 @@ subroutine cmp_Ap_cg(s,ilevel)
   integer::inbor,igrid,idim,ind,igridn
   integer::id1,id2,ig1,ig2
   real(kind=8)::oneoversix,residu
+  logical::in_box
   integer,dimension(1:3,1:2,1:8)::iii,jjj
   real(kind=8),dimension(1:twotondim,0:twondim)::phi_nbor
   type(msg_small_realdp)::dummy_small_realdp

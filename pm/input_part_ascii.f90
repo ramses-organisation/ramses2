@@ -14,7 +14,13 @@ subroutine m_input_part_ascii(pst)
   ! This routine is the master procedure to read and dispatch particles
   ! from an ascii file.
   !--------------------------------------------------------------------
-  real(kind=8)::xx1,xx2,xx3,vv1,vv2,vv3,mm1,zz1,tt1,jj1,jj2,jj3
+  real(kind=8)::xx1,vv1,mm1,zz1,tt1,jj1
+#if NDIM>1
+  real(kind=8)::xx2,vv2,jj2
+#endif
+#if NDIM>2
+  real(kind=8)::xx3,vv3,jj3
+#endif
   integer(kind=8)::npart_tot,nstar_tot
   character(LEN=flen)::filename
   integer(kind=8)::ncore_tot
@@ -237,7 +243,13 @@ subroutine input_part_ascii(mdl,r,g,p,npart_tot)
   integer(kind=8)::indglob
   integer(kind=8)::jpart,npart,nremain
   integer(kind=8),dimension(1:g%ncpu+1)::start_ind
-  real(kind=8)::xx1,xx2,xx3,vv1,vv2,vv3,mm1
+  real(kind=8)::xx1,vv1,mm1
+#if NDIM>1
+  real(kind=8)::xx2,vv2
+#endif
+#if NDIM>2
+  real(kind=8)::xx3,vv3
+#endif
   character(LEN=flen)::filename
 
   !--------------------------------------
@@ -375,7 +387,13 @@ subroutine input_star_ascii(mdl,r,g,p,npart_tot)
   integer(kind=8)::indglob
   integer(kind=8)::jpart,npart,nremain
   integer(kind=8),dimension(1:g%ncpu+1)::start_ind
-  real(kind=8)::xx1,xx2,xx3,vv1,vv2,vv3,mm1,zz1,tt1
+  real(kind=8)::xx1,vv1,mm1,zz1,tt1
+#if NDIM>1
+  real(kind=8)::xx2,vv2
+#endif
+#if NDIM>2
+  real(kind=8)::xx3,vv3
+#endif
   character(LEN=flen)::filename
 
   !--------------------------------------
@@ -472,7 +490,13 @@ subroutine m_input_sink_ascii(pst)
   ! This routine is the master procedure to read and dispatch sink
   ! particles from an ascii file.
   ! --------------------------------------------------------------------
-  real(kind=8)::xx1,xx2,xx3,vv1,vv2,vv3,mm1,tt1,jj1,jj2,jj3
+  real(kind=8)::xx1,vv1,mm1,tt1,jj1
+#if NDIM>1
+  real(kind=8)::xx2,vv2,jj2
+#endif
+#if NDIM>2
+  real(kind=8)::xx3,vv3,jj3
+#endif
   integer(kind=8)::nsink_tot
   character(LEN=flen)::filename
   integer,allocatable,dimension(:)::input_array
@@ -587,7 +611,13 @@ subroutine input_sink_ascii(mdl,r,g,p,npart_tot)
   integer(kind=8)::indglob
   integer(kind=8)::jpart,npart,nremain
   integer(kind=8),dimension(1:g%ncpu+1)::start_ind
-  real(kind=8)::xx1,xx2,xx3,vv1,vv2,vv3,mm1,tt1,jj1,jj2,jj3
+  real(kind=8)::xx1,vv1,mm1,tt1,jj1
+#if NDIM>1
+  real(kind=8)::xx2,vv2,jj2
+#endif
+#if NDIM>2
+  real(kind=8)::xx3,vv3,jj3
+#endif
   character(LEN=flen)::filename
 
   !--------------------------------------
@@ -735,7 +765,13 @@ subroutine input_core_ascii(mdl,r,g,p,npart_tot)
   integer(kind=8)::indglob
   integer(kind=8)::jpart,npart,nremain
   integer(kind=8),dimension(1:g%ncpu+1)::start_ind
-  real(kind=8)::xx1,xx2,xx3,vv1,vv2,vv3,mm1,tt1,jj1,jj2,jj3
+  real(kind=8)::xx1,vv1,mm1,tt1,jj1
+#if NDIM>1
+  real(kind=8)::xx2,vv2,jj2
+#endif
+#if NDIM>2
+  real(kind=8)::xx3,vv3,jj3
+#endif
   character(LEN=flen)::filename
 
   !--------------------------------------

@@ -7,10 +7,10 @@ You can compile the code by setting these parameters to your preffered value usi
 | `COMPILER=GNU`&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;| `GNU`&nbsp;,&nbsp;`INTEL`,&nbsp;`NVHPC`&nbsp;or&nbsp;`METAL` | This sets the Fortran compiler you would like to use. The `GNU` option uses `gfortran` from the Gnu Compiler Collection, `INTEL` uses `ifort` from Intel, Inc., `NVHPC` uses the `nvfortran` compiler from the NVIDIA HPC SDK, and `METAL` uses `gfortran` with Apple Metal GPU kernels on macOS. |
 | `NDIM = 3`       | `1`, `2` or `3`  | This sets the dimensionality of the simulation. |
 | `HYDRO = 1`      | `0` or `1`  | This turns on or off the hydro solver. |
-| `MHD = 0`        | `0` or `1`  | This turns on or off the MHD solver. |
+| `MHD = 0`        | `0` or `1`  | This turns on or off the MHD solver. Forces `HYDRO=1`. |
 | `GRAV = 0`       | `0` or `1`  | This turns on or off the self-gravity solver. |
 | `DO_RT = 0`      | `0` or `1`  | This turns on or off the radiative transfer solver. |
-| `DO_CR = 0`      | `0` or `1`  | This turns on or off the cosmic ray solver. Requires `MHD=1`. |
+| `DO_CR = 0`      | `0` or `1`  | This turns on or off the cosmic ray solver. Forces `MHD=1` (and so `HYDRO=1`). |
 | `DO_RTZ = 0`     | `0` or `1`  | This turns on or off the radiative transfer solver with complex chemistry. |
 | `MPI = 0`        | `0` or `1`  | This turns on or off parallel computing using the Message Passing Interface (MPI) library. MPI must be properly installed on your machine. In particular, you have to check that the MPI library was configured for your Fortran compiler. |
 | `NPSCAL = 0`     | `integer`  | Number of passive scalars advected by the hydro solver. |

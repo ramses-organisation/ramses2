@@ -48,7 +48,13 @@ subroutine input_hydro_grafic(mdl,r,g,m,ilevel)
   integer::i1,i2,i3,i1_min,i1_max,i2_min,i2_max,i3_min,i3_max
 
   real(kind=8)::scale_nH,scale_T2,scale_l,scale_d,scale_t,scale_v
-  real(kind=8)::dx,xx1,xx2,xx3,dx_loc
+  real(kind=8)::dx,xx1,dx_loc
+#if NDIM>1
+  real(kind=8)::xx2
+#endif
+#if NDIM>2
+  real(kind=8)::xx3
+#endif
 #ifdef HYDRO
   real(kind=8)::rr,vx,vy=0,vz=0,ek,ei,pp
 #endif
@@ -479,6 +485,7 @@ subroutine input_refmap_grafic(mdl,r,g,m,ilevel)
   ! Read refinement map or mask  from a
   ! file with the grafic format.
   !--------------------------------------
+#if NDIM==3
   integer::igrid
   integer::ind
   integer::i1,i2,i3,i1_min,i1_max,i2_min,i2_max,i3_min,i3_max
@@ -502,8 +509,6 @@ subroutine input_refmap_grafic(mdl,r,g,m,ilevel)
   endif
 
   if(m%noct(ilevel)==0)return
-
-#if NDIM==3
 
   ! Mesh size at level ilevel in normalised units
   dx=0.5D0**ilevel

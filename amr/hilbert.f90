@@ -457,26 +457,31 @@ contains
     integer(kind=8), dimension(1:nhilbert) :: sum_keys
     integer(kind=8), intent(in), dimension(:) :: key_a, key_b
     ! This function assumes that key_a and key_b contain only positive integers
+#if NHILBERT >= 2
+    integer :: i, nb
+    integer(kind=8) :: carry
+#endif
 
 #if NHILBERT <= 1
     sum_keys(1) = key_a(1) + key_b(1)
     average_keys(1) = ishft(sum_keys(1),-1) ! Avoid overflow
 #endif
 
-#if NHILBERT == 2
-    ! Multi-precision arithmetics
-    sum_keys(1) = key_a(1) + key_b(1)
-    sum_keys(2) = key_a(2) + key_b(2)
-    if(sum_keys(2)==0)then
-       average_keys(2) = 0
-       average_keys(1) = ishft(sum_keys(1),-1) ! Avoid overflow
-    else
-       sum_keys(2) = sum_keys(2) + ishft(sum_keys(1),-63) ! Add the carry to the MS sum
-       sum_keys(1) = ibits(sum_keys(1),0,63)              ! Compute the LS sum
-       average_keys(2) = ishft(sum_keys(2),-1)            ! Avoid overflow
-       sum_keys(1) = sum_keys(1) + ishft(sum_keys(2), 63) ! Add back the shift
-       average_keys(1) = ishft(sum_keys(1),-1)            ! Avoid overflow
-    endif
+#if NHILBERT >= 2
+    ! Multi-precision arithmetics, nb bits per word (as in hilbert_key)
+    ! For nb=63 a word sum can pass bit 63: ishft and ibits use the bit pattern
+    nb = bits_per_int(ndim)
+    carry = 0
+    do i = 1, nhilbert
+       sum_keys(i) = key_a(i) + key_b(i) + carry
+       carry = ishft(sum_keys(i), -nb)          ! Carry to the next word
+       sum_keys(i) = ibits(sum_keys(i), 0, nb)  ! Keep nb bits
+    end do
+    ! Divide by 2: shift each word right, bring in the low bit of the next one
+    do i = 1, nhilbert-1
+       average_keys(i) = ishft(sum_keys(i), -1) + ishft(ibits(sum_keys(i+1), 0, 1), nb-1)
+    end do
+    average_keys(nhilbert) = ishft(sum_keys(nhilbert), -1) + ishft(carry, nb-1)
 #endif
 
   end function average_keys
@@ -493,20 +498,29 @@ contains
     integer(kind=8), intent(in), dimension(:) :: key_a, key_b
     ! This function assumes that key_a is always greater or equal than key_b
     ! and that key_a and key_b contain only positive integers
+#if NHILBERT >= 2
+    integer :: i, nb
+    integer(kind=8) :: borrow
+#endif
 
 #if NHILBERT <= 1
     difference_keys(1) = key_a(1) - key_b(1)
 #endif
 
-#if NHILBERT == 2
-    ! Multi-precision arithmetics
-    difference_keys(1) = key_a(1) - key_b(1)
-    if(difference_keys(1).GE.0)then
-       difference_keys(2) = key_a(2) - key_b(2)
-    else
-       difference_keys(1) = difference_keys(1) - ishft(1_8, 63)
-       difference_keys(2) = key_a(2) - key_b(2) - 1_8
-    endif
+#if NHILBERT >= 2
+    ! Multi-precision arithmetics, nb bits per word (as in hilbert_key)
+    nb = bits_per_int(ndim)
+    borrow = 0
+    do i = 1, nhilbert
+       difference_keys(i) = key_a(i) - key_b(i) - borrow
+       if(difference_keys(i) < 0)then
+          ! Add 2**nb: ishft(-1_8,nb) is -2**nb, so this cannot overflow
+          difference_keys(i) = difference_keys(i) - ishft(-1_8, nb)
+          borrow = 1
+       else
+          borrow = 0
+       endif
+    end do
 #endif
 
   end function difference_keys
