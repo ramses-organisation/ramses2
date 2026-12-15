@@ -33,6 +33,39 @@ module neq_cooling_module
   ! IR group index
   integer,parameter::iIR=1
 
+#ifdef DO_RT
+  ! Coupled update (neq_coupled): divisor of the T and x limits of the trial
+  ! split sub-step, absorbable ionizing photons per H atom below which a cell
+  ! is dark, ROS3 relative tolerance, and attempts before the split update
+  real(kind=8),parameter::neq_first_div=10d0
+  real(kind=8),parameter::neq_dark_eps=1d-5
+  real(kind=8),parameter::neq_ros_rtol=1d-3
+  integer,parameter::neq_ros_maxstep=10000
+  ! Coupled unknowns: T2, xH2, xHI, xHII, xHeI, xHeII, xHeIII, then Np
+  integer,parameter::neq_nz=7
+  ! ROS3 (Sandu et al. 1997, Atmos. Environ. 31, 3459): three stages, order
+  ! three, L-stable, embedded order-two error estimate; a21=a31=1, a32=0
+  real(kind=8),parameter::ros_g1 = 0.43586652150845899941601945119356d0
+  real(kind=8),parameter::ros_c21=-0.10156171083877702091975600115545d+01
+  real(kind=8),parameter::ros_c31= 0.40759956452537699824805835358067d+01
+  real(kind=8),parameter::ros_c32= 0.92076794298330791242156818474003d+01
+  real(kind=8),parameter::ros_m1 = 1d0
+  real(kind=8),parameter::ros_m2 = 0.61697947043828245592553615689730d+01
+  real(kind=8),parameter::ros_m3 =-0.42772256543218573326238373806514d0
+  real(kind=8),parameter::ros_e1 = 0.5d0
+  real(kind=8),parameter::ros_e2 =-0.29079558716805469821718236208017d+01
+  real(kind=8),parameter::ros_e3 = 0.22354069897811569627360909276199d0
+  ! Step-size control (KPP's): bounds of the step factor, safety factor,
+  ! factors after two rejections in a row and after a singular matrix,
+  ! local order of the error estimate
+  real(kind=8),parameter::ros_facmin = 0.2d0
+  real(kind=8),parameter::ros_facmax = 6d0
+  real(kind=8),parameter::ros_facsafe= 0.9d0
+  real(kind=8),parameter::ros_facrej = 0.1d0
+  real(kind=8),parameter::ros_facsing= 0.5d0
+  real(kind=8),parameter::ros_elo    = 3d0
+#endif
+
 CONTAINS
 
 !XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX
@@ -158,6 +191,9 @@ SUBROUTINE neq_solve_cooling(r, tables, T2, xion, nH, Zsolar, &
   real(kind=8),dimension(nrtgrp):: dNp
   real(kind=8),dimension(1:ndim, 1:nrtgrp):: dFp
   real(kind=8),dimension(1:nrtgrp):: group_egy_ratio, group_egy_erg
+  integer:: nTrial
+  logical,dimension(1:nvector):: dark
+  logical:: done
 #endif
   integer*8,dimension(20)::loopCodes=0
 
@@ -217,6 +253,33 @@ SUBROUTINE neq_solve_cooling(r, tables, T2, xion, nH, Zsolar, &
   ! **********************************************
   nAct=nCell                                      ! Currently active cells
   loopcnt=0 !; n_cool_cells=n_cool_cells+nCell     !             Statistics
+#ifdef DO_RT
+  nTrial=0
+  if(r%neq_coupled) then
+     if(neq_coupled_applies(r)) then
+        ! Coupled update: the nTrial cells that are not dark come first in
+        ! the active list; their first sub-step, over dt, has the T and x
+        ! limits divided by neq_first_div
+        nAct=0
+        do i=1,ncell
+           dark(i) = neq_dark_cell(r, tables, ilevel, nH(i), Np(:,i), dNpdt(:,i), dt)
+           if(.not. dark(i)) then
+              nAct=nAct+1 ; indAct(nAct) = i
+           endif
+        end do
+        nTrial=nAct
+        do i=1,ncell
+           if(dark(i)) then
+              nAct=nAct+1 ; indAct(nAct) = i
+           endif
+        end do
+        if(nTrial .gt. 0) then
+           one_over_T_FRAC = one_over_T_FRAC * neq_first_div
+           one_over_x_FRAC = one_over_x_FRAC * neq_first_div
+        endif
+     endif
+  endif
+#endif
   do while (nAct .gt. 0)      ! Iterate while there are still active cells
      loopcnt=loopcnt+1 !  ;   tot_cool_loopcnt=tot_cool_loopcnt+nAct
      nAct_next=0                     ! Active cells for the next iteration
@@ -230,6 +293,26 @@ SUBROUTINE neq_solve_cooling(r, tables, T2, xion, nH, Zsolar, &
 #endif
                 &                T2(i), xion(:,i), dT2, dXion, code)
         endif
+#ifdef DO_RT
+        if(ia .le. nTrial) then          ! First sub-step of a cell not dark
+           if(ia .eq. nTrial) then       ! The last one: plain limits again
+              one_over_T_FRAC = 1d0 / T_FRAC
+              one_over_x_FRAC = 1d0 / x_FRAC
+              nTrial = 0
+           endif
+           if(.not. dt_ok) then
+              ! The coupled step; a cell it leaves unchanged takes split
+              ! sub-steps from ddt = dt
+              call neq_coupled_cell(r, tables, ilevel, T2(i), xion(:,i), nH(i),   &
+                   & Zsolar(i), Np(:,i), Fp(:,:,i), p_gas(:,i), dNpdt(:,i),       &
+                   & dFpdt(:,:,i), group_egy_erg, dt, done)
+              if(.not. done) then
+                 nAct_next=nAct_next+1 ; indAct(nAct_next) = i
+              endif
+              cycle
+           endif
+        endif
+#endif
         if(.not. dt_ok) then
            ddt(i)=ddt(i)/2.                    ! Try again with smaller dt
            nAct_next=nAct_next+1 ; indAct(nAct_next) = i
@@ -896,6 +979,10 @@ contains
 
 END SUBROUTINE neq_solve_cooling
 
+#ifdef DO_RT
+#include "neq_coupled.f90"
+#endif
+
 !XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX
 SUBROUTINE cmp_equilibrium_abundances(r, tables, &
                                    & T2, nH, phI_rates, mu, nSpec, Zsolar)
@@ -1250,7 +1337,7 @@ subroutine update_metal_cooling(tables, aexp)
 end subroutine update_metal_cooling
 
 !=========================================================================
-subroutine neq_cmp_metals(tables, T2, nH, mu, metal_tot, metal_prime)
+subroutine neq_cmp_metals(tables, T2, nH, mu, metal_tot, metal_prime, dmetal_dTT)
   ! Taken from the equilibrium cooling_module of RAMSES
   ! Compute cooling enhancement due to metals
   ! T2           => Temperature in Kelvin, divided by mu
@@ -1258,10 +1345,13 @@ subroutine neq_cmp_metals(tables, T2, nH, mu, metal_tot, metal_prime)
   ! mu           => Average mass per particle in terms of mH
   ! metal_tot   <=  Metal cooling contribution to de/dt [erg s-1 cm-3]
   ! metal_prime <=  d(metal_tot)/dT2 [erg s-1 cm-3 K-1]
+  ! dmetal_dTT  <=  Derivative of metal_tot in T2*mu, of the interpolation
+  !                 itself [erg s-1 cm-3 K-1] (optional)
   !=========================================================================
   implicit none
   type(neq_cooling_t)::tables
   real(kind=8) ::T2, nH, mu, metal_tot, metal_prime
+  real(kind=8),optional ::dmetal_dTT
   ! Cloudy at solar metalicity
   real(kind=8),dimension(1:91),parameter :: temperature_cc07 = (/ &
        & 3.9684,4.0187,4.0690,4.1194,4.1697,4.2200,4.2703, &
@@ -1311,8 +1401,10 @@ subroutine neq_cmp_metals(tables, T2, nH, mu, metal_tot, metal_prime)
   real(kind=8)::TT,lTT,deltaT,lcool1,lcool2,lcool1_prime,lcool2_prime
   real(kind=8)::c1=0.4,c2=10.0,TT0=1d5,TTC=1d6,alpha1=0.15
   real(kind=8)::ux,g_courty,f_courty=1d0,g_courty_prime,f_courty_prime
+  real(kind=8)::s1
   integer::iT
   !-------------------------------------------------------------------------
+  if(present(dmetal_dTT)) dmetal_dTT=0d0
   TT=T2*mu
   lTT=log10(TT)
   ux=1d-4*tables%phi/nH
@@ -1347,6 +1439,13 @@ subroutine neq_cmp_metals(tables, T2, nH, mu, metal_tot, metal_prime)
      metal_tot=10d0**lcool1+10d0**lcool2
      metal_prime=(10d0**lcool1*lcool1_prime+10d0**lcool2*lcool2_prime)/metal_tot
      metal_prime=metal_prime*f_courty+metal_tot*f_courty_prime
+     if(present(dmetal_dTT)) then
+        s1=0d0                          ! Slope of the lcool1 interpolation
+        if(lTT.ge.temperature_cc07(1)) s1 = &
+             (excess_cooling_cc07(iT+1)-excess_cooling_cc07(iT))/deltaT
+        dmetal_dTT=((10d0**lcool1*s1+10d0**lcool2*lcool2_prime)/TT*f_courty &
+             &     +metal_tot*f_courty_prime)*nH**2
+     endif
      metal_tot=metal_tot*f_courty
   else
      metal_tot=0d0 !1d-100
