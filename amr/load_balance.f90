@@ -107,6 +107,7 @@ end subroutine m_load_balance
 !###############################################
 !###############################################
 recursive subroutine r_broadcast_bound_key(pst,input_array,input_size,output_array,output_size)
+  use amr_commons,only:invalidate_stencil
   use mdl_module
   use amr_parameters, only: nhilbert
   use ramses_commons, only: pst_t
@@ -120,6 +121,7 @@ recursive subroutine r_broadcast_bound_key(pst,input_array,input_size,output_arr
   integer,dimension(1:output_size)::output_array
 
   integer::ilevel
+  integer(kind=8),allocatable::new_bound(:,:)
   integer(kind=8),dimension(1)::dummy
   integer::rID
 
@@ -129,7 +131,15 @@ recursive subroutine r_broadcast_bound_key(pst,input_array,input_size,output_arr
      call mdl_get_reply(pst%s%mdl,rID,output_size)
   else
      ilevel=input_array(1)
-     pst%s%m%domain(ilevel)%b=reshape(transfer(input_array(2:input_size),dummy),[nhilbert,pst%s%g%ncpu+1])
+     allocate(new_bound(nhilbert,0:pst%s%g%ncpu))
+     new_bound=reshape(transfer(input_array(2:input_size),dummy),[nhilbert,pst%s%g%ncpu+1])
+     if(allocated(pst%s%m%domain(ilevel)%b))then
+        if(any(pst%s%m%domain(ilevel)%b/=new_bound))call invalidate_stencil(pst%s%m,ilevel)
+     else
+        call invalidate_stencil(pst%s%m,ilevel)
+     endif
+     pst%s%m%domain(ilevel)%b=new_bound
+     deallocate(new_bound)
   endif
 
 end subroutine r_broadcast_bound_key

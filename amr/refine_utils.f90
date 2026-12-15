@@ -39,6 +39,8 @@ subroutine m_refine_fine(pst,ilevel)
 
   ! Create new octs and destroy unecessary octs
   call r_refine_fine(pst,ilevel,1,out_refine_fine,2)
+  if(s%r%poisson.and.(out_refine_fine%make/=0.or.out_refine_fine%kill/=0)) &
+       call r_invalidate_stencil(pst,ilevel+1,1)
 
   if(s%r%verbose)write(*,112)out_refine_fine%make
 112 format('   ==> Make ',i7,' sub-grids')
@@ -131,6 +133,25 @@ recursive subroutine r_refine_fine(pst,ilevel,input_size,output,output_size)
   endif
 
 end subroutine r_refine_fine
+
+recursive subroutine r_invalidate_stencil(pst,level,input_size)
+  use amr_commons,only:invalidate_stencil
+  use ramses_commons,only:pst_t
+  use mdl_module
+  use mdl_parameters
+  implicit none
+  type(pst_t)::pst
+  integer,VALUE::input_size
+  integer::level,rid
+  if(pst%nLower>0)then
+     rid=mdl_send_request(pst%s%mdl,MDL_INVALIDATE_STENCIL,pst%iUpper+1,input_size,0,level)
+     call r_invalidate_stencil(pst%pLower,level,input_size)
+     call mdl_get_reply(pst%s%mdl,rid,0)
+  else
+     call invalidate_stencil(pst%s%m,level)
+  endif
+end subroutine r_invalidate_stencil
+
 !###############################################################
 !###############################################################
 !###############################################################
