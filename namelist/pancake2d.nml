@@ -1,6 +1,6 @@
 This namelist performs a 2D pancake collapse simulation with dark matter only.
 You need a ascii file for the initial conditions. You can execute the script
-python3 ./utils/py/pancake.py --ndim 2
+python3 ./utils/py/pancake.py --ndim 2 --k 1,0 0,1
 This will generate a file named ic_part in the parent folder.
 To compile the code with MPI (recommended), type in folder /bin the command line:
 make NDIM=2 MPI=1 UNITS=COSMO GRAV=1 HYDRO=0
@@ -34,15 +34,15 @@ aexp_ini=0.01
 /
 
 &AMR_PARAMS
-levelmin=7
-levelmax=10
+levelmin=8
+levelmax=8
 ngridmax=200000
 npartmax=70000
 nexpand=1,
 /
 
 &POISSON_PARAMS
-epsilon=1.d-4
+epsilon=1.d-10
 /
 
 &REFINE_PARAMS
