@@ -64,7 +64,7 @@ subroutine m_phi_fine_cg(pst,ilevel,icount)
 
   ! Same floor as in MG, converted to CG units (b_CG = dx2/6 * b_MG)
   dx2=(r%boxlen/2.0d0**ilevel)**2
-  rhs_norm2=rhs_norm2+1d-20*g%rho_tot**2*dx2/36.0d0
+  rhs_norm2=rhs_norm2+1d-20*g%rho_tot**2*dx2/dble(twondim**2)
 
   !====================================
   ! Main iteration loop
@@ -237,6 +237,7 @@ recursive subroutine r_cmp_residual_cg(pst,input,input_size,rhs_norm2,output_siz
 end subroutine r_cmp_residual_cg
 
 subroutine cmp_residual_cg(s,ilevel,icount,rhs_norm2)
+  use boundaries,only:init_bound_phi
   use mdl_module
   use amr_parameters, only: ndim, twondim, twotondim, threetondim, nvector
   use ramses_commons, only: ramses_t
@@ -259,7 +260,7 @@ subroutine cmp_residual_cg(s,ilevel,icount,rhs_norm2)
   integer::inbor,igrid,idim,ind,igridn
   integer::id,ig
   integer,dimension(1:8,1:8)::ccc
-  real(kind=8)::dx2,fourpi,oneoversix,fact,residu,bc_rhs,phi_b
+  real(kind=8)::dx2,fourpi,oneoversix,fact,residu,bc_rhs,phi_b,rho_offset
   real(kind=8)::aa,bb,cc,dd,tfrac
   real(kind=8),dimension(1:8)::bbb
   integer,dimension(1:3,1:2,1:8)::iii,jjj
@@ -280,6 +281,8 @@ subroutine cmp_residual_cg(s,ilevel,icount,rhs_norm2)
   if(r%cosmo)fourpi=1.5D0*g%omega_m*g%aexp
   oneoversix=1.0D0/dble(twondim)
   fact=oneoversix*fourpi*dx2
+  rho_offset=g%rho_tot
+  if(any(.not.r%periodic(1:ndim)))rho_offset=0d0
 
   iii(1,1,1:8)=(/1,0,1,0,1,0,1,0/); jjj(1,1,1:8)=(/2,1,4,3,6,5,8,7/)
   iii(1,2,1:8)=(/0,2,0,2,0,2,0,2/); jjj(1,2,1:8)=(/2,1,4,3,6,5,8,7/)
@@ -318,7 +321,7 @@ subroutine cmp_residual_cg(s,ilevel,icount,rhs_norm2)
   end if
 
   call open_cache(mdl, m, pack_size=storage_size(dummy_three_realdp)/32, &
-       pack=pack_fetch_interpol, unpack=unpack_fetch_interpol)
+       pack=pack_fetch_interpol, unpack=unpack_fetch_interpol, bound=init_bound_phi)
 
   hash_nbor(0)=ilevel
 
@@ -355,7 +358,8 @@ subroutine cmp_residual_cg(s,ilevel,icount,rhs_norm2)
            do ind=1,twotondim
               phi_nbor(ind,inbor)=m%phi(ind,igridn)
            end do
-           bc_nbor(inbor)=.false.
+           bc_nbor(inbor)=any(hash_nbor(1:ndim)<m%box_ckey_min(1:ndim,ilevel)).or. &
+                any(hash_nbor(1:ndim)>=m%box_ckey_max(1:ndim,ilevel))
 
         ! Otherwise interpolate from coarser level
         else
@@ -375,7 +379,7 @@ subroutine cmp_residual_cg(s,ilevel,icount,rhs_norm2)
      do ind=1,twotondim
 
         ! BC-modified RHS: source term plus boundary values
-        bc_rhs=fact*(m%rho(ind,igrid)-g%rho_tot)
+        bc_rhs=fact*(m%rho(ind,igrid)-rho_offset)
 
         ! Zero-BC operator applied to the current potential
         residu=m%phi(ind,igrid)
@@ -500,7 +504,11 @@ subroutine cmp_Ap_cg(s,ilevel)
         enddo
 
         ! Get neighbouring grid using read-only cache
-        call get_grid(s,hash_nbor,igridn,flush_cache=.false.,fetch_cache=.true.)
+        igridn=0
+        if(all(hash_nbor(1:ndim)>=m%box_ckey_min(1:ndim,ilevel)).and. &
+             all(hash_nbor(1:ndim)<m%box_ckey_max(1:ndim,ilevel)))then
+           call get_grid(s,hash_nbor,igridn,flush_cache=.false.,fetch_cache=.true.)
+        endif
 
         ! If grid exists, then copy into array
         if(igridn>0)then
