@@ -62,9 +62,8 @@ subroutine m_phi_fine_cg(pst,ilevel,icount)
   call r_cmp_residual_cg(pst,level_count,storage_size(level_count)/32,rhs_norm2,storage_size(rhs_norm2)/32)
   if(r%verbose) print '(A,1pE10.3)','RHS norm2=',rhs_norm2
 
-  ! Same floor as in MG, converted to CG units (b_CG = dx2/6 * b_MG)
   dx2=(r%boxlen/2.0d0**ilevel)**2
-  rhs_norm2=rhs_norm2+1d-20*g%rho_tot**2*dx2/36.0d0
+  rhs_norm2=rhs_norm2+1d-20*g%rho_tot**2*dx2/dble(twondim)**2
 
   !====================================
   ! Main iteration loop
@@ -77,11 +76,7 @@ subroutine m_phi_fine_cg(pst,ilevel,icount)
      !====================================
      call r_cmp_r2_cg(pst,ilevel,1,r2,storage_size(r2)/32)
      err=sqrt(r2/rhs_norm2)
-
-     ! Verbosity
      if(r%verbose.and.iter>0) print '(A,I0,A,1pE10.3)','   ==> Step ',iter,' Error=',err
-
-     ! Converged?
      if(err<r%epsilon .or. iter>=MAXITER) exit
 
      iter=iter+1
@@ -244,6 +239,7 @@ subroutine cmp_residual_cg(s,ilevel,icount,rhs_norm2)
   use nbors_utils
   use cache_commons
   use cache
+  use boundaries, only: init_bound_phi
   implicit none
   type(ramses_t)::s
   integer::ilevel,icount
@@ -259,7 +255,8 @@ subroutine cmp_residual_cg(s,ilevel,icount,rhs_norm2)
   integer::inbor,igrid,idim,ind,igridn
   integer::id,ig
   integer,dimension(1:8,1:8)::ccc
-  real(kind=8)::dx2,fourpi,oneoversix,fact,residu,bc_rhs,phi_b
+  real(kind=8)::dx2,fourpi,oneoversix,fact,residu,bc_rhs,phi_b,offset
+  logical::in_box
   real(kind=8)::aa,bb,cc,dd,tfrac
   real(kind=8),dimension(1:8)::bbb
   integer,dimension(1:3,1:2,1:8)::iii,jjj
@@ -280,6 +277,8 @@ subroutine cmp_residual_cg(s,ilevel,icount,rhs_norm2)
   if(r%cosmo)fourpi=1.5D0*g%omega_m*g%aexp
   oneoversix=1.0D0/dble(twondim)
   fact=oneoversix*fourpi*dx2
+  offset=g%rho_tot
+  if(any(.not.r%periodic(1:ndim)))offset=0d0
 
   iii(1,1,1:8)=(/1,0,1,0,1,0,1,0/); jjj(1,1,1:8)=(/2,1,4,3,6,5,8,7/)
   iii(1,2,1:8)=(/0,2,0,2,0,2,0,2/); jjj(1,2,1:8)=(/2,1,4,3,6,5,8,7/)
@@ -318,7 +317,7 @@ subroutine cmp_residual_cg(s,ilevel,icount,rhs_norm2)
   end if
 
   call open_cache(mdl, m, pack_size=storage_size(dummy_three_realdp)/32, &
-       pack=pack_fetch_interpol, unpack=unpack_fetch_interpol)
+       pack=pack_fetch_interpol, unpack=unpack_fetch_interpol, bound=init_bound_phi)
 
   hash_nbor(0)=ilevel
 
@@ -340,11 +339,14 @@ subroutine cmp_residual_cg(s,ilevel,icount,rhs_norm2)
         hash_nbor(1:ndim)=m%grid(igrid)%ckey(1:ndim)+shift(1:ndim,inbor)
 
         ! Periodic boundary conditions
+        in_box=.true.
         do idim=1,ndim
            if(r%periodic(idim))then
               if(hash_nbor(idim)< m%box_ckey_min(idim,ilevel))hash_nbor(idim)=m%box_ckey_max(idim,ilevel)-1
               if(hash_nbor(idim)>=m%box_ckey_max(idim,ilevel))hash_nbor(idim)=m%box_ckey_min(idim,ilevel)
            endif
+           in_box=in_box.and.hash_nbor(idim)>=m%box_ckey_min(idim,ilevel) &
+                &       .and.hash_nbor(idim)< m%box_ckey_max(idim,ilevel)
         enddo
 
         ! Get neighbouring grid using a read-only cache
@@ -355,7 +357,7 @@ subroutine cmp_residual_cg(s,ilevel,icount,rhs_norm2)
            do ind=1,twotondim
               phi_nbor(ind,inbor)=m%phi(ind,igridn)
            end do
-           bc_nbor(inbor)=.false.
+           bc_nbor(inbor)=.not.in_box
 
         ! Otherwise interpolate from coarser level
         else
@@ -375,7 +377,7 @@ subroutine cmp_residual_cg(s,ilevel,icount,rhs_norm2)
      do ind=1,twotondim
 
         ! BC-modified RHS: source term plus boundary values
-        bc_rhs=fact*(m%rho(ind,igrid)-g%rho_tot)
+        bc_rhs=fact*(m%rho(ind,igrid)-offset)
 
         ! Zero-BC operator applied to the current potential
         residu=m%phi(ind,igrid)
@@ -453,6 +455,7 @@ subroutine cmp_Ap_cg(s,ilevel)
   integer::inbor,igrid,idim,ind,igridn
   integer::id1,id2,ig1,ig2
   real(kind=8)::oneoversix,residu
+  logical::in_box
   integer,dimension(1:3,1:2,1:8)::iii,jjj
   real(kind=8),dimension(1:twotondim,0:twondim)::phi_nbor
   integer(kind=8),dimension(0:ndim)::hash_nbor
@@ -492,15 +495,19 @@ subroutine cmp_Ap_cg(s,ilevel)
         hash_nbor(1:ndim)=m%grid(igrid)%ckey(1:ndim)+shift(1:ndim,inbor)
 
         ! Periodic boundary conditions
+        in_box=.true.
         do idim=1,ndim
            if(r%periodic(idim))then
               if(hash_nbor(idim)< m%box_ckey_min(idim,ilevel))hash_nbor(idim)=m%box_ckey_max(idim,ilevel)-1
               if(hash_nbor(idim)>=m%box_ckey_max(idim,ilevel))hash_nbor(idim)=m%box_ckey_min(idim,ilevel)
            endif
+           in_box=in_box.and.hash_nbor(idim)>=m%box_ckey_min(idim,ilevel) &
+                &       .and.hash_nbor(idim)< m%box_ckey_max(idim,ilevel)
         enddo
 
         ! Get neighbouring grid using read-only cache
-        call get_grid(s,hash_nbor,igridn,flush_cache=.false.,fetch_cache=.true.)
+        igridn=0
+        if(in_box)call get_grid(s,hash_nbor,igridn,flush_cache=.false.,fetch_cache=.true.)
 
         ! If grid exists, then copy into array
         if(igridn>0)then
