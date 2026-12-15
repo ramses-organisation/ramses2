@@ -1,4 +1,4 @@
-This namelist contains various input parameters for a 2d Stromgren sphere test.
+This namelist contains various input parameters for a 2d radiation beam test: a point source in the corner emits along the diagonal.
 Compile using:
 make NDIM=2 DO_RT=1 NRTGRP=1 NION=1 MPI=1
 

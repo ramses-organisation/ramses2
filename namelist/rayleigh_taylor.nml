@@ -1,4 +1,4 @@
-This namelist contains input parameters a 2D Rayleigh-Taylor test.
+This namelist contains input parameters for a 2D Rayleigh-Taylor test.
 Compile the code with:
 make NDIM=2 MPI=1 INIT=INSTA HYDRO=1
 

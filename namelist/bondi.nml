@@ -1,6 +1,6 @@
 Basic namelist to test the sink accretion and refinement code.
 Here, we simulate the canonical Bondi problem.
-To run, compile mini-ramses with:
+To run, compile RAMSES with:
 make HYDRO=1 GRAV=1 NDIM=3
 An initial conditions file is required: IC_sink/ic_sink, which should contain:
 0,0,0,0,0,0,0,0,1,0.001,0

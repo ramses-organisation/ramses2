@@ -1,4 +1,4 @@
-This is the RAMSES parameter file for the Dai & Woodward (1998) MHD shock tube test.
+This is the RAMSES parameter file for the 1D Alfven wave propagation MHD test.
 Compile the code with:
 make NDIM=1 HYDRO=1 MHD=1 INIT=ALFVENWAVE
 
