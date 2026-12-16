@@ -63,6 +63,13 @@ subroutine godunov_fine(s,ilevel)
 
   associate(r=>s%r,g=>s%g,m=>s%m,mdl=>s%mdl)
 
+#ifdef TRCFLX
+  ! Set the tracer mass fluxes to zero
+  do igrid=m%head(ilevel),m%tail(ilevel)
+     m%mflux(:,:,igrid)=0.0d0
+  end do
+#endif
+
   call open_cache(mdl, m, pack_size=storage_size(dummy_large_realdp)/32, &
        pack=pack_fetch_refine, unpack=unpack_fetch_refine, &
        init=init_flush_godunov, flush=pack_flush_godunov, &
@@ -130,9 +137,6 @@ subroutine set_unew(r,g,m,ilevel)
   !$OMP PARALLEL DO
   do i = m%head(ilevel),m%tail(ilevel)
      m%unew(:,:,i) = m%uold(:,:,i)
-#ifdef TRCFLX
-     m%mflux(:,:,i) = 0.0d0
-#endif
   end do
   !$OMP END PARALLEL DO
 

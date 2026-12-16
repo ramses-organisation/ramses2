@@ -1500,13 +1500,6 @@ subroutine m_read_params(pst)
      write(*,*)'Error: mechanical_feedback and mechanical_feedback_kimm cannot both be .true.'
      nml_ok=.false.
   endif
-#ifdef TRCFLX
-  ! The feedback after the cooling resets the tracer mass fluxes
-  if(mechanical_feedback_kimm)then
-     write(*,*)'Error: mechanical_feedback_kimm is not supported with TRCFLX'
-     nml_ok=.false.
-  endif
-#endif
 #if defined(HYDRO) && !defined(TRCFLX)
   ! Monte Carlo tracers move with the mass fluxes recorded by TRCFLX
   if(trac.and.trac_interpolation_scheme==0)then
