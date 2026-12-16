@@ -15,7 +15,7 @@ subroutine m_input_part_restart(pst)
   use ramses_commons, only: pst_t
   use output_amr_module, only: input_header
   use pm_parameters, only: PART_TYPE, STAR_TYPE, SINK_TYPE, TREE_TYPE
-  use pm_parameters, only: CORE_TYPE
+  use pm_parameters, only: CORE_TYPE, TRAC_TYPE, DUST_TYPE
   implicit none
   type(pst_t)::pst
   !--------------------------------------------------------------------
@@ -218,6 +218,78 @@ subroutine m_input_part_restart(pst)
 
   endif
 
+  if(pst%s%r%trac)then
+
+     ! Read tracer particle files header
+     call title(pst%s%r%nrestart,nchar)
+     file_head='backup_'//TRIM(nchar)//'/trac_header.txt'
+     call input_header(pst%s%r,pst%s%g,file_head,npart_tot_file,ncpu_file)
+     write(*,'(" Restart snapshot has ",I0," tracer particles")')npart_tot_file
+
+     ! Allocate local array
+     allocate(npart_file(0:ncpu_file))
+
+     ! Read number of particles in each file
+     npart_tot_check=0
+     npart_file(0)=TRAC_TYPE
+     do icpu=1,ncpu_file
+        call title(icpu,ncharcpu)
+        file_part='backup_'//TRIM(nchar)//'/trac.'//TRIM(ncharcpu)
+        ilun=10
+        open(unit=ilun,file=TRIM(file_part),access="stream",action="read",form='unformatted')
+        read(ilun,POS=5)npart_file(icpu)
+        npart_tot_check=npart_tot_check+npart_file(icpu)
+        close(ilun)
+     end do
+     if(npart_tot_check.NE.npart_tot_file)then
+        write(*,*)' Input file corrupted'
+        call mdl_abort(pst%s%mdl)
+     endif
+
+     ! Call recursive slave routine
+     call r_input_part_restart(pst,npart_file,ncpu_file+1,output,2)
+
+     ! Deallocate local array
+     deallocate(npart_file)
+
+  endif
+
+  if(pst%s%r%dust)then
+
+     ! Read dust particle files header
+     call title(pst%s%r%nrestart,nchar)
+     file_head='backup_'//TRIM(nchar)//'/dust_header.txt'
+     call input_header(pst%s%r,pst%s%g,file_head,npart_tot_file,ncpu_file)
+     write(*,'(" Restart snapshot has ",I0," dust particles")')npart_tot_file
+
+     ! Allocate local array
+     allocate(npart_file(0:ncpu_file))
+
+     ! Read number of particles in each file
+     npart_tot_check=0
+     npart_file(0)=DUST_TYPE
+     do icpu=1,ncpu_file
+        call title(icpu,ncharcpu)
+        file_part='backup_'//TRIM(nchar)//'/dust.'//TRIM(ncharcpu)
+        ilun=10
+        open(unit=ilun,file=TRIM(file_part),access="stream",action="read",form='unformatted')
+        read(ilun,POS=5)npart_file(icpu)
+        npart_tot_check=npart_tot_check+npart_file(icpu)
+        close(ilun)
+     end do
+     if(npart_tot_check.NE.npart_tot_file)then
+        write(*,*)' Input file corrupted'
+        call mdl_abort(pst%s%mdl)
+     endif
+
+     ! Call recursive slave routine
+     call r_input_part_restart(pst,npart_file,ncpu_file+1,output,2)
+
+     ! Deallocate local array
+     deallocate(npart_file)
+
+  endif
+
 end subroutine m_input_part_restart
 !#########################################################################
 !#########################################################################
@@ -227,7 +299,7 @@ recursive subroutine r_input_part_restart(pst,input_array,input_size,output,outp
   use mdl_module
   use ramses_commons, only: pst_t
   use pm_parameters, only: PART_TYPE, STAR_TYPE, SINK_TYPE, TREE_TYPE
-  use pm_parameters, only: CORE_TYPE
+  use pm_parameters, only: CORE_TYPE, TRAC_TYPE, DUST_TYPE
   use mdl_parameters
   implicit none
   type(pst_t)::pst
@@ -266,6 +338,12 @@ recursive subroutine r_input_part_restart(pst,input_array,input_size,output,outp
      if(p_type==TREE_TYPE)then
         call input_part_restart(pst%s%r,pst%s%g,pst%s%tree,input_size-1,input_array(2:input_size),output%mass)
      endif
+     if(p_type==TRAC_TYPE)then
+        call input_part_restart(pst%s%r,pst%s%g,pst%s%trac,input_size-1,input_array(2:input_size),output%mass)
+     endif
+     if(p_type==DUST_TYPE)then
+        call input_part_restart(pst%s%r,pst%s%g,pst%s%dust,input_size-1,input_array(2:input_size),output%mass)
+     endif
   endif
 
 end subroutine r_input_part_restart
@@ -277,7 +355,7 @@ subroutine input_part_restart(r,g,p,ncpu_file,npart_file,mpart_loc)
   use amr_parameters, only: ndim, dp, i8b, flen
   use amr_commons, only: run_t, global_t
   use pm_parameters, only: PART_TYPE, STAR_TYPE, SINK_TYPE, TREE_TYPE
-  use pm_parameters, only: CORE_TYPE
+  use pm_parameters, only: CORE_TYPE, TRAC_TYPE, DUST_TYPE
   use pm_commons, only: part_t
   implicit none
   type(run_t)::r
@@ -353,6 +431,8 @@ subroutine input_part_restart(r,g,p,ncpu_file,npart_file,mpart_loc)
   if(p%type==SINK_TYPE)prefix='sink'
   if(p%type==CORE_TYPE)prefix='core'
   if(p%type==TREE_TYPE)prefix='tree'
+  if(p%type==TRAC_TYPE)prefix='trac'
+  if(p%type==DUST_TYPE)prefix='dust'
 
   ! Loop over relevant files
   ipart=0
