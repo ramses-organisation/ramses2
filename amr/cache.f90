@@ -1,6 +1,6 @@
 module cache
   use amr_parameters, only: ndim, twotondim, nhilbert
-  use amr_commons, only: mesh_t
+  use amr_commons, only: mesh_t, halo_level_t
   use clfind_commons, only: clump_t
   use cache_commons
   use hash
@@ -16,6 +16,215 @@ module cache
   end type cache_oct
 
 contains
+! Build after redistribution. Lower levels retain their offsets and lists.
+subroutine build_grid_halo(mdl,m,capacity,periodic,first,last)
+  use amr_parameters, only: MAXLEVEL
+  implicit none
+  type(mdl_t)::mdl
+  type(mesh_t)::m
+  integer::capacity,first,last
+  logical::periodic(3)
+#ifndef WITHOUTMPI
+  integer::l,ncpu,err,info,nr,ns
+  integer(kind=8),allocatable::keys_out(:,:)
+  integer,allocatable::owner(:),reply(:)
+  logical::failed
+
+  associate(h=>m%halo)
+  if(h%active/=0.or.mdl%cache_opened.or.mdl%cache_opened_clump)call mdl_abort(mdl)
+  ncpu=mdl_threads(mdl)
+  do l=first,MAXLEVEL
+     h%level(l)=halo_level_t()
+  end do
+  if(last<first)then
+     h%ready=.true.
+     h%warned=.false.
+     return
+  endif
+  nr=h%level(first-1)%known
+  err=0
+  if(capacity>huge(1)/max(ndim,twotondim))err=1
+  if(err==0.and..not.allocated(h%key))then
+     allocate(h%key(ndim,capacity),h%request(2*ncpu),stat=err)
+     if(err/=0)then
+        if(allocated(h%key))deallocate(h%key)
+        if(allocated(h%request))deallocate(h%request)
+     endif
+  endif
+  if(err==0)allocate(keys_out(ndim,capacity),owner(capacity),reply(capacity),stat=err)
+  call MPI_ALLREDUCE(err/=0,failed,1,MPI_LOGICAL,MPI_LOR,MPI_COMM_WORLD,info)
+  if(.not.failed)then
+     do l=first,last
+        call build_halo_level(mdl,m,l,periodic,ncpu,capacity,nr,keys_out,owner,reply,failed)
+        if(failed)exit
+     end do
+  endif
+  if(allocated(keys_out))deallocate(keys_out)
+  if(allocated(owner))deallocate(owner)
+  if(allocated(reply))deallocate(reply)
+  ! Only one level exchanges values at a time. Keep its workspace between solves.
+  if(.not.failed)then
+     nr=0
+     ns=0
+     do l=first,last
+        nr=max(nr,h%level(l)%last-h%level(l)%first+1)
+        ns=max(ns,size(h%level(l)%index))
+     end do
+     call reserve_halo_buffer(h%value,nr,err)
+     if(err==0)call reserve_halo_buffer(h%buffer,ns,err)
+     call MPI_ALLREDUCE(err/=0,failed,1,MPI_LOGICAL,MPI_LOR,MPI_COMM_WORLD,info)
+  endif
+  h%ready=.not.failed
+  if(failed.and.mdl_self(mdl)==1.and..not.h%warned) &
+       write(*,*)'Fixed halo unavailable, using demand cache. ncachemax=',capacity
+  h%warned=failed
+  end associate
+#endif
+end subroutine build_grid_halo
+
+#ifndef WITHOUTMPI
+subroutine reserve_halo_buffer(buf,n,err)
+  use amr_parameters, only: dp
+  implicit none
+  real(dp),allocatable::buf(:,:)
+  integer::n,err
+
+  err=0
+  if(allocated(buf))then
+     if(size(buf,2)>=n)return
+     deallocate(buf)
+  endif
+  allocate(buf(twotondim,n),stat=err)
+end subroutine reserve_halo_buffer
+
+subroutine build_halo_level(mdl,m,l,periodic,ncpu,cap,nr,keys_out,owner,reply,failed)
+  implicit none
+  type(mdl_t)::mdl
+  type(mesh_t)::m
+  integer::l,ncpu,cap,nr,ns
+  logical::periodic(3),failed
+  integer(kind=8)::keys_out(ndim,cap),key(0:ndim),hk(nhilbert)
+  integer(kind=8),allocatable::keys_in(:,:)
+  integer,allocatable::idx(:)
+  integer::owner(cap),reply(cap)
+  integer::nreq(ncpu),nin(ncpu),qoff(0:ncpu),ioff(0:ncpu),next(ncpu)
+  integer::i,j,k,d,r,nout,nkeys,np,info,err,limit
+  logical::full
+
+  associate(h=>m%halo,a=>m%halo%level(l))
+  ! Use temporary marks in the existing dictionary to request each key once.
+  limit=min(cap-nr,m%grid_dict%nfree_chain)
+  nout=0
+  nreq=0
+  full=.false.
+  key(0)=l
+  grids: do i=m%head(l),m%tail(l)
+     do j=1,2*ndim
+        d=(j+1)/2
+        key(1:ndim)=m%grid(i)%ckey
+        key(d)=key(d)+merge(-1,1,mod(j,2)==1)
+        if(key(d)<m%box_ckey_min(d,l).or.key(d)>=m%box_ckey_max(d,l))then
+           if(.not.periodic(d))cycle
+           key(d)=merge(m%box_ckey_max(d,l)-1,m%box_ckey_min(d,l),mod(j,2)==1)
+        endif
+        if(hash_getp(m%grid_dict,key)/=0)cycle
+        hk=hilbert_key(key(1:ndim),l-1)
+        if(m%domain(l)%in_rank(hk))cycle
+        if(nout==limit)then
+           full=.true.
+           exit grids
+        endif
+        r=m%domain(l)%get_rank(hk)
+        nout=nout+1
+        owner(nout)=r
+        h%key(:,nr+nout)=key(1:ndim)
+        nreq(r)=nreq(r)+1
+        call hash_setp(m%grid_dict,key,-1)
+     end do
+  end do grids
+  ! Group Cartesian keys by owner in the same order as gpu_halo_build.
+  qoff(0)=0
+  do r=1,ncpu
+     qoff(r)=qoff(r-1)+nreq(r)
+  end do
+  next=qoff(0:ncpu-1)
+  do i=1,nout
+     r=owner(i)
+     next(r)=next(r)+1
+     keys_out(:,next(r))=h%key(:,nr+i)
+     key(1:ndim)=h%key(:,nr+i)
+     call hash_free(m%grid_dict,key)
+  end do
+
+  ! All ranks must agree before transferring keys, including empty ranks.
+  call MPI_ALLTOALL(nreq,1,MPI_INTEGER,nin,1,MPI_INTEGER,MPI_COMM_WORLD,info)
+  ! Multiple ranks may need the same oct. Size exports from the requests,
+  ! independently of the fixed number of keys stored on the receiving side.
+  full=full.or.sum(int(nin,8))>huge(1)/max(ndim,twotondim)
+  if(.not.full)then
+     nkeys=sum(nin)
+     allocate(keys_in(ndim,max(1,nkeys)),idx(max(1,nkeys)),stat=err)
+     full=err/=0
+  endif
+  call MPI_ALLREDUCE(full,failed,1,MPI_LOGICAL,MPI_LOR,MPI_COMM_WORLD,info)
+  if(failed)return
+  ioff(0)=0
+  do r=1,ncpu
+     ioff(r)=ioff(r-1)+nin(r)
+  end do
+  call MPI_ALLTOALLV(keys_out,ndim*nreq,ndim*qoff(0:ncpu-1),MPI_INTEGER8, &
+       keys_in,ndim*nin,ndim*ioff(0:ncpu-1),MPI_INTEGER8,MPI_COMM_WORLD,info)
+  do i=1,nkeys
+     key(1:ndim)=keys_in(:,i)
+     k=hash_getp(m%grid_dict,key)
+     if(k/=0)then
+        if(k<m%head(l).or.k>m%tail(l))call mdl_abort(mdl)
+     endif
+     idx(i)=k
+  end do
+  call MPI_ALLTOALLV(idx,nin,ioff,MPI_INTEGER,reply,nreq,qoff,MPI_INTEGER,MPI_COMM_WORLD,info)
+  deallocate(keys_in)
+  np=count(nreq+nin>0)
+  allocate(a%peer(np),a%recv(0:np),a%send(0:np),a%index(count(idx(1:nkeys)>0)),stat=err)
+  full=err/=0
+  call MPI_ALLREDUCE(full,failed,1,MPI_LOGICAL,MPI_LOR,MPI_COMM_WORLD,info)
+  if(failed)return
+
+  ! Compact present keys in peer order. Missing keys need no payload.
+  a%first=nr+1
+  a%known=nr+nout
+  k=a%known
+  a%recv(0)=0
+  a%send(0)=0
+  ns=0
+  np=0
+  do r=1,ncpu
+     if(nreq(r)+nin(r)==0)cycle
+     np=np+1
+     a%peer(np)=r
+     do i=qoff(r-1)+1,qoff(r)
+        if(reply(i)>0)then
+           nr=nr+1
+           h%key(:,nr)=keys_out(:,i)
+        else
+           h%key(:,k)=keys_out(:,i)
+           k=k-1
+        endif
+     end do
+     do i=ioff(r-1)+1,ioff(r)
+        if(idx(i)==0)cycle
+        ns=ns+1
+        a%index(ns)=idx(i)
+     end do
+     a%recv(np)=nr-a%first+1
+     a%send(np)=ns
+  end do
+  a%last=nr
+  nr=a%known
+  end associate
+end subroutine build_halo_level
+#endif
+
 !##############################################################
 !##############################################################
 !##############################################################

@@ -811,7 +811,23 @@ module amr_commons
 
   end type global_t
 
+  ! Fixed receive keys across levels, with one export list per level.
+  type halo_level_t
+     integer::first=0,last=0,known=0
+     integer,allocatable::peer(:),recv(:),send(:),index(:)
+  end type halo_level_t
+
+  type halo_t
+     logical::ready=.false.,warned=.false.
+     integer::active=0
+     type(halo_level_t)::level(MAXLEVEL)
+     integer(kind=8),allocatable::key(:,:)
+     integer,allocatable::request(:)
+     real(dp),allocatable::value(:,:),buffer(:,:)
+  end type halo_t
+
   type mesh_t
+     type(halo_t)::halo
      ! For GPU, is data on device
      logical::data_on_device=.false.
 
