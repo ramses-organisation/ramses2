@@ -63,11 +63,13 @@ subroutine godunov_fine(s,ilevel)
 
   associate(r=>s%r,g=>s%g,m=>s%m,mdl=>s%mdl)
 
+#ifdef HYDRO
 #ifdef TRCFLX
   ! Set the tracer mass fluxes to zero
   do igrid=m%head(ilevel),m%tail(ilevel)
      m%mflux(:,:,igrid)=0.0d0
   end do
+#endif
 #endif
 
   call open_cache(mdl, m, pack_size=storage_size(dummy_large_realdp)/32, &
