@@ -44,7 +44,7 @@ subroutine m_init_refine_adaptive(pst)
      endif
 
      ! Refine all level cells from levelmin
-     call m_refine_fine(pst,pst%s%r%levelmin)
+     call m_refine_fine(pst,pst%s%r%levelmin,initial=.true.)
 
      ! Initialize hydro variables on the fine grids
      if(pst%s%r%hydro)then

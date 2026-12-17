@@ -12,7 +12,8 @@ contains
 !#########################################################################
 !#########################################################################
 !#########################################################################
-subroutine m_refine_fine(pst,ilevel)
+subroutine m_refine_fine(pst,ilevel,initial)
+  use nbors_utils, only: r_grid_halo
   use ramses_commons, only: pst_t
   use init_refine_basegrid_module, only:r_noct_stats,r_noct_used_max,out_noct_stats_t
   use load_balance_module, only: m_load_balance, r_balance_part
@@ -20,6 +21,9 @@ subroutine m_refine_fine(pst,ilevel)
   implicit none
   type(pst_t)::pst
   integer::ilevel
+  logical,optional,intent(in)::initial
+  logical::building
+  integer::first,last
   !--------------------------------------------------------------------
   ! This routine is the master procedure to refine the AMR grid
   ! from level ilevel to nlevelmax.
@@ -73,6 +77,23 @@ subroutine m_refine_fine(pst,ilevel)
 
   ! Get maximum used memory (only in master)
   call r_noct_used_max(pst,ilevel,1,s%m%noct_used_max,1)
+
+#if defined(GRAV) && !defined(WITHOUTMPI) && !defined(_CUDA) && !defined(_METAL)
+  ! Only final, redistributed indices can be used in the export list.
+  building=.false.
+  if(present(initial))building=initial
+  if(.not.building.and.s%r%poisson.and.s%r%gravity_type<=0.and. &
+       s%r%ncachemax>0.and.s%g%ncpu>1.and..not.s%r%clump_only)then
+     first=max(s%r%levelmin+1,s%r%cg_levelmin)
+     if(s%m%halo%ready)first=max(first,ilevel+1)
+     last=s%r%nlevelmax
+     do while(last>=first)
+        if(s%m%noct_tot(last)>0)exit
+        last=last-1
+     end do
+     if(first<=s%r%nlevelmax)call r_grid_halo(pst,(/first,last/),2)
+  endif
+#endif
 
   ! Balance particles across cpus every nremap coarse steps (never if nremap<=0)
   if(mdl_threads(s%mdl)>1.AND.ilevel==s%r%levelmin.AND.s%r%nremap>0)then
