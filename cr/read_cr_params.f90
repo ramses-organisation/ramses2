@@ -34,6 +34,7 @@ subroutine m_read_cr_params(pst)
   logical::cr_reduced_flux_correction=.false.  ! Make sure F<c*E always?                    !
   real(kind=8)::cr_c_fraction=1.0
   real(kind=8)::cr_dmax=1d30              ! Max CR streaming diffusion coefficient in cgs   !
+  real(kind=8)::cr_Tmax=1d8               ! Max CR temperature to prevent small timesteps   !
   integer::cr_nsubcycle=1                 ! Maximum number of CR subcycles per hydro step   !
   real(kind=8)::cr_courant_factor=0.8d0   ! Courant factor for CR timesteps                 !
   character(LEN=100)::cr_test_setup='none'! Setup for standard CR tests                     !
@@ -48,8 +49,8 @@ subroutine m_read_cr_params(pst)
   namelist/cr_params/ &
        &  cr_advect, cr_streaming_diffusion, cr_streaming_heating        &
        & ,cr_cooling, cr_isotropic_pressure, cr_reduced_flux_correction  &
-       & ,cr_c_fraction, cr_dmax, cr_nsubcycle, cr_courant_factor        &
-       & ,cr_test_setup, cr_v_alfven
+       & ,cr_c_fraction, cr_dmax, cr_Tmax, cr_nsubcycle                  &
+       & ,cr_courant_factor, cr_test_setup, cr_v_alfven
 
   namelist/cr_groups/cr_d, cr_d_perp_factors, fecr
 
@@ -97,6 +98,7 @@ subroutine m_read_cr_params(pst)
   s%r%cr_reduced_flux_correction=cr_reduced_flux_correction
   s%r%cr_c_fraction=cr_c_fraction
   s%r%cr_dmax=cr_dmax
+  s%r%cr_Tmax=cr_Tmax
   s%r%cr_nsubcycle=cr_nsubcycle
   s%r%cr_courant_factor=cr_courant_factor
   s%r%cr_test_setup=cr_test_setup

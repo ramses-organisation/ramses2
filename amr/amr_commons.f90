@@ -651,6 +651,7 @@ module amr_commons
      logical::cr_reduced_flux_correction=.false.  ! Make sure F<c*E always?                    !
      real(kind=8)::cr_c_fraction=1.0
      real(kind=8)::cr_dmax=1d30              ! Max CR streaming diffusion coefficient in cgs   !
+     real(kind=8)::cr_Tmax=1d8               ! Max CR temperature to prevent small timesteps   !
      integer::cr_nsubcycle=1                 ! Maximum number of CR subcycles per hydro step   !
      real(kind=8)::cr_courant_factor=0.8d0   ! Courant factor for CR timesteps                 !
      character(LEN=100)::cr_test_setup='none'! Setup for standard CR tests                     !
