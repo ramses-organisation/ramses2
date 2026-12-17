@@ -225,6 +225,81 @@ subroutine build_halo_level(mdl,m,l,periodic,ncpu,cap,nr,keys_out,owner,reply,fa
 end subroutine build_halo_level
 #endif
 
+! Only expose the remote keys during a read-only solve. A missing
+! remote oct has a key but no receive slot.
+subroutine bind_grid_halo(mdl,m,l)
+  implicit none
+  type(mdl_t)::mdl
+  type(mesh_t)::m
+  integer::l,i
+  integer(kind=8)::key(0:ndim)
+
+  associate(h=>m%halo,a=>m%halo%level(l))
+  if(h%active/=0.or.mdl%cache_opened.or.mdl%cache_opened_clump)call mdl_abort(mdl)
+  key(0)=l
+  do i=a%first,a%known
+     key(1:ndim)=h%key(:,i)
+     call hash_setp(m%grid_dict,key,merge(m%ngridmax+(i-a%first+1),-1,i<=a%last))
+  end do
+  h%active=l
+  end associate
+end subroutine bind_grid_halo
+
+! A scalar field or a strided component slice, one column per owned oct.
+subroutine update_grid_halo(mdl,m,l,field)
+  use amr_parameters, only: dp
+  implicit none
+  type(mdl_t)::mdl
+  type(mesh_t)::m
+  integer::l
+  real(dp),intent(in)::field(:,:)
+#ifndef WITHOUTMPI
+  integer,parameter::halo_tag=703,real_type=merge(MPI_REAL,MPI_DOUBLE_PRECISION,dp==kind(1.e0))
+  integer::i,n,nmsg,info,r,off
+
+  associate(h=>m%halo,a=>m%halo%level(l))
+  if(h%active==0)call bind_grid_halo(mdl,m,l)
+  if(h%active/=l)call mdl_abort(mdl)
+  nmsg=0
+  do r=1,size(a%peer)
+     off=a%recv(r-1)
+     n=a%recv(r)-off
+     if(n==0)cycle
+     nmsg=nmsg+1
+     call MPI_IRECV(h%value(1,off+1),n*twotondim,real_type,a%peer(r)-1,halo_tag,MPI_COMM_WORLD,h%request(nmsg),info)
+  end do
+  do r=1,size(a%peer)
+     off=a%send(r-1)
+     n=a%send(r)-off
+     if(n==0)cycle
+     do i=off+1,off+n
+        h%buffer(:,i)=field(:,a%index(i))
+     end do
+     nmsg=nmsg+1
+     call MPI_ISEND(h%buffer(1,off+1),n*twotondim,real_type,a%peer(r)-1,halo_tag,MPI_COMM_WORLD,h%request(nmsg),info)
+  end do
+  if(nmsg>0)call MPI_WAITALL(nmsg,h%request,MPI_STATUSES_IGNORE,info)
+  end associate
+#endif
+end subroutine update_grid_halo
+
+subroutine release_grid_halo(m)
+  implicit none
+  type(mesh_t)::m
+  integer(kind=8)::key(0:ndim)
+  integer::i
+  associate(h=>m%halo)
+  key(0)=h%active
+  associate(a=>h%level(h%active))
+  do i=a%first,a%known
+     key(1:ndim)=h%key(:,i)
+     call hash_free(m%grid_dict,key)
+  end do
+  end associate
+  h%active=0
+  end associate
+end subroutine release_grid_halo
+
 !##############################################################
 !##############################################################
 !##############################################################
@@ -547,6 +622,7 @@ subroutine open_cache(mdl, m, pack_size, pack, unpack, init, flush, combine, bou
   integer::info,icpu
 #endif
 
+  if(m%halo%active/=0)call mdl_abort(mdl)
   mdl%size_msg_array = pack_size
 
   mdl%m => m

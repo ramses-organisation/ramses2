@@ -1,5 +1,31 @@
 module nbors_utils
 contains
+! A zero range detaches the read-only hash entries after a solve.
+recursive subroutine r_grid_halo(pst,levels,input_size)
+  use ramses_commons, only: pst_t
+  use mdl_module
+  use mdl_parameters
+  use cache, only: build_grid_halo, release_grid_halo
+  implicit none
+  type(pst_t)::pst
+  integer,value::input_size
+  integer::levels(2),rid
+
+  if(pst%nLower>0)then
+     rid=mdl_send_request(pst%s%mdl,MDL_GRID_HALO,pst%iUpper+1,input_size,0,levels)
+     call r_grid_halo(pst%pLower,levels,input_size)
+     call mdl_get_reply(pst%s%mdl,rid,0)
+  else
+     associate(s=>pst%s)
+     if(levels(1)==0)then
+        call release_grid_halo(s%m)
+     else
+        call build_grid_halo(s%mdl,s%m,s%r%ncachemax,s%r%periodic,levels(1),levels(2))
+     endif
+     end associate
+  endif
+end subroutine r_grid_halo
+
 !###############################################################
 !###############################################################
 !###############################################################
