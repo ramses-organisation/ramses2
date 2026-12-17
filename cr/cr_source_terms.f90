@@ -73,7 +73,7 @@ subroutine cr_source_terms(s,ilevel)
   real(kind=8)::Ecr, rhs2, rhs3, rhs4, v1, v2, v3
   real(kind=8)::g_grp, smallp, three_gmone
   real(kind=8)::scale_nH, scale_T2, scale_l, scale_d, scale_t, scale_v
-  real(kind=8)::dtcool, nH
+  real(kind=8)::dtcool, nH, T2_cr, d_egy
   ! -------------------------------------------------------------------
   associate(r=>s%r,g=>s%g,m=>s%m,mdl=>s%mdl)
   if(r%verbose.and.g%myid==1)write(*,'("   Entering cr_source_terms for level ",I2)')ilevel
@@ -94,9 +94,9 @@ subroutine cr_source_terms(s,ilevel)
        init=init_flush_cr_source_terms, flush=pack_flush_cr_source_terms, &
        combine=unpack_flush_cr_source_terms, bound=init_bound_refine)
 
+  call units(r,g,scale_l,scale_t,scale_d,scale_v,scale_nH,scale_T2)
   dtcool = 0d0
   if(r%cr_cooling) then
-      call units(r,g,scale_l,scale_t,scale_d,scale_v,scale_nH,scale_T2)
       dtcool = g%dtnew(ilevel) * scale_t
     endif
 
@@ -290,6 +290,15 @@ subroutine cr_source_terms(s,ilevel)
 
             ! Floor the CR energy and update total energy if necessary
             m%unew(ind,r%iEcr+igrp-1,ind_leaf(i)) = max(m%unew(ind,r%iEcr+igrp-1,ind_leaf(i)), smallecr)
+
+            ! Limit the CR energy to T_CR<cr_Tmax (in Kelvin)
+            T2_cr = m%unew(ind,r%iEcr+igrp-1,ind_leaf(i)) / m%uold(ind,1,ind_leaf(i)) * scale_T2
+            if(T2_cr .gt. r%cr_Tmax) then
+              old_ec = m%unew(ind,r%iEcr+igrp-1,ind_leaf(i))
+              m%unew(ind,r%iEcr+igrp-1,ind_leaf(i)) = max(r%cr_Tmax * m%uold(ind,1,ind_leaf(i)) / scale_T2, smallecr)
+              d_egy = old_ec - m%unew(ind,r%iEcr+igrp-1,ind_leaf(i))
+              m%unew(ind,r%iEcr+igrp-1,ind_leaf(i)) = m%unew(ind,r%iEcr+igrp-1,ind_leaf(i))-d_egy
+            endif
 
             frotx = (rhs2 - coef_21 * new_ec)/coef_22
             froty = (rhs3 - coef_31 * new_ec)/coef_33
