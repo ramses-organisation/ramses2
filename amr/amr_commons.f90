@@ -811,17 +811,7 @@ module amr_commons
 
   end type global_t
 
-  type stencil_level_t
-     logical::valid=.false.
-     integer::nghost=0
-     logical,allocatable::ghost_boundary(:)
-     integer,allocatable::neighbor(:,:)
-     integer(kind=8),allocatable::ghost_key(:,:)
-     real(dp),allocatable::ghost_value(:,:)
-  end type stencil_level_t
-
   type mesh_t
-     type(stencil_level_t)::cg_stencil(MAXLEVEL)
      ! For GPU, is data on device
      logical::data_on_device=.false.
 
@@ -935,12 +925,6 @@ module amr_commons
   end type mesh_t
 
 contains
-
-  subroutine invalidate_stencil(m,level)
-    type(mesh_t),intent(inout)::m
-    integer,intent(in)::level
-    m%cg_stencil(level:MAXLEVEL)%valid=.false.
-  end subroutine invalidate_stencil
 
   subroutine set_hydro_parameters(r,h_params)
     type(run_t)::r

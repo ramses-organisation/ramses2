@@ -231,41 +231,7 @@ recursive subroutine r_cmp_residual_cg(pst,input,input_size,rhs_norm2,output_siz
 
 end subroutine r_cmp_residual_cg
 
-subroutine prepare_cg_stencil(s,ilevel)
-  use ramses_commons,only:ramses_t
-  use multigrid_fine_coarse,only:prepare_level_stencil
-  use cache_commons,only:msg_three_realdp
-  use boundaries,only:init_bound_phi
-  implicit none
-  type(ramses_t)::s
-  integer,intent(in)::ilevel
-  type(msg_three_realdp)::dummy
-  call prepare_level_stencil(s,s%m,ilevel,s%m%cg_stencil(ilevel),storage_size(dummy)/32, &
-       pack_fetch_interpol,unpack_fetch_interpol,init_bound_phi)
-end subroutine prepare_cg_stencil
-
-subroutine refresh_cg_stencil(s,ilevel,component)
-  use ramses_commons,only:ramses_t
-  use nbors_utils,only:get_grid
-  implicit none
-  type(ramses_t)::s
-  integer,intent(in)::ilevel,component
-  integer::slot,igridn
-  associate(plan=>s%m%cg_stencil(ilevel))
-  do slot=1,plan%nghost
-     if(component>0.and.plan%ghost_boundary(slot))cycle
-     call get_grid(s,plan%ghost_key(:,slot),igridn,flush_cache=.false.,fetch_cache=.true.)
-     if(component==0)then
-        plan%ghost_value(:,slot)=s%m%phi(:,igridn)
-     else
-        plan%ghost_value(:,slot)=s%m%f(:,component,igridn)
-     endif
-  enddo
-  end associate
-end subroutine refresh_cg_stencil
-
 subroutine cmp_residual_cg(s,ilevel,icount,rhs_norm2)
-  use boundaries,only:init_bound_phi
   use mdl_module
   use amr_parameters, only: ndim, twondim, twotondim, threetondim, nvector
   use ramses_commons, only: ramses_t
@@ -350,11 +316,9 @@ subroutine cmp_residual_cg(s,ilevel,icount,rhs_norm2)
      tfrac=0.0
   end if
 
-  call prepare_cg_stencil(s,ilevel)
   call open_cache(mdl, m, pack_size=storage_size(dummy_three_realdp)/32, &
        pack=pack_fetch_interpol, unpack=unpack_fetch_interpol, bound=init_bound_phi)
 
-  call refresh_cg_stencil(s,ilevel,0)
   hash_nbor(0)=ilevel
 
   rhs_norm2=0.0d0
@@ -371,33 +335,32 @@ subroutine cmp_residual_cg(s,ilevel,icount,rhs_norm2)
      ! Get neighboring octs potential
      do inbor=1,twondim
 
-        igridn=m%cg_stencil(ilevel)%neighbor(inbor,igrid)
+        ! Get neighboring grid
+        hash_nbor(1:ndim)=m%grid(igrid)%ckey(1:ndim)+shift(1:ndim,inbor)
+
+        ! Periodic boundary conditions
+        in_box=.true.
+        do idim=1,ndim
+           if(r%periodic(idim))then
+              if(hash_nbor(idim)< m%box_ckey_min(idim,ilevel))hash_nbor(idim)=m%box_ckey_max(idim,ilevel)-1
+              if(hash_nbor(idim)>=m%box_ckey_max(idim,ilevel))hash_nbor(idim)=m%box_ckey_min(idim,ilevel)
+           endif
+           in_box=in_box.and.hash_nbor(idim)>=m%box_ckey_min(idim,ilevel) &
+                &       .and.hash_nbor(idim)< m%box_ckey_max(idim,ilevel)
+        enddo
+
+        ! Get neighbouring grid using a read-only cache
+        call get_grid(s,hash_nbor,igridn,flush_cache=.false.,fetch_cache=.true.)
 
         ! If grid exists, then copy into array
         if(igridn>0)then
            do ind=1,twotondim
               phi_nbor(ind,inbor)=m%phi(ind,igridn)
            end do
-           bc_nbor(inbor)=.false.
-        else if(igridn<0)then
-           do ind=1,twotondim
-              phi_nbor(ind,inbor)=m%cg_stencil(ilevel)%ghost_value(ind,-igridn)
-           enddo
-           bc_nbor(inbor)=m%cg_stencil(ilevel)%ghost_boundary(-igridn)
+           bc_nbor(inbor)=.not.in_box
 
         ! Otherwise interpolate from coarser level
         else
-           ! Get neighboring grid
-           hash_nbor(1:ndim)=m%grid(igrid)%ckey(1:ndim)+shift(1:ndim,inbor)
-
-           ! Periodic boundary conditions
-           do idim=1,ndim
-              if(r%periodic(idim))then
-                 if(hash_nbor(idim)< m%box_ckey_min(idim,ilevel))hash_nbor(idim)=m%box_ckey_max(idim,ilevel)-1
-                 if(hash_nbor(idim)>=m%box_ckey_max(idim,ilevel))hash_nbor(idim)=m%box_ckey_min(idim,ilevel)
-              endif
-           enddo
-
            ! Get 3**ndim neighbouring parent cell using a read-only cache
            call get_threetondim_nbor_parent_cell(s,hash_nbor,igrid_nbor,ind_nbor,flush_cache=.false.,fetch_cache=.true.)
            call interpol_phi(m,igrid_nbor,ind_nbor,ccc,bbb,tfrac,phi_nbor(1,inbor))
@@ -495,6 +458,9 @@ subroutine cmp_Ap_cg(s,ilevel)
   logical::in_box
   integer,dimension(1:3,1:2,1:8)::iii,jjj
   real(kind=8),dimension(1:twotondim,0:twondim)::phi_nbor
+  integer(kind=8),dimension(0:ndim)::hash_nbor
+  integer,dimension(1:3,1:6),save::shift=reshape(&
+       & (/-1,0,0,1,0,0,0,-1,0,0,1,0,0,0,-1,0,0,1/),(/3,6/))
   type(msg_small_realdp)::dummy_small_realdp
 
   associate(r=>s%r,g=>s%g,m=>s%m,mdl=>s%mdl)
@@ -509,11 +475,10 @@ subroutine cmp_Ap_cg(s,ilevel)
   iii(3,1,1:8)=(/5,5,5,5,0,0,0,0/); jjj(3,1,1:8)=(/5,6,7,8,1,2,3,4/)
   iii(3,2,1:8)=(/0,0,0,0,6,6,6,6/); jjj(3,2,1:8)=(/5,6,7,8,1,2,3,4/)
 
-  call prepare_cg_stencil(s,ilevel)
   call open_cache(mdl, m, pack_size=storage_size(dummy_small_realdp)/32, &
        pack=pack_fetch_cg, unpack=unpack_fetch_cg)
 
-  call refresh_cg_stencil(s,ilevel,2)
+  hash_nbor(0)=ilevel
 
   ! Loop over grids
   do igrid=m%head(ilevel),m%tail(ilevel)
@@ -526,24 +491,29 @@ subroutine cmp_Ap_cg(s,ilevel)
      ! Get neighboring octs potential
      do inbor=1,twondim
 
-        igridn=m%cg_stencil(ilevel)%neighbor(inbor,igrid)
+        ! Get neighboring grid
+        hash_nbor(1:ndim)=m%grid(igrid)%ckey(1:ndim)+shift(1:ndim,inbor)
+
+        ! Periodic boundary conditions
+        in_box=.true.
+        do idim=1,ndim
+           if(r%periodic(idim))then
+              if(hash_nbor(idim)< m%box_ckey_min(idim,ilevel))hash_nbor(idim)=m%box_ckey_max(idim,ilevel)-1
+              if(hash_nbor(idim)>=m%box_ckey_max(idim,ilevel))hash_nbor(idim)=m%box_ckey_min(idim,ilevel)
+           endif
+           in_box=in_box.and.hash_nbor(idim)>=m%box_ckey_min(idim,ilevel) &
+                &       .and.hash_nbor(idim)< m%box_ckey_max(idim,ilevel)
+        enddo
+
+        ! Get neighbouring grid using read-only cache
+        igridn=0
+        if(in_box)call get_grid(s,hash_nbor,igridn,flush_cache=.false.,fetch_cache=.true.)
 
         ! If grid exists, then copy into array
         if(igridn>0)then
            do ind=1,twotondim
               phi_nbor(ind,inbor)=m%f(ind,2,igridn)
            end do
-        else if(igridn<0)then
-           if(m%cg_stencil(ilevel)%ghost_boundary(-igridn))then
-              idim=(inbor+1)/2
-              do ind=1,twotondim
-                 phi_nbor(ind,inbor)=-phi_nbor(jjj(idim,1,ind),0)
-              enddo
-           else
-              do ind=1,twotondim
-                 phi_nbor(ind,inbor)=m%cg_stencil(ilevel)%ghost_value(ind,-igridn)
-              enddo
-           endif
 
         ! Otherwise zero on the face (as in MG): ghost value is minus the adjacent cell
         else
