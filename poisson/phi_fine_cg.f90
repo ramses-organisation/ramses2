@@ -17,7 +17,9 @@ contains
 !###########################################################
 !###########################################################
 subroutine m_phi_fine_cg(pst,ilevel,icount)
+#ifdef MPI_HALO
   use nbors_utils, only: r_grid_halo
+#endif
   use amr_parameters, only: ndim, twondim, twotondim, threetondim, nvector
   use ramses_commons, only: pst_t
   use cache_commons
@@ -123,7 +125,9 @@ subroutine m_phi_fine_cg(pst,ilevel,icount)
 
   end do
   ! End main iteration loop
+#ifdef MPI_HALO
   if(m%halo%active/=0)call r_grid_halo(pst,(/0,0/),2)
+#endif
 
   print '(A,I0,A,I0,A,1pE10.3)','   ==> Level ',ilevel,' Step ',iter,' Error=',err
   if(iter>=MAXITER) print *,'WARN: Fine CG Poisson failed to converge...'
@@ -457,7 +461,10 @@ subroutine cmp_Ap_cg(s,ilevel)
   integer::inbor,igrid,idim,ind,igridn
   integer::id1,id2,ig1,ig2
   real(kind=8)::oneoversix,residu
-  logical::in_box,first_ap
+  logical::in_box
+#ifdef MPI_HALO
+  logical::first_ap
+#endif
   integer,dimension(1:3,1:2,1:8)::iii,jjj
   real(kind=8),dimension(1:twotondim,0:twondim)::phi_nbor
   integer(kind=8),dimension(0:ndim)::hash_nbor
@@ -477,6 +484,7 @@ subroutine cmp_Ap_cg(s,ilevel)
   iii(3,1,1:8)=(/5,5,5,5,0,0,0,0/); jjj(3,1,1:8)=(/5,6,7,8,1,2,3,4/)
   iii(3,2,1:8)=(/0,0,0,0,6,6,6,6/); jjj(3,2,1:8)=(/5,6,7,8,1,2,3,4/)
 
+#ifdef MPI_HALO
   first_ap=m%halo%active==0
   if(m%halo%ready)then
      call update_grid_halo(mdl,m,ilevel,m%f(:,2,:))
@@ -484,6 +492,10 @@ subroutine cmp_Ap_cg(s,ilevel)
      call open_cache(mdl, m, pack_size=storage_size(dummy_small_realdp)/32, &
           pack=pack_fetch_cg, unpack=unpack_fetch_cg)
   endif
+#else
+  call open_cache(mdl, m, pack_size=storage_size(dummy_small_realdp)/32, &
+       pack=pack_fetch_cg, unpack=unpack_fetch_cg)
+#endif
 
   hash_nbor(0)=ilevel
 
@@ -514,6 +526,7 @@ subroutine cmp_Ap_cg(s,ilevel)
 
         ! Get neighbouring grid using read-only cache
         igridn=0
+#ifdef MPI_HALO
         if(in_box)then
            if(m%halo%ready)then
               igridn=hash_getp(m%grid_dict,hash_nbor)
@@ -533,6 +546,12 @@ subroutine cmp_Ap_cg(s,ilevel)
         if(m%halo%ready.and.igridn>m%ngridmax)then
            phi_nbor(:,inbor)=m%halo%value(:,igridn-m%ngridmax)
         else if(igridn>0)then
+#else
+        if(in_box)call get_grid(s,hash_nbor,igridn,flush_cache=.false.,fetch_cache=.true.)
+
+        ! If grid exists, then copy into array
+        if(igridn>0)then
+#endif
            do ind=1,twotondim
               phi_nbor(ind,inbor)=m%f(ind,2,igridn)
            end do
@@ -568,7 +587,11 @@ subroutine cmp_Ap_cg(s,ilevel)
   end do
   ! End loop over grids
 
+#ifdef MPI_HALO
   if(.not.m%halo%ready)call close_cache(mdl)
+#else
+  call close_cache(mdl)
+#endif
 
   end associate
 

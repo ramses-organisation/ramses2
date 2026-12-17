@@ -1,6 +1,6 @@
 module cache
   use amr_parameters, only: ndim, twotondim, nhilbert
-  use amr_commons, only: mesh_t, halo_level_t
+  use amr_commons, only: mesh_t
   use clfind_commons, only: clump_t
   use cache_commons
   use hash
@@ -16,8 +16,10 @@ module cache
   end type cache_oct
 
 contains
+#ifdef MPI_HALO
 ! Build after redistribution. Lower levels retain their offsets and lists.
 subroutine build_grid_halo(mdl,m,capacity,periodic,first,last)
+  use amr_commons, only: halo_level_t
   use amr_parameters, only: MAXLEVEL
   implicit none
   type(mdl_t)::mdl
@@ -299,6 +301,7 @@ subroutine release_grid_halo(m)
   h%active=0
   end associate
 end subroutine release_grid_halo
+#endif
 
 !##############################################################
 !##############################################################
@@ -622,7 +625,9 @@ subroutine open_cache(mdl, m, pack_size, pack, unpack, init, flush, combine, bou
   integer::info,icpu
 #endif
 
+#ifdef MPI_HALO
   if(m%halo%active/=0)call mdl_abort(mdl)
+#endif
   mdl%size_msg_array = pack_size
 
   mdl%m => m

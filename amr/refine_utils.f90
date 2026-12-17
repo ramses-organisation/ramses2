@@ -12,8 +12,12 @@ contains
 !#########################################################################
 !#########################################################################
 !#########################################################################
+#ifdef MPI_HALO
 subroutine m_refine_fine(pst,ilevel,initial)
   use nbors_utils, only: r_grid_halo
+#else
+subroutine m_refine_fine(pst,ilevel)
+#endif
   use ramses_commons, only: pst_t
   use init_refine_basegrid_module, only:r_noct_stats,r_noct_used_max,out_noct_stats_t
   use load_balance_module, only: m_load_balance, r_balance_part
@@ -21,9 +25,11 @@ subroutine m_refine_fine(pst,ilevel,initial)
   implicit none
   type(pst_t)::pst
   integer::ilevel
+#ifdef MPI_HALO
   logical,optional,intent(in)::initial
   logical::building
   integer::first,last
+#endif
   !--------------------------------------------------------------------
   ! This routine is the master procedure to refine the AMR grid
   ! from level ilevel to nlevelmax.
@@ -78,12 +84,12 @@ subroutine m_refine_fine(pst,ilevel,initial)
   ! Get maximum used memory (only in master)
   call r_noct_used_max(pst,ilevel,1,s%m%noct_used_max,1)
 
-#if defined(GRAV) && !defined(WITHOUTMPI) && !defined(_CUDA) && !defined(_METAL)
+#if defined(MPI_HALO) && defined(GRAV) && !defined(WITHOUTMPI) && !defined(_CUDA) && !defined(_METAL)
   ! Only final, redistributed indices can be used in the export list.
   building=.false.
   if(present(initial))building=initial
   if(.not.building.and.s%r%poisson.and.s%r%gravity_type<=0.and. &
-       s%r%ncachemax>0.and.s%g%ncpu>1.and..not.s%r%clump_only)then
+       s%r%halo_fetch.and.s%g%ncpu>1.and..not.s%r%clump_only)then
      first=max(s%r%levelmin+1,s%r%cg_levelmin)
      if(s%m%halo%ready)first=max(first,ilevel+1)
      last=s%r%nlevelmax

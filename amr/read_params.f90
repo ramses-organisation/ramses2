@@ -106,6 +106,9 @@ subroutine m_read_params(pst)
   integer::nlevelmax=1        ! Maximum number of level
   integer::ngridmax=0         ! Maximum number of grids
   integer::ncachemax=0        ! Maximum number of cache lines (0: no interpolated GPU ghosts)
+#ifdef MPI_HALO
+  logical::halo_fetch=.false.
+#endif
   real(kind=8)::boxlen=1.0D0      ! Cell sixe at level 0
 
   ! Output parameters
@@ -635,6 +638,9 @@ subroutine m_read_params(pst)
   namelist/traj_params/ntrajectories,trajectories
   ! AMR grid basic parameters
   namelist/amr_params/levelmin,levelmax,ngridmax,ncachemax,ngridtot &
+#ifdef MPI_HALO
+       & ,halo_fetch &
+#endif
        & ,npartmax,nparttot,nexpand,boxlen
   ! Poisson solver parameters
   namelist/poisson_params/epsilon,nvcycle,mg_safe_mode_reset,ngridmax_mg,gravity_type,gravity_params &
@@ -1776,6 +1782,9 @@ subroutine m_read_params(pst)
   s%r%nlevelmax=nlevelmax
   s%r%ngridmax=ngridmax
   s%r%ncachemax=ncachemax
+#ifdef MPI_HALO
+  s%r%halo_fetch=halo_fetch
+#endif
   s%r%npartmax=npartmax
   s%r%nstarmax=nstarmax
   s%r%nsinkmax=nsinkmax

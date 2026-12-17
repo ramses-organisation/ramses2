@@ -1,5 +1,6 @@
 module nbors_utils
 contains
+#ifdef MPI_HALO
 ! A zero range detaches the read-only hash entries after a solve.
 recursive subroutine r_grid_halo(pst,levels,input_size)
   use ramses_commons, only: pst_t
@@ -9,7 +10,7 @@ recursive subroutine r_grid_halo(pst,levels,input_size)
   implicit none
   type(pst_t)::pst
   integer,value::input_size
-  integer::levels(2),rid
+  integer::levels(2),rid,capacity
 
   if(pst%nLower>0)then
      rid=mdl_send_request(pst%s%mdl,MDL_GRID_HALO,pst%iUpper+1,input_size,0,levels)
@@ -20,11 +21,14 @@ recursive subroutine r_grid_halo(pst,levels,input_size)
      if(levels(1)==0)then
         call release_grid_halo(s%m)
      else
-        call build_grid_halo(s%mdl,s%m,s%r%ncachemax,s%r%periodic,levels(1),levels(2))
+        capacity=s%r%ncachemax
+        if(capacity<=0)capacity=s%m%ncachemax
+        call build_grid_halo(s%mdl,s%m,capacity,s%r%periodic,levels(1),levels(2))
      endif
      end associate
   endif
 end subroutine r_grid_halo
+#endif
 
 !###############################################################
 !###############################################################

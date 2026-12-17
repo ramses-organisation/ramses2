@@ -44,7 +44,11 @@ subroutine m_init_refine_adaptive(pst)
      endif
 
      ! Refine all level cells from levelmin
+#ifdef MPI_HALO
      call m_refine_fine(pst,pst%s%r%levelmin,initial=.true.)
+#else
+     call m_refine_fine(pst,pst%s%r%levelmin)
+#endif
 
      ! Initialize hydro variables on the fine grids
      if(pst%s%r%hydro)then
