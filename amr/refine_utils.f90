@@ -13,8 +13,27 @@ contains
 !#########################################################################
 !#########################################################################
 #ifdef MPI_HALO
-subroutine m_refine_fine(pst,ilevel,initial)
+subroutine m_build_grid_halo(pst,ilevel)
   use nbors_utils, only: r_grid_halo
+  use ramses_commons, only: pst_t
+  implicit none
+  type(pst_t)::pst
+  integer::ilevel,first,last
+
+  associate(s=>pst%s)
+  if(.not.allocated(s%m%halo_dict%data))return
+  first=ilevel
+  if(.not.s%m%halo%ready)first=s%r%levelmin
+  last=s%r%nlevelmax
+  do while(last>=first)
+     if(s%m%noct_tot(last)>0)exit
+     last=last-1
+  end do
+  call r_grid_halo(pst,(/first,last/),2)
+  end associate
+end subroutine m_build_grid_halo
+
+subroutine m_refine_fine(pst,ilevel,initial)
 #else
 subroutine m_refine_fine(pst,ilevel)
 #endif
@@ -28,7 +47,6 @@ subroutine m_refine_fine(pst,ilevel)
 #ifdef MPI_HALO
   logical,optional,intent(in)::initial
   logical::building
-  integer::first,last
 #endif
   !--------------------------------------------------------------------
   ! This routine is the master procedure to refine the AMR grid
@@ -84,21 +102,10 @@ subroutine m_refine_fine(pst,ilevel)
   ! Get maximum used memory (only in master)
   call r_noct_used_max(pst,ilevel,1,s%m%noct_used_max,1)
 
-#if defined(MPI_HALO) && defined(GRAV) && !defined(WITHOUTMPI) && !defined(_CUDA) && !defined(_METAL)
-  ! Only final, redistributed indices can be used in the export list.
+#ifdef MPI_HALO
   building=.false.
   if(present(initial))building=initial
-  if(.not.building.and.s%r%poisson.and.s%r%gravity_type<=0.and. &
-       s%r%halo_fetch.and.s%g%ncpu>1.and..not.s%r%clump_only)then
-     first=max(s%r%levelmin+1,s%r%cg_levelmin)
-     if(s%m%halo%ready)first=max(first,ilevel+1)
-     last=s%r%nlevelmax
-     do while(last>=first)
-        if(s%m%noct_tot(last)>0)exit
-        last=last-1
-     end do
-     if(first<=s%r%nlevelmax)call r_grid_halo(pst,(/first,last/),2)
-  endif
+  if(.not.building)call m_build_grid_halo(pst,ilevel+1)
 #endif
 
   ! Balance particles across cpus every nremap coarse steps (never if nremap<=0)

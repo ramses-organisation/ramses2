@@ -20,6 +20,9 @@ subroutine adaptive_loop(pst)
   use load_balance_module, only: r_balance_part
   use clump_finder_module, only: m_clump_finder
   use refine_utils, only: m_refine_fine
+#ifdef MPI_HALO
+  use refine_utils, only: m_build_grid_halo
+#endif
   use color_module, only: c_bold, c_dim, c_green, c_mark, c_reset
 #ifdef _CUDA
   use gpu_manager, only: r_set_grid_device
@@ -89,6 +92,11 @@ subroutine adaptive_loop(pst)
      call m_init_refine_restart(pst) ! Build AMR grid from restart file
      g%first_coarse_restart = .true. ! Indicate the initial course step post restart
   endif
+
+#ifdef MPI_HALO
+  ! Includes uniform meshes and restarts, even when refine_fine is never called.
+  call m_build_grid_halo(pst,r%levelmin)
+#endif
 
   ! Initialization of ionization fractions
   if(r%neq_chem .and. r%is_init_xion) call m_init_xion(pst)
