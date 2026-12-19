@@ -818,6 +818,7 @@ module amr_commons
   ! Fixed receive keys across levels, with one export list per level.
   type halo_level_t
      logical::complete=.false.
+     integer(kind=8)::local_tile(ndim)=-1
      integer::first=0,last=0,known=0
      integer,allocatable::peer(:),recv(:),send(:),index(:)
   end type halo_level_t

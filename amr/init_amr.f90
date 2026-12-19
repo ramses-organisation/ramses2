@@ -135,7 +135,7 @@ subroutine init_amr(r,g,m,type)
 #if defined(GRAV) && !defined(WITHOUTMPI)
   if(type=='amr'.and.g%ncpu>1.and.r%nhalomax>0.and.r%poisson.and.r%gravity_type<=0.and..not.r%clump_only)then
      grid_size=grid_size+r%nhalomax
-     call init_empty_hash(m%halo_dict,max(4,r%nhalomax),'simple')
+     call init_empty_hash(m%halo_dict,4,'simple')
   endif
 #endif
   allocate(m%grid(1:grid_size))

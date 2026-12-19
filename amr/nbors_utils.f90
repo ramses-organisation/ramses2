@@ -353,6 +353,9 @@ subroutine get_grid(s,hash_key,child,flush_cache,fetch_cache,lock,use_ghost)
   logical,optional::use_ghost
 #ifdef MPI_HALO
   logical,optional::use_halo
+  integer,parameter::tile_bits=3
+  integer(kind=8),parameter::tile_mask=2_8**(tile_bits*ndim)-1
+  integer(kind=8)::tile_key(nhilbert),tile(ndim)
 #endif
   !
   ! This routine acquires the grid
@@ -387,13 +390,25 @@ subroutine get_grid(s,hash_key,child,flush_cache,fetch_cache,lock,use_ghost)
            child=hash_getp(s%m%grid_dict,hash_key)
            if(child>0)return
            if(child==0)child=hash_getp(s%m%halo_dict,hash_key)
-           ! A remote miss must have an explicit entry, even for an absent oct.
+           ! A complete halo records absent remote octs as -1. Only local misses can be zero.
            if(child==0)then
               ilevel=int(hash_key(0))
-              if(.not.s%m%domain(ilevel)%in_rank(hilbert_key(hash_key(1:ndim),ilevel-1)))then
-                 write(*,*)'get_grid: unregistered remote key in complete halo',mdl_self(s%mdl),hash_key
-                 call mdl_abort(s%mdl)
+              ! An aligned tile spans one Hilbert interval. Reuse it only if both ends are local.
+              tile=shiftr(hash_key(1:ndim),tile_bits)
+              associate(last=>s%m%halo%level(ilevel)%local_tile,dom=>s%m%domain(ilevel))
+              if(any(tile/=last))then
+                 tile_key=hilbert_key(hash_key(1:ndim),ilevel-1)
+                 if(.not.dom%in_rank(tile_key))then
+                    write(*,*)'get_grid: unregistered remote key in complete halo',mdl_self(s%mdl),hash_key
+                    call mdl_abort(s%mdl)
+                 endif
+                 tile_key(1)=iand(tile_key(1),not(tile_mask))
+                 if(dom%in_rank(tile_key))then
+                    tile_key(1)=ior(tile_key(1),tile_mask)
+                    if(dom%in_rank(tile_key))last=tile
+                 endif
               endif
+              end associate
            endif
            child=max(0,child)
            return

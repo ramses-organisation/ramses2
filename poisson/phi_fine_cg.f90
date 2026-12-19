@@ -507,14 +507,21 @@ subroutine cmp_Ap_cg(s,ilevel)
 
         ! Periodic boundary conditions
         in_box=.true.
+#ifdef MPI_HALO
+        ! A face neighbour differs from the central oct along one axis only.
+        idim=(inbor+1)/2
+#else
         do idim=1,ndim
+#endif
            if(r%periodic(idim))then
               if(hash_nbor(idim)< m%box_ckey_min(idim,ilevel))hash_nbor(idim)=m%box_ckey_max(idim,ilevel)-1
               if(hash_nbor(idim)>=m%box_ckey_max(idim,ilevel))hash_nbor(idim)=m%box_ckey_min(idim,ilevel)
            endif
            in_box=in_box.and.hash_nbor(idim)>=m%box_ckey_min(idim,ilevel) &
                 &       .and.hash_nbor(idim)< m%box_ckey_max(idim,ilevel)
+#ifndef MPI_HALO
         enddo
+#endif
 
         ! Get neighbouring grid using read-only cache
         igridn=0
