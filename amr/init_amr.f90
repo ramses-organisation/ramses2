@@ -111,6 +111,9 @@ subroutine init_amr(r,g,m,type)
   real(kind=8)::dx
   integer(kind=8)::ngrid_tot,ikey,nblock
   integer(kind=4)::ngrid,nremain
+#ifdef MPI_HALO
+  integer::grid_size
+#endif
   integer(kind=8),dimension(1:nhilbert)::hk
   integer(kind=8),dimension(1:ndim)::ix
 
@@ -127,7 +130,18 @@ subroutine init_amr(r,g,m,type)
   endif
 
   ! Allocate main oct array
+#ifdef MPI_HALO
+  grid_size=m%ngridmax+m%ncachemax
+#if defined(GRAV) && !defined(WITHOUTMPI)
+  if(type=='amr'.and.g%ncpu>1.and.r%nhalomax>0.and.r%poisson.and.r%gravity_type<=0.and..not.r%clump_only)then
+     grid_size=grid_size+r%nhalomax
+     call init_empty_hash(m%halo_dict,4,'simple')
+  endif
+#endif
+  allocate(m%grid(1:grid_size))
+#else
   allocate(m%grid(1:m%ngridmax+m%ncachemax))
+#endif
   do igrid=1,m%ngridmax+m%ncachemax
      m%grid(igrid)%lev=0
   end do
@@ -170,9 +184,18 @@ subroutine init_amr(r,g,m,type)
      allocate(m%rho(1:twotondim,1:m%ngridmax+m%ncachemax))
      allocate(m%phi(1:twotondim,1:m%ngridmax+m%ncachemax))
      allocate(m%nref(1:twotondim,1:m%ngridmax+m%ncachemax))
+#ifdef MPI_HALO
+     allocate(m%f(1:twotondim,1:3,1:grid_size))
+#else
      allocate(m%f(1:twotondim,1:3,1:m%ngridmax+m%ncachemax))
+#endif
      allocate(m%phi_old(1:twotondim,1:m%ngridmax+m%ncachemax))
+#ifdef MPI_HALO
+     ! Halo slots are filled by the exchange before the first read.
+     m%f(:,:,1:m%ngridmax+m%ncachemax)=0d0
+#else
      m%f=0d0
+#endif
      m%rho=0d0
      m%phi=0d0
      m%nref=0d0

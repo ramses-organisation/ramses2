@@ -1,5 +1,28 @@
 module nbors_utils
 contains
+#ifdef MPI_HALO
+recursive subroutine r_grid_halo(pst,levels,input_size)
+  use ramses_commons, only: pst_t
+  use mdl_module
+  use mdl_parameters
+  use cache, only: build_grid_halo
+  implicit none
+  type(pst_t)::pst
+  integer,value::input_size
+  integer::levels(2),rid
+
+  if(pst%nLower>0)then
+     rid=mdl_send_request(pst%s%mdl,MDL_GRID_HALO,pst%iUpper+1,input_size,0,levels)
+     call r_grid_halo(pst%pLower,levels,input_size)
+     call mdl_get_reply(pst%s%mdl,rid,0)
+  else
+     associate(s=>pst%s)
+     call build_grid_halo(s%mdl,s%m,s%r%nhalomax,s%r%periodic,levels(1),levels(2),s%r%debug)
+     end associate
+  endif
+end subroutine r_grid_halo
+#endif
+
 !###############################################################
 !###############################################################
 !###############################################################
@@ -262,7 +285,11 @@ subroutine lock_cache(m,child_grid)
   ! it will be updated later.
   !
   integer::icache
+#ifdef MPI_HALO
+  if(child_grid>m%ngridmax.and.child_grid<=m%ngridmax+m%ncachemax)then
+#else
   if(child_grid>m%ngridmax)then
+#endif
      icache=child_grid-m%ngridmax
      if(.not.m%locked(icache))then
         m%nlocked=m%nlocked+1
@@ -286,7 +313,11 @@ subroutine unlock_cache(m,child_grid)
   ! it has been updated and can be flushed.
   !
   integer::icache
+#ifdef MPI_HALO
+  if(child_grid>m%ngridmax.and.child_grid<=m%ngridmax+m%ncachemax)then
+#else
   if(child_grid>m%ngridmax)then
+#endif
      icache=child_grid-m%ngridmax
      if(m%locked(icache))m%nlocked=m%nlocked-1
      m%locked(icache)=.false.
@@ -296,7 +327,11 @@ end subroutine unlock_cache
 !##############################################################
 !##############################################################
 !##############################################################
+#ifdef MPI_HALO
+subroutine get_grid(s,hash_key,child,flush_cache,fetch_cache,lock,use_ghost,use_halo)
+#else
 subroutine get_grid(s,hash_key,child,flush_cache,fetch_cache,lock,use_ghost)
+#endif
   use mdl_module
   use amr_parameters, only: ndim, nhilbert
   use amr_commons, only: oct
@@ -316,6 +351,12 @@ subroutine get_grid(s,hash_key,child,flush_cache,fetch_cache,lock,use_ghost)
   logical::flush_cache,fetch_cache
   logical,optional::lock
   logical,optional::use_ghost
+#ifdef MPI_HALO
+  logical,optional::use_halo
+  integer,parameter::tile_bits=3
+  integer(kind=8),parameter::tile_mask=2_8**(tile_bits*ndim)-1
+  integer(kind=8)::tile_key(nhilbert),tile(ndim)
+#endif
   !
   ! This routine acquires the grid
   ! corresponding to the input hash key.
@@ -336,6 +377,45 @@ subroutine get_grid(s,hash_key,child,flush_cache,fetch_cache,lock,use_ghost)
   integer,dimension(MPI_STATUS_SIZE)::send_request_status
 #endif
 
+#ifdef MPI_HALO
+  if(present(use_halo))then
+     if(use_halo)then
+        if(flush_cache)then
+           write(*,*)'get_grid: halo writes require a reverse exchange'
+           call mdl_abort(s%mdl)
+        endif
+        ! A complete, read-only stencil has no outstanding cache requests.
+        if(.not.s%mdl%cache_opened)then
+           if(.not.s%m%halo%ready.or..not.s%m%halo%level(hash_key(0))%complete)call mdl_abort(s%mdl)
+           child=hash_getp(s%m%grid_dict,hash_key)
+           if(child>0)return
+           if(child==0)child=hash_getp(s%m%halo_dict,hash_key)
+           ! A complete halo records absent remote octs as -1. Only local misses can be zero.
+           if(child==0)then
+              ilevel=int(hash_key(0))
+              ! An aligned tile spans one Hilbert interval. Reuse it only if both ends are local.
+              tile=shiftr(hash_key(1:ndim),tile_bits)
+              associate(last=>s%m%halo%level(ilevel)%local_tile,dom=>s%m%domain(ilevel))
+              if(any(tile/=last))then
+                 tile_key=hilbert_key(hash_key(1:ndim),ilevel-1)
+                 if(.not.dom%in_rank(tile_key))then
+                    write(*,*)'get_grid: unregistered remote key in complete halo',mdl_self(s%mdl),hash_key
+                    call mdl_abort(s%mdl)
+                 endif
+                 tile_key(1)=iand(tile_key(1),not(tile_mask))
+                 if(dom%in_rank(tile_key))then
+                    tile_key(1)=ior(tile_key(1),tile_mask)
+                    if(dom%in_rank(tile_key))last=tile
+                 endif
+              endif
+              end associate
+           endif
+           child=max(0,child)
+           return
+        endif
+     endif
+  endif
+#endif
   associate(r=>s%r,g=>s%g,m=>s%mdl%m,mdl=>s%mdl)
 
 #ifndef WITHOUTMPI
@@ -349,6 +429,11 @@ subroutine get_grid(s,hash_key,child,flush_cache,fetch_cache,lock,use_ghost)
 
   ! Access hash table
   child=hash_getp(m%grid_dict,hash_key)
+#ifdef MPI_HALO
+  if(child==0.and.present(use_halo))then
+     if(use_halo.and.m%halo%ready)child=hash_getp(m%halo_dict,hash_key)
+  endif
+#endif
 
   if(present(lock))then
      if(lock)call lock_cache(m,child)
