@@ -17,7 +17,7 @@ recursive subroutine r_grid_halo(pst,levels,input_size)
      call mdl_get_reply(pst%s%mdl,rid,0)
   else
      associate(s=>pst%s)
-     call build_grid_halo(s%mdl,s%m,s%r%nhalomax,s%r%periodic,levels(1),levels(2))
+     call build_grid_halo(s%mdl,s%m,s%r%nhalomax,s%r%periodic,levels(1),levels(2),s%r%debug)
      end associate
   endif
 end subroutine r_grid_halo

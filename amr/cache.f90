@@ -22,7 +22,7 @@ module cache
 contains
 #ifdef MPI_HALO
 ! Build after redistribution. Lower levels retain their offsets and lists.
-subroutine build_grid_halo(mdl,m,capacity,periodic,first,last)
+subroutine build_grid_halo(mdl,m,capacity,periodic,first,last,debug)
   use amr_commons, only: halo_level_t
   use amr_parameters, only: MAXLEVEL
   implicit none
@@ -30,6 +30,7 @@ subroutine build_grid_halo(mdl,m,capacity,periodic,first,last)
   type(mesh_t)::m
   integer::capacity,first,last
   logical::periodic(3)
+  logical,intent(in)::debug
 #ifndef WITHOUTMPI
   integer::l,ncpu,err,info,nr,ns,i,base,nwork
   integer(kind=8),allocatable::keys_out(:,:)
@@ -54,6 +55,7 @@ subroutine build_grid_halo(mdl,m,capacity,periodic,first,last)
      h%level(l)=halo_level_t()
   end do
   if(last<first)then
+     if(debug.and.was_ready)call check_grid_halo(mdl,m,base)
      h%ready=was_ready
      return
   endif
@@ -85,6 +87,7 @@ subroutine build_grid_halo(mdl,m,capacity,periodic,first,last)
      if(err==0)call reserve_halo_buffer(h%send_buf,ns,err)
      call MPI_ALLREDUCE(err/=0,failed,1,MPI_LOGICAL,MPI_LOR,MPI_COMM_WORLD,info)
   endif
+  if(debug.and..not.failed)call check_grid_halo(mdl,m,base)
   h%ready=.not.failed
   if(failed)then
      call reset_entire_hash(m%halo_dict,.false.)
@@ -96,6 +99,39 @@ subroutine build_grid_halo(mdl,m,capacity,periodic,first,last)
 end subroutine build_grid_halo
 
 #ifndef WITHOUTMPI
+! Rehashing can also move keys of levels kept from the previous build.
+subroutine check_grid_halo(mdl,m,base)
+  implicit none
+  type(mdl_t)::mdl
+  type(mesh_t),intent(in)::m
+  integer,intent(in)::base
+  integer::l,i,n,slot
+  integer(kind=8)::key(0:ndim)
+
+  n=0
+  do l=1,size(m%halo%level)
+     associate(a=>m%halo%level(l))
+     if(a%first==0)cycle
+     key(0)=l
+     do i=a%first,a%known
+        key(1:ndim)=m%grid(base+i)%ckey
+        slot=hash_getp(m%halo_dict,key)
+        if(m%grid(base+i)%lev/=l.or.slot/=merge(base+i,-1,i<=a%last))then
+           write(*,*)'check_grid_halo: inconsistent halo slot',key,slot,base+i
+           call mdl_abort(mdl)
+        endif
+     end do
+     n=n+a%known-a%first+1
+     end associate
+  end do
+  associate(d=>m%halo_dict)
+  if(d%total_size-d%nfree-d%nfree_chain/=n)then
+     write(*,*)'check_grid_halo: inconsistent key count'
+     call mdl_abort(mdl)
+  endif
+  end associate
+end subroutine check_grid_halo
+
 subroutine reserve_halo_buffer(buf,n,err)
   use amr_parameters, only: dp
   implicit none
