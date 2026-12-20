@@ -75,9 +75,7 @@ module amr_commons
      integer::nlevelmax=1        ! Maximum number of level
      integer::ngridmax=0         ! Maximum number of grids
      integer::ncachemax=0        ! Maximum number of cache lines (0: no interpolated GPU ghosts)
-#ifdef MPI_HALO
      integer::nhalomax=0
-#endif
      integer::npartmax=0         ! Maximum number of DM particles
      integer::nstarmax=0         ! Maximum number of star particles
      integer::nsinkmax=0         ! Maximum number of sink particles
@@ -814,28 +812,23 @@ module amr_commons
 
   end type global_t
 
-#ifdef MPI_HALO
   ! Fixed receive keys across levels, with one export list per level.
   type halo_level_t
      logical::complete=.false.
-     integer(kind=8)::local_tile(ndim)=-1
      integer::first=0,last=0,known=0
      integer,allocatable::peer(:),recv(:),send(:),index(:)
   end type halo_level_t
 
   type halo_t
-     logical::ready=.false.,warned=.false.
+     logical::ready=.false.
      type(halo_level_t)::level(MAXLEVEL)
      integer,allocatable::request(:)
      real(dp),allocatable::recv_buf(:,:),send_buf(:,:)
   end type halo_t
-#endif
 
   type mesh_t
-#ifdef MPI_HALO
      type(halo_t)::halo
      type(hash_table)::halo_dict
-#endif
      ! For GPU, is data on device
      logical::data_on_device=.false.
 

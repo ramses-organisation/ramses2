@@ -12,7 +12,6 @@ contains
 !#########################################################################
 !#########################################################################
 !#########################################################################
-#ifdef MPI_HALO
 subroutine m_build_grid_halo(pst,ilevel)
   use nbors_utils, only: r_grid_halo
   use ramses_commons, only: pst_t
@@ -33,10 +32,7 @@ subroutine m_build_grid_halo(pst,ilevel)
   end associate
 end subroutine m_build_grid_halo
 
-subroutine m_refine_fine(pst,ilevel,initial)
-#else
 subroutine m_refine_fine(pst,ilevel)
-#endif
   use ramses_commons, only: pst_t
   use init_refine_basegrid_module, only:r_noct_stats,r_noct_used_max,out_noct_stats_t
   use load_balance_module, only: m_load_balance, r_balance_part
@@ -44,10 +40,6 @@ subroutine m_refine_fine(pst,ilevel)
   implicit none
   type(pst_t)::pst
   integer::ilevel
-#ifdef MPI_HALO
-  logical,optional,intent(in)::initial
-  logical::building
-#endif
   !--------------------------------------------------------------------
   ! This routine is the master procedure to refine the AMR grid
   ! from level ilevel to nlevelmax.
@@ -102,11 +94,7 @@ subroutine m_refine_fine(pst,ilevel)
   ! Get maximum used memory (only in master)
   call r_noct_used_max(pst,ilevel,1,s%m%noct_used_max,1)
 
-#ifdef MPI_HALO
-  building=.false.
-  if(present(initial))building=initial
-  if(.not.building)call m_build_grid_halo(pst,ilevel+1)
-#endif
+  call m_build_grid_halo(pst,ilevel+1)
 
   ! Balance particles across cpus every nremap coarse steps (never if nremap<=0)
   if(mdl_threads(s%mdl)>1.AND.ilevel==s%r%levelmin.AND.s%r%nremap>0)then

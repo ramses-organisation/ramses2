@@ -456,9 +456,6 @@ subroutine cmp_Ap_cg(s,ilevel)
   integer::id1,id2,ig1,ig2
   real(kind=8)::oneoversix,residu
   logical::in_box
-#ifdef MPI_HALO
-  logical::complete
-#endif
   integer,dimension(1:3,1:2,1:8)::iii,jjj
   real(kind=8),dimension(1:twotondim,0:twondim)::phi_nbor
   integer(kind=8),dimension(0:ndim)::hash_nbor
@@ -478,16 +475,8 @@ subroutine cmp_Ap_cg(s,ilevel)
   iii(3,1,1:8)=(/5,5,5,5,0,0,0,0/); jjj(3,1,1:8)=(/5,6,7,8,1,2,3,4/)
   iii(3,2,1:8)=(/0,0,0,0,6,6,6,6/); jjj(3,2,1:8)=(/5,6,7,8,1,2,3,4/)
 
-#ifdef MPI_HALO
-  complete=m%halo%ready.and.m%halo%level(ilevel)%complete
-  if(m%halo%ready)call update_grid_halo(m%halo,ilevel,m%ngridmax+m%ncachemax,m%f(:,2,:))
-  if(.not.complete)then
-#endif
   call open_cache(mdl, m, pack_size=storage_size(dummy_small_realdp)/32, &
-       pack=pack_fetch_cg, unpack=unpack_fetch_cg)
-#ifdef MPI_HALO
-  endif
-#endif
+       pack=pack_fetch_cg, unpack=unpack_fetch_cg, level=ilevel, update_halo=update_halo_cg)
 
   hash_nbor(0)=ilevel
 
@@ -507,29 +496,18 @@ subroutine cmp_Ap_cg(s,ilevel)
 
         ! Periodic boundary conditions
         in_box=.true.
-#ifdef MPI_HALO
         ! A face neighbour differs from the central oct along one axis only.
         idim=(inbor+1)/2
-#else
-        do idim=1,ndim
-#endif
-           if(r%periodic(idim))then
-              if(hash_nbor(idim)< m%box_ckey_min(idim,ilevel))hash_nbor(idim)=m%box_ckey_max(idim,ilevel)-1
-              if(hash_nbor(idim)>=m%box_ckey_max(idim,ilevel))hash_nbor(idim)=m%box_ckey_min(idim,ilevel)
-           endif
-           in_box=in_box.and.hash_nbor(idim)>=m%box_ckey_min(idim,ilevel) &
-                &       .and.hash_nbor(idim)< m%box_ckey_max(idim,ilevel)
-#ifndef MPI_HALO
-        enddo
-#endif
+        if(r%periodic(idim))then
+           if(hash_nbor(idim)< m%box_ckey_min(idim,ilevel))hash_nbor(idim)=m%box_ckey_max(idim,ilevel)-1
+           if(hash_nbor(idim)>=m%box_ckey_max(idim,ilevel))hash_nbor(idim)=m%box_ckey_min(idim,ilevel)
+        endif
+        in_box=in_box.and.hash_nbor(idim)>=m%box_ckey_min(idim,ilevel) &
+             &       .and.hash_nbor(idim)< m%box_ckey_max(idim,ilevel)
 
         ! Get neighbouring grid using read-only cache
         igridn=0
-#ifdef MPI_HALO
-        if(in_box)call get_grid(s,hash_nbor,igridn,flush_cache=.false.,fetch_cache=.true.,use_halo=.true.)
-#else
         if(in_box)call get_grid(s,hash_nbor,igridn,flush_cache=.false.,fetch_cache=.true.)
-#endif
 
         ! If grid exists, then copy into array
         if(igridn>0)then
@@ -568,11 +546,7 @@ subroutine cmp_Ap_cg(s,ilevel)
   end do
   ! End loop over grids
 
-#ifdef MPI_HALO
-  if(.not.complete)call close_cache(mdl)
-#else
   call close_cache(mdl)
-#endif
 
   end associate
 
@@ -790,6 +764,16 @@ end subroutine unpack_fetch_interpol
 ! ########################################################################
 ! ########################################################################
 ! ########################################################################
+subroutine update_halo_cg(m,ilevel)
+  use amr_commons, only: mesh_t
+  use cache, only: update_grid_halo
+  implicit none
+  type(mesh_t)::m
+  integer::ilevel
+
+  call update_grid_halo(m%halo,ilevel,m%ngridmax+m%ncachemax,m%f(:,2,:))
+end subroutine update_halo_cg
+
 subroutine pack_fetch_cg(mesh,igrid,msg_size,msg_array)
   use amr_parameters, only: twotondim
   use amr_commons, only: mesh_t

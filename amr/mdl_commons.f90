@@ -158,9 +158,7 @@ module mdl_parameters
      enumerator::MDL_CORE_MERGER
      enumerator::MDL_CORE_RETIREMENT
      enumerator::MDL_CORE_TO_STAR_FORMATION
-#ifdef MPI_HALO
      enumerator::MDL_GRID_HALO
-#endif
   end enum
 
   ! Maximum number of cpus

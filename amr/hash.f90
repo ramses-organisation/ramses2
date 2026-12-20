@@ -89,11 +89,12 @@ contains
   ! =============================================================================
 
   ! =============================================================================
-  subroutine init_empty_hash(htable, req_size, hash_type)
+  subroutine init_empty_hash(htable, req_size, hash_type, nchain)
     implicit none
     type(hash_table), intent(inout) :: htable
     integer         , intent(in)    :: req_size
     character(6)    , intent(in)    :: hash_type
+    integer, optional, intent(in)   :: nchain
     ! Allocate all hash table arrays and variables.
     ! Chose size (excluding the chaining space) as the smallest
     ! power of two >= the required_size.
@@ -107,7 +108,7 @@ contains
        htable%size = htable%size * 2
     end do
 
-    call reset_entire_hash(htable, .false.)
+    call reset_entire_hash(htable, .false., nchain)
 
   end subroutine init_empty_hash
   ! =============================================================================
@@ -133,8 +134,9 @@ contains
   ! =============================================================================
 
   ! =============================================================================
-  subroutine reset_entire_hash(htable, resize)
+  subroutine reset_entire_hash(htable, resize, nchain)
     implicit none
+    integer, optional, intent(in)   :: nchain
     logical, intent(in)             :: resize
     type(hash_table), intent(inout) :: htable
     ! Subroutine to reset the entire hash table
@@ -155,16 +157,16 @@ contains
     end if
 
     ! Compute sizes and allocate arrays
-    htable%total_size = int(htable%size/4,kind=4) + int(htable%size,kind=4)
+    if (.not. allocated(htable%data))then
+       htable%total_size = int(htable%size/4,kind=4) + int(htable%size,kind=4)
+       if (present(nchain)) htable%total_size = int(htable%size,kind=4) + max(1,nchain)
+       allocate(htable%data(1:htable%total_size))
+       allocate(htable%next_free(htable%size+1:htable%total_size))
+    end if
     htable%nfree = int(htable%size,kind=4)
     htable%nfree_chain = htable%total_size - int(htable%size,kind=4)
     htable%head_free = int(htable%size,kind=4) + 1
     htable%bitmask = htable%size - 1
-
-    if (.not. allocated(htable%data))then
-       allocate(htable%data(1:htable%total_size))
-       allocate(htable%next_free(htable%size+1:htable%total_size))
-    end if
 
     ! Initialize data
     do i = 1, int(htable%total_size,kind=4)

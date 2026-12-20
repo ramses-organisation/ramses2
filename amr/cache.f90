@@ -10,9 +10,7 @@ module cache
   use mpi
 #endif
 
-#ifdef MPI_HALO
   integer,parameter,private::halo_pending=-2
-#endif
 
   type cache_oct
      integer(kind=8),dimension(0:ndim)::key
@@ -20,7 +18,6 @@ module cache
   end type cache_oct
 
 contains
-#ifdef MPI_HALO
 ! Build after redistribution. Lower levels retain their offsets and lists.
 subroutine build_grid_halo(mdl,m,capacity,periodic,first,last,debug)
   use amr_commons, only: halo_level_t
@@ -32,74 +29,57 @@ subroutine build_grid_halo(mdl,m,capacity,periodic,first,last,debug)
   logical::periodic(3)
   logical,intent(in)::debug
 #ifndef WITHOUTMPI
-  integer::l,ncpu,err,info,nr,ns,i,base,nwork
+  integer::l,ncpu,nr,ns,i,base,nwork
   integer(kind=8),allocatable::keys_out(:,:)
   integer(kind=8)::key(0:ndim)
   integer,allocatable::work(:)
-  logical::failed,was_ready
 
   associate(h=>m%halo)
   if(mdl%cache_opened.or.mdl%cache_opened_clump)call mdl_abort(mdl)
   ncpu=mdl_threads(mdl)
   base=m%ngridmax+m%ncachemax
-  was_ready=h%ready
-  h%ready=.false.
   do l=first,MAXLEVEL
-     if(was_ready.and.h%level(l)%first>0)then
+     if(h%ready.and.h%level(l)%first>0)then
         key(0)=l
         do i=h%level(l)%first,h%level(l)%known
            key(1:ndim)=m%grid(base+i)%ckey
            call hash_free(m%halo_dict,key)
         end do
      endif
+     ! Assignment also deallocates the peer, recv, send and index arrays.
      h%level(l)=halo_level_t()
   end do
   if(last<first)then
-     if(debug.and.was_ready)call check_grid_halo(mdl,m,base)
-     h%ready=was_ready
+     if(debug.and.h%ready)call check_grid_halo(mdl,m,base)
      return
   endif
   nr=0
   if(first>1)nr=h%level(first-1)%known
-  err=0
-  if(.not.allocated(h%request))allocate(h%request(2*ncpu),stat=err)
+  if(.not.allocated(h%request))allocate(h%request(2*ncpu))
   ! No rank can request more than one neighbour per face of its local octs.
   nwork=max(1,int(min(int(capacity-nr,8),2_8*ndim*maxval(m%tail(first:last)-m%head(first:last)+1))))
-  if(err==0)allocate(keys_out(ndim,nwork),work(nwork),stat=err)
-  call MPI_ALLREDUCE(err/=0,failed,1,MPI_LOGICAL,MPI_LOR,MPI_COMM_WORLD,info)
-  if(.not.failed)then
-     do l=first,last
-        call build_halo_level(mdl,m,l,periodic,ncpu,capacity,nr,keys_out,work,failed)
-        if(failed)exit
-     end do
-  endif
-  if(allocated(keys_out))deallocate(keys_out)
-  if(allocated(work))deallocate(work)
+  allocate(keys_out(ndim,nwork),work(nwork))
+  do l=first,last
+     call build_halo_level(mdl,m,l,periodic,ncpu,capacity,nr,keys_out,work)
+  end do
+  deallocate(keys_out,work)
+
   ! Only one level exchanges values at a time. Keep its workspace between solves.
-  if(.not.failed)then
-     nr=0
-     ns=0
-     do l=first,last
-        nr=max(nr,h%level(l)%last-h%level(l)%first+1)
-        ns=max(ns,size(h%level(l)%index))
-     end do
-     call reserve_halo_buffer(h%recv_buf,nr,err)
-     if(err==0)call reserve_halo_buffer(h%send_buf,ns,err)
-     call MPI_ALLREDUCE(err/=0,failed,1,MPI_LOGICAL,MPI_LOR,MPI_COMM_WORLD,info)
-  endif
-  if(debug.and..not.failed)call check_grid_halo(mdl,m,base)
-  h%ready=.not.failed
-  if(failed)then
-     call reset_entire_hash(m%halo_dict,.false.)
-     if(mdl_self(mdl)==1.and..not.h%warned)write(*,*)'Halo workspace unavailable, using demand cache'
-  endif
-  h%warned=failed
+  nr=0
+  ns=0
+  do l=first,last
+     nr=max(nr,h%level(l)%last-h%level(l)%first+1)
+     ns=max(ns,size(h%level(l)%index))
+  end do
+  call reserve_halo_buffer(h%recv_buf,nr)
+  call reserve_halo_buffer(h%send_buf,ns)
+  if(debug)call check_grid_halo(mdl,m,base)
+  h%ready=.true.
   end associate
 #endif
 end subroutine build_grid_halo
 
 #ifndef WITHOUTMPI
-! Rehashing can also move keys of levels kept from the previous build.
 subroutine check_grid_halo(mdl,m,base)
   implicit none
   type(mdl_t)::mdl
@@ -132,56 +112,32 @@ subroutine check_grid_halo(mdl,m,base)
   end associate
 end subroutine check_grid_halo
 
-subroutine reserve_halo_buffer(buf,n,err)
+subroutine reserve_halo_buffer(buf,n)
   use amr_parameters, only: dp
   implicit none
   real(dp),allocatable::buf(:,:)
-  integer::n,err
+  integer::n
 
-  err=0
   if(allocated(buf))then
      if(size(buf,2)>=n)return
      deallocate(buf)
   endif
-  allocate(buf(twotondim,n),stat=err)
+  allocate(buf(twotondim,n))
 end subroutine reserve_halo_buffer
 
-! Rebuild from resident keys, without holding two hash tables at once.
-subroutine grow_halo_hash(m,base,n)
-  implicit none
-  type(mesh_t)::m
-  integer::base,n,i,l,new_size
-  integer(kind=8)::key(0:ndim)
-
-  new_size=2*int(m%halo_dict%size)
-  deallocate(m%halo_dict%data,m%halo_dict%next_free)
-  call init_empty_hash(m%halo_dict,new_size,'simple')
-  do i=1,n
-     l=m%grid(base+i)%lev
-     key(0)=l
-     key(1:ndim)=m%grid(base+i)%ckey
-     ! Only the level being built has no assigned slot range yet.
-     if(m%halo%level(l)%first==0)then
-        call hash_setp(m%halo_dict,key,halo_pending)
-     else
-        call hash_setp(m%halo_dict,key,merge(base+i,-1,i<=m%halo%level(l)%last))
-     endif
-  end do
-end subroutine grow_halo_hash
-
-subroutine build_halo_level(mdl,m,l,periodic,ncpu,cap,nr,keys_out,work,failed)
+subroutine build_halo_level(mdl,m,l,periodic,ncpu,cap,nr,keys_out,work)
   implicit none
   type(mdl_t)::mdl
   type(mesh_t)::m
   integer::l,ncpu,cap,nr,ns
-  logical::periodic(3),failed
+  logical::periodic(3)
   integer(kind=8)::keys_out(:,:),key(0:ndim),hk(nhilbert)
   integer(kind=8),allocatable::keys_in(:,:)
   integer,allocatable::idx(:)
   integer::work(:)
   integer::nreq(ncpu),nin(ncpu),qoff(0:ncpu),ioff(0:ncpu),next(ncpu)
-  integer::i,j,k,d,r,nout,nkeys,np,info,err,base,lo,hi,mid
-  logical::too_large,truncated,any_rank(2)
+  integer::i,j,k,d,r,nout,nkeys,np,info,base
+  logical::truncated
 
   associate(a=>m%halo%level(l))
   base=m%ngridmax+m%ncachemax
@@ -202,10 +158,8 @@ subroutine build_halo_level(mdl,m,l,periodic,ncpu,cap,nr,keys_out,work,failed)
         hk=hilbert_key(key(1:ndim),l-1)
         if(m%domain(l)%in_rank(hk))cycle
         if(hash_getp(m%halo_dict,key)/=0)cycle
-        if(nr+nout<cap.and.m%halo_dict%nfree_chain==0.and.m%halo_dict%size<cap) &
-             call grow_halo_hash(m,base,nr+nout)
         ! Leave excess keys to get_grid, but still service other ranks below.
-        if(nr+nout>=cap.or.m%halo_dict%nfree_chain==0)then
+        if(nr+nout>=cap)then
            truncated=.true.
            exit grids
         endif
@@ -236,14 +190,9 @@ subroutine build_halo_level(mdl,m,l,periodic,ncpu,cap,nr,keys_out,work,failed)
   call MPI_ALLTOALL(nreq,1,MPI_INTEGER,nin,1,MPI_INTEGER,MPI_COMM_WORLD,info)
   ! Multiple ranks may need the same oct. Size exports from the requests,
   ! independently of the fixed number of keys stored on the receiving side.
-  too_large=sum(int(nin,8))>huge(1)/max(ndim,twotondim)
-  if(.not.too_large)then
-     nkeys=sum(nin)
-     allocate(keys_in(ndim,max(1,nkeys)),idx(max(1,nkeys)),stat=err)
-     too_large=err/=0
-  endif
-  call MPI_ALLREDUCE(too_large,failed,1,MPI_LOGICAL,MPI_LOR,MPI_COMM_WORLD,info)
-  if(failed)return
+  if(sum(int(nin,8))>huge(1)/max(ndim,twotondim))call mdl_abort(mdl)
+  nkeys=sum(nin)
+  allocate(keys_in(ndim,max(1,nkeys)),idx(max(1,nkeys)))
   ioff(0)=0
   do r=1,ncpu
      ioff(r)=ioff(r-1)+nin(r)
@@ -252,46 +201,15 @@ subroutine build_halo_level(mdl,m,l,periodic,ncpu,cap,nr,keys_out,work,failed)
        keys_in,ndim*nin,ndim*ioff(0:ncpu-1),MPI_INTEGER8,MPI_COMM_WORLD,info)
   do i=1,nkeys
      key(1:ndim)=keys_in(:,i)
-     k=hash_getp(m%grid_dict,key)
-     if(k/=0)then
-        if(k<m%head(l).or.k>m%tail(l))call mdl_abort(mdl)
-        if(m%grid(k)%lev/=l.or.any(m%grid(k)%ckey/=key(1:ndim)))then
-           write(*,*)'build_halo_level: inconsistent owner oct',key,k
-           call mdl_abort(mdl)
-        endif
-     else
-        hk=hilbert_key(key(1:ndim),l-1)
-        if(.not.m%domain(l)%in_rank(hk))then
-           write(*,*)'build_halo_level: missing oct requested from wrong rank',key
-           call mdl_abort(mdl)
-        endif
-        ! Confirm a miss against the level's Hilbert-ordered octs before caching it.
-        lo=m%head(l)
-        hi=m%tail(l)
-        do while(lo<=hi)
-           mid=lo+(hi-lo)/2
-           if(gt_keys(hk,m%grid(mid)%hkey))then
-              lo=mid+1
-           else if(gt_keys(m%grid(mid)%hkey,hk))then
-              hi=mid-1
-           else
-              write(*,*)'build_halo_level: local oct missing from grid_dict',key,mid
-              call mdl_abort(mdl)
-           endif
-        end do
-     endif
-     idx(i)=k
+     idx(i)=hash_getp(m%grid_dict,key)
   end do
   ! After grouping, the owner array is free to receive the replies.
   call MPI_ALLTOALLV(idx,nin,ioff,MPI_INTEGER,work,nreq,qoff,MPI_INTEGER,MPI_COMM_WORLD,info)
   deallocate(keys_in)
   np=count(nreq+nin>0)
-  allocate(a%peer(np),a%recv(0:np),a%send(0:np),a%index(count(idx(1:nkeys)>0)),stat=err)
+  allocate(a%peer(np),a%recv(0:np),a%send(0:np),a%index(count(idx(1:nkeys)>0)))
   ! Skip cache synchronisation only for levels fully covered on every rank.
-  call MPI_ALLREDUCE((/err/=0,truncated/),any_rank,2,MPI_LOGICAL,MPI_LOR,MPI_COMM_WORLD,info)
-  failed=any_rank(1)
-  if(failed)return
-  a%complete=.not.any_rank(2)
+  call MPI_ALLREDUCE(.not.truncated,a%complete,1,MPI_LOGICAL,MPI_LAND,MPI_COMM_WORLD,info)
 
   ! Compact present keys in peer order. Missing keys need no payload.
   a%first=nr+1
@@ -373,8 +291,6 @@ subroutine update_grid_halo(h,l,base,field)
 #endif
 end subroutine update_grid_halo
 
-#endif
-
 !##############################################################
 !##############################################################
 !##############################################################
@@ -433,6 +349,13 @@ subroutine close_cache(mdl)
   logical::flush_cancelled,flush_clump_cancelled
 #endif
 
+  mdl%use_halo=.false.
+  mdl%halo_level=0
+  if(mdl%halo_only)then
+     mdl%halo_only=.false.
+     nullify(mdl%m)
+     return
+  endif
   associate(m=>mdl%m,c=>mdl%c)
 
   ! EMPTY AND CLEAN THE GRID CACHE
@@ -681,7 +604,7 @@ end subroutine close_cache
 !##############################################################
 !##############################################################
 !##############################################################
-subroutine open_cache(mdl, m, pack_size, pack, unpack, init, flush, combine, bound)
+subroutine open_cache(mdl, m, pack_size, pack, unpack, init, flush, combine, bound, level, update_halo)
   implicit none
   type(mdl_t)::mdl
   type(mesh_t),target::m
@@ -692,14 +615,28 @@ subroutine open_cache(mdl, m, pack_size, pack, unpack, init, flush, combine, bou
   procedure(cache_function_init),optional::init
   procedure(cache_function_unpack),optional::combine
   procedure(cache_function_bound),optional::bound
+  integer,optional::level
+  procedure(halo_function),optional::update_halo
 
 #ifndef WITHOUTMPI
   integer::info,icpu
 #endif
 
-  mdl%size_msg_array = pack_size
-
   mdl%m => m
+  if(present(update_halo).neqv.present(level))call mdl_abort(mdl)
+  if(present(update_halo).and.m%halo%ready)then
+     ! Finish the halo exchange before posting any demand-cache receives.
+     if(.not.allocated(m%halo%level(level)%peer))then
+        write(*,*)'open_cache: no halo list for level',level
+        call mdl_abort(mdl)
+     endif
+     call update_halo(m,level)
+     mdl%use_halo=.true.
+     mdl%halo_level=level
+     mdl%halo_only=m%halo%level(level)%complete
+     if(mdl%halo_only)return
+  endif
+  mdl%size_msg_array = pack_size
 
   pack_fetch%proc => null()
   init_flush%proc => null()

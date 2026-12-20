@@ -106,9 +106,7 @@ subroutine m_read_params(pst)
   integer::nlevelmax=1        ! Maximum number of level
   integer::ngridmax=0         ! Maximum number of grids
   integer::ncachemax=0        ! Maximum number of cache lines (0: no interpolated GPU ghosts)
-#ifdef MPI_HALO
   integer::nhalomax=0
-#endif
   real(kind=8)::boxlen=1.0D0      ! Cell sixe at level 0
 
   ! Output parameters
@@ -638,9 +636,7 @@ subroutine m_read_params(pst)
   namelist/traj_params/ntrajectories,trajectories
   ! AMR grid basic parameters
   namelist/amr_params/levelmin,levelmax,ngridmax,ncachemax,ngridtot &
-#ifdef MPI_HALO
        & ,nhalomax &
-#endif
        & ,npartmax,nparttot,nexpand,boxlen
   ! Poisson solver parameters
   namelist/poisson_params/epsilon,nvcycle,mg_safe_mode_reset,ngridmax_mg,gravity_type,gravity_params &
@@ -1007,7 +1003,6 @@ subroutine m_read_params(pst)
      write(*,*)'Currently ngridmax=',ngridmax,' ncachemax=',ncachemax
      nml_ok=.false.
   endif
-#ifdef MPI_HALO
   ! The halo hash and MPI element counts also use 32-bit indices.
   if(nhalomax<0.or.int(ngridmax,8)+max(ncachemax,10000)+nhalomax>huge(1_4))then
      write(*,*)'Invalid nhalomax or total oct count exceeds 32-bit indexing'
@@ -1021,7 +1016,6 @@ subroutine m_read_params(pst)
      write(*,*)'nhalomax is only supported on CPUs'
      nml_ok=.false.
   endif
-#endif
 #endif
   !--------------------------------------------------
   ! Compute maximum number of particles:
@@ -1798,9 +1792,7 @@ subroutine m_read_params(pst)
   s%r%nlevelmax=nlevelmax
   s%r%ngridmax=ngridmax
   s%r%ncachemax=ncachemax
-#ifdef MPI_HALO
   s%r%nhalomax=nhalomax
-#endif
   s%r%npartmax=npartmax
   s%r%nstarmax=nstarmax
   s%r%nsinkmax=nsinkmax
