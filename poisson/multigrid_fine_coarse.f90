@@ -17,6 +17,10 @@ module multigrid_fine_coarse
      integer::ilevel,ifine
   end type double_level_t
 
+  type :: scan_level_t
+     integer::ilevel,ifine,levelmin_mg
+  end type scan_level_t
+
   type :: gs_step_t
      integer::ilevel,ifine
      logical::safe,redstep
@@ -263,14 +267,12 @@ subroutine cmp_residual_mg(s,m,ilevel)
   use ramses_commons, only: ramses_t
   use amr_commons, only: mesh_t
   use nbors_utils
-  use cache_commons
-  use cache
+  use cache, only: close_cache
   use hilbert
   use hash
-  use boundaries, only: init_bound_mg
   implicit none
   type(ramses_t)::s
-  type(mesh_t)::m
+  type(mesh_t),target::m
   integer, intent(in) :: ilevel
 
   ! Computes the residual for MG levels, and stores it into grid(igrid)%f(ind,1)
@@ -283,7 +285,6 @@ subroutine cmp_residual_mg(s,m,ilevel)
   real(kind=8) :: dx, oneoverdx2, phi_c, dis_c, nb_sum
   integer  :: igrid, ind, inbor, idim, igridn, id, ig
   real(kind=8) :: dtwondim = (twondim)
-  type(msg_twin_realdp)::dummy_twin_realdp
 
   associate(r=>s%r,g=>s%g,mdl=>s%mdl)
 
@@ -298,8 +299,7 @@ subroutine cmp_residual_mg(s,m,ilevel)
   iii(3,1,1:8)=(/5,5,5,5,0,0,0,0/); jjj(3,1,1:8)=(/5,6,7,8,1,2,3,4/)
   iii(3,2,1:8)=(/0,0,0,0,6,6,6,6/); jjj(3,2,1:8)=(/5,6,7,8,1,2,3,4/)
 
-  call open_cache(mdl, m, pack_size=storage_size(dummy_twin_realdp)/32, &
-       pack=pack_fetch_mg, unpack=unpack_fetch_mg, bound=init_bound_mg)
+  call open_cache_mg_phi(s,m,ilevel)
 
   hash_nbor(0)=ilevel
 
@@ -405,6 +405,39 @@ subroutine cmp_residual_mg(s,m,ilevel)
 
 end subroutine cmp_residual_mg
 
+subroutine open_cache_mg_phi(s,m,ilevel)
+  use amr_parameters, only: ndim
+  use amr_commons, only: mesh_t
+  use ramses_commons, only: ramses_t
+  use cache, only: open_cache
+  use cache_commons, only: msg_twin_realdp
+  use boundaries, only: init_bound_mg
+  implicit none
+  type(ramses_t)::s
+  type(mesh_t),target::m
+  integer,intent(in)::ilevel
+  type(msg_twin_realdp)::msg
+
+  if(all(s%r%periodic(1:ndim)))then
+     call open_cache(s%mdl,m, pack_size=storage_size(msg)/32, &
+          pack=pack_fetch_mg, unpack=unpack_fetch_mg, level=ilevel, update_halo=update_halo_mg_phi)
+  else
+     call open_cache(s%mdl,m, pack_size=storage_size(msg)/32, &
+          pack=pack_fetch_mg, unpack=unpack_fetch_mg, bound=init_bound_mg)
+  endif
+end subroutine open_cache_mg_phi
+
+! Each colour and residual needs the latest potential.
+subroutine update_halo_mg_phi(m,ilevel)
+  use amr_commons, only: mesh_t
+  use cache, only: update_grid_halo
+  implicit none
+  type(mesh_t)::m
+  integer::ilevel
+
+  call update_grid_halo(m%halo,ilevel,m%ngridmax+m%ncachemax,m%phi)
+end subroutine update_halo_mg_phi
+
 subroutine pack_fetch_mg(mesh,igrid,msg_size,msg_array)
   use amr_parameters, only: twotondim
   use amr_commons, only: mesh_t
@@ -500,14 +533,12 @@ subroutine gauss_seidel_mg(s,m,ilevel,safe,redstep)
   use ramses_commons, only: ramses_t
   use amr_commons, only: mesh_t
   use nbors_utils
-  use cache_commons
-  use cache
+  use cache, only: close_cache
   use hilbert
   use hash
-  use boundaries, only: init_bound_mg
   implicit none
   type(ramses_t)::s
-  type(mesh_t)::m
+  type(mesh_t),target::m
   integer, intent(in) :: ilevel
   logical, intent(in) :: safe
   logical, intent(in) :: redstep
@@ -523,7 +554,6 @@ subroutine gauss_seidel_mg(s,m,ilevel,safe,redstep)
   real(kind=8) :: phi_c, dis_c, dx2, nb_sum, weight
   integer  :: igrid, ind, inbor, idim, igridn, id, ig, ind0
   real(kind=8) :: dtwondim = (twondim)
-  type(msg_twin_realdp)::dummy_twin_realdp
 
   integer, dimension(1:4) :: ired, iblack
 
@@ -542,8 +572,7 @@ subroutine gauss_seidel_mg(s,m,ilevel,safe,redstep)
   iii(3,1,1:8)=(/5,5,5,5,0,0,0,0/); jjj(3,1,1:8)=(/5,6,7,8,1,2,3,4/)
   iii(3,2,1:8)=(/0,0,0,0,6,6,6,6/); jjj(3,2,1:8)=(/5,6,7,8,1,2,3,4/)
 
-  call open_cache(mdl, m, pack_size=storage_size(dummy_twin_realdp)/32, &
-       pack=pack_fetch_mg, unpack=unpack_fetch_mg, bound=init_bound_mg)
+  call open_cache_mg_phi(s,m,ilevel)
 
   hash_nbor(0)=ilevel
 
@@ -1167,15 +1196,17 @@ end subroutine unpack_fetch_rho
 
 recursive subroutine r_set_scan_flag(pst,input,input_size)
   use mdl_module
+  use cache, only: build_grid_halo
+  use amr_parameters, only: ndim
   use ramses_commons, only: pst_t
   use mdl_parameters
   use hash
   implicit none
   type(pst_t)::pst
   integer,VALUE::input_size
-  type(double_level_t)::input
+  type(scan_level_t)::input
 
-  integer::rID
+  integer::rID,capacity
 
   if(pst%nLower>0)then
      rID = mdl_send_request(pst%s%mdl,MDL_SET_SCAN_FLAG,pst%iUpper+1,input_size,0,input)
@@ -1186,6 +1217,13 @@ recursive subroutine r_set_scan_flag(pst,input,input_size)
      ! Do nothing
 #else
      if(input%ifine==input%ilevel)then
+        associate(s=>pst%s,mg=>pst%s%m_mg)
+        if(s%m%halo%ready.and.s%m%halo%exhausted_at==0.and. &
+             input%ilevel>input%levelmin_mg.and.all(s%r%periodic(1:ndim)))then
+           capacity=min(s%r%nhalomax-maxval(s%m%halo%level%known),size(mg%grid)-mg%ngridmax-mg%ncachemax)
+           call build_grid_halo(s%mdl,mg,capacity,s%r%periodic,input%levelmin_mg,input%ilevel-1,s%r%debug)
+        endif
+        end associate
         call set_scan_flag(pst%s,pst%s%m,input%ifine)
      else
         call set_scan_flag(pst%s,pst%s%m_mg,input%ifine)
@@ -1207,7 +1245,7 @@ subroutine set_scan_flag(s,m,ilevel)
   use boundaries, only: init_bound_mg
   implicit none
   type(ramses_t)::s
-  type(mesh_t)::m
+  type(mesh_t),target::m
   integer, intent(in) :: ilevel
   !
   integer :: ind, igrid, igridn, inbor, idim, id, ig
@@ -1228,8 +1266,13 @@ subroutine set_scan_flag(s,m,ilevel)
   iii(3,1,1:8)=(/5,5,5,5,0,0,0,0/); jjj(3,1,1:8)=(/5,6,7,8,1,2,3,4/)
   iii(3,2,1:8)=(/0,0,0,0,6,6,6,6/); jjj(3,2,1:8)=(/5,6,7,8,1,2,3,4/)
 
-  call open_cache(mdl, m, pack_size=storage_size(dummy_small_realdp)/32, &
-       pack=pack_fetch_scan, unpack=unpack_fetch_scan, bound=init_bound_mg)
+  if(all(r%periodic(1:ndim)))then
+     call open_cache(mdl, m, pack_size=storage_size(dummy_small_realdp)/32, &
+          pack=pack_fetch_scan, unpack=unpack_fetch_scan, level=ilevel, update_halo=update_halo_mg_mask)
+  else
+     call open_cache(mdl, m, pack_size=storage_size(dummy_small_realdp)/32, &
+          pack=pack_fetch_scan, unpack=unpack_fetch_scan, bound=init_bound_mg)
+  endif
 
   hash_nbor(0)=ilevel
 
@@ -1311,6 +1354,17 @@ subroutine set_scan_flag(s,m,ilevel)
   end associate
 
 end subroutine set_scan_flag
+
+! The mask stays fixed after restriction.
+subroutine update_halo_mg_mask(m,ilevel)
+  use amr_commons, only: mesh_t
+  use cache, only: update_grid_halo
+  implicit none
+  type(mesh_t)::m
+  integer::ilevel
+
+  call update_grid_halo(m%halo,ilevel,m%ngridmax+m%ncachemax,m%f(:,3,:))
+end subroutine update_halo_mg_mask
 
 subroutine pack_fetch_scan(mesh,igrid,msg_size,msg_array)
   use amr_parameters, only: twotondim

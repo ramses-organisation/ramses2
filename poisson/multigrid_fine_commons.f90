@@ -3,7 +3,7 @@ module multigrid_fine_commons
 #ifdef GRAV
   use multigrid_fine_coarse, only: r_cmp_residual_mg, r_cmp_residual_norm2, r_gauss_seidel_mg,&
         r_interpolate_and_correct, r_reset_correction, r_restrict_mask, r_restrict_residual, r_set_scan_flag,&
-        double_level_t, level_count_t, gs_step_t
+        double_level_t, level_count_t, gs_step_t, scan_level_t
 #endif
 
 #ifdef _CUDA
@@ -62,6 +62,7 @@ subroutine multigrid(pst,ilevel,icount)
   real(kind=8) :: err, last_err
   type(double_level_t)::double_level
   type(level_count_t)::level_count
+  type(scan_level_t)::scan_level
   type(gs_step_t)::gs_step
 
   if(pst%s%r%gravity_type>0)return
@@ -121,10 +122,9 @@ subroutine multigrid(pst,ilevel,icount)
   ! ---------------------------------------------------------------------
   ! Set scan flag (for optimisation)
   ! ---------------------------------------------------------------------
-  double_level%ilevel=ilevel
   do ifine=ilevel,pst%s%g%levelmin_mg,-1
-     double_level%ifine=ifine
-     call r_set_scan_flag(pst,double_level,storage_size(double_level)/32)
+     scan_level=scan_level_t(ilevel,ifine,pst%s%g%levelmin_mg)
+     call r_set_scan_flag(pst,scan_level,storage_size(scan_level)/32)
   end do
 
   if(pst%s%r%verbose) print '(A)','Mask and scan done '
@@ -667,6 +667,7 @@ recursive subroutine r_noct_used_mg_max(pst,ilevel,input_size,noct_used_mg_max,o
 end subroutine r_noct_used_mg_max
 
 subroutine cleanup_mg(m)
+  use cache, only: clear_grid_halo
   use amr_commons, only: mesh_t
   use hash
   implicit none
@@ -674,6 +675,7 @@ subroutine cleanup_mg(m)
 
   ! Reset the MG hash table
   call reset_entire_hash(m%grid_dict,.false.)
+  if(m%halo%ready)call clear_grid_halo(m,1)
 
   ! Restore AMR grid array into its original state
   m%head=1

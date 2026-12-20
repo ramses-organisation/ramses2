@@ -822,6 +822,7 @@ module amr_commons
 
   type halo_t
      logical::ready=.false.
+     integer::exhausted_at=0 ! First level with no free slots on any rank
      type(halo_level_t)::level(MAXLEVEL)
      integer,allocatable::request(:)
      real(dp),allocatable::recv_buf(:,:),send_buf(:,:)
