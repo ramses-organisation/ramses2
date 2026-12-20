@@ -118,7 +118,7 @@ rt_commons.o: amr_parameters.o oct_commons.o rt_parameters.o
 rt_condinit.o: amr_commons.o amr_parameters.o rt_input_condinit.o rt_parameters.o
 rt_flag.o: amr_commons.o amr_parameters.o boundaries.o cache.o cache_commons.o nbors_utils.o ramses_commons.o rt_parameters.o
 rt_flux_module.o: amr_parameters.o rt_parameters.o
-rt_godunov_fine.o: amr_commons.o amr_parameters.o boundaries.o cache.o cache_commons.o hash.o marshal.o mdl.o mdl_commons.o nbors_utils.o ramses_commons.o rt_commons.o rt_flux_module.o rt_parameters.o
+rt_godunov_fine.o: amr_commons.o amr_parameters.o boundaries.o cache.o cache_commons.o hash.o marshal.o mdl.o mdl_commons.o nbors_utils.o ramses_commons.o rt_commons.o rt_flag.o rt_flux_module.o rt_parameters.o
 rt_godunov_utils.o: amr_commons.o amr_parameters.o rt_parameters.o
 rt_init_flow_fine.o: amr_commons.o amr_parameters.o coolrates_module.o mdl.o mdl_commons.o output_rt.o ramses_commons.o rt_input_condinit.o rt_parameters.o rt_spectra.o
 rt_input_condinit.o: amr_commons.o amr_parameters.o mdl.o mdl_commons.o ramses_commons.o rt_parameters.o

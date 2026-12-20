@@ -36,16 +36,18 @@ end subroutine r_rt_godunov_fine
 !###########################################################
 !###########################################################
 subroutine rt_godunov_fine(s,ilevel)
-  use amr_parameters, only: nsubgrid
+  use amr_parameters, only: ndim, nsubgrid
   use ramses_commons, only: ramses_t
   use cache_commons
   use cache
   use marshal, only: pack_fetch_refine,unpack_fetch_refine
+  use rt_flag_module, only: pack_fetch_rt, unpack_fetch_rt
   use boundaries, only: init_bound_refine
   implicit none
   type(ramses_t)::s
   integer::ilevel
   type(msg_large_realdp)::dummy_large_realdp
+  type(msg_rt_realdp)::dummy_rt
   !--------------------------------------------------------------------------
   ! This routine is a wrapper to the second order Godunov solver.
   ! Small grids (2x2x2) are gathered from level ilevel and sent to the
@@ -58,10 +60,18 @@ subroutine rt_godunov_fine(s,ilevel)
 
   associate(r=>s%r,g=>s%g,m=>s%m,mdl=>s%mdl)
 
-  call open_cache(mdl, m, pack_size=storage_size(dummy_large_realdp)/32, &
-       pack=pack_fetch_refine, unpack=unpack_fetch_refine, &
-       init=init_flush_rt_godunov, flush=pack_flush_rt_godunov, &
-       combine=unpack_flush_rt_godunov, bound=init_bound_refine)
+  if(all(r%periodic(1:ndim)).and.r%nbound==0)then
+     call open_cache(mdl, m, pack_size=storage_size(dummy_rt)/32, &
+          pack=pack_fetch_rt, unpack=unpack_fetch_rt, &
+          init=init_flush_rt_godunov, flush=pack_flush_rt_godunov, &
+          combine=unpack_flush_rt_godunov)
+  else
+     ! Physical boundary conditions can also read the gas and magnetic fields.
+     call open_cache(mdl, m, pack_size=storage_size(dummy_large_realdp)/32, &
+          pack=pack_fetch_refine, unpack=unpack_fetch_refine, &
+          init=init_flush_rt_godunov, flush=pack_flush_rt_godunov, &
+          combine=unpack_flush_rt_godunov, bound=init_bound_refine)
+  endif
 
   ! Loop over active grids by blocks of nsubgrid**ndim octs
   do igrid=m%head(ilevel),m%tail(ilevel),nsubgrid**ndim
@@ -865,7 +875,7 @@ subroutine pack_flush_rt_godunov(mesh,igrid,msg_size,msg_array)
   use amr_parameters, only: twotondim
   use rt_parameters, only: nrtvar
   use amr_commons, only: mesh_t
-  use cache_commons, only: msg_large_realdp
+  use cache_commons, only: msg_rt_realdp
   type(mesh_t)::mesh
   integer::igrid
   integer::msg_size
@@ -873,15 +883,18 @@ subroutine pack_flush_rt_godunov(mesh,igrid,msg_size,msg_array)
 
 #ifdef DO_RT
   integer::ind,ivar
-  type(msg_large_realdp)::msg
+  type(msg_rt_realdp)::msg
 
+  msg%int4=0
   do ivar=1,nrtvar
      do ind=1,twotondim
         msg%realdp_rt(ind,ivar)=mesh%rtunew(ind,ivar,igrid)
      end do
   end do
 
-  msg_array=transfer(msg,msg_array)
+  ! The cache uses the same buffer length for fetch and flush.
+  msg_array(1:storage_size(msg)/32)=transfer(msg,msg_array)
+  msg_array(storage_size(msg)/32+1:)=0
 #endif
 
 end subroutine pack_flush_rt_godunov
@@ -893,7 +906,7 @@ subroutine unpack_flush_rt_godunov(mesh,igrid,msg_size,msg_array,hash_key)
   use amr_parameters, only: ndim, twotondim
   use rt_parameters, only: nrtvar
   use amr_commons, only: mesh_t
-  use cache_commons, only: msg_large_realdp
+  use cache_commons, only: msg_rt_realdp
   type(mesh_t)::mesh
   integer::igrid
   integer::msg_size
@@ -902,7 +915,7 @@ subroutine unpack_flush_rt_godunov(mesh,igrid,msg_size,msg_array,hash_key)
 
 #ifdef DO_RT
   integer::ind,ivar
-  type(msg_large_realdp)::msg
+  type(msg_rt_realdp)::msg
 
   mesh%grid(igrid)%lev=hash_key(0)
   mesh%grid(igrid)%ckey(1:ndim)=hash_key(1:ndim)
