@@ -5,9 +5,9 @@ module domain_m
   public :: domain_t, get_domain
 
   type domain_t
-     integer :: myid
-     integer :: ncpu
-     integer :: last_domain
+     integer :: myid=0
+     integer :: ncpu=0
+     integer :: last_domain=0
 !     integer :: n                                                 ! number of points in domain
 !     integer :: overload                                          ! number of domains per cpu rank
      integer(kind=8), dimension(:,:), allocatable :: b            ! bound key
@@ -92,6 +92,8 @@ contains
     endif
     !
     if (domain%ncpu .ne. source%ncpu) call create_domain(domain,source%myid,source%ncpu,source%ncpu)
+    domain%myid = source%myid
+    domain%last_domain = source%last_domain
     domain%b   = source%b
 !    domain%r2d = source%r2d
 !    domain%d2r = source%d2r
@@ -108,9 +110,10 @@ contains
     class(domain_t) :: domain
     integer, intent(in) :: myid, ncpu, n
     !
-    if (domain%ncpu > 0) call destroy_domain(domain)
+    if (allocated(domain%b)) call destroy_domain(domain)
     domain%myid = myid
     domain%ncpu = ncpu
+    domain%last_domain = 0
 !    domain%n = n
 !    domain%overload = n / ncpu
 !    if (domain%ncpu .ne. domain%overload*ncpu) then
