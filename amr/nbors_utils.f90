@@ -1,5 +1,26 @@
 module nbors_utils
 contains
+recursive subroutine r_grid_halo(pst,levels,input_size)
+  use ramses_commons, only: pst_t
+  use mdl_module
+  use mdl_parameters
+  use cache, only: build_grid_halo
+  implicit none
+  type(pst_t)::pst
+  integer,value::input_size
+  integer::levels(2),rid
+
+  if(pst%nLower>0)then
+     rid=mdl_send_request(pst%s%mdl,MDL_GRID_HALO,pst%iUpper+1,input_size,0,levels)
+     call r_grid_halo(pst%pLower,levels,input_size)
+     call mdl_get_reply(pst%s%mdl,rid,0)
+  else
+     associate(s=>pst%s)
+     call build_grid_halo(s%mdl,s%m,s%r%nhalomax,s%r%periodic,levels(1),levels(2),s%r%debug)
+     end associate
+  endif
+end subroutine r_grid_halo
+
 !###############################################################
 !###############################################################
 !###############################################################
@@ -262,7 +283,7 @@ subroutine lock_cache(m,child_grid)
   ! it will be updated later.
   !
   integer::icache
-  if(child_grid>m%ngridmax)then
+  if(child_grid>m%ngridmax.and.child_grid<=m%ngridmax+m%ncachemax)then
      icache=child_grid-m%ngridmax
      if(.not.m%locked(icache))then
         m%nlocked=m%nlocked+1
@@ -286,7 +307,7 @@ subroutine unlock_cache(m,child_grid)
   ! it has been updated and can be flushed.
   !
   integer::icache
-  if(child_grid>m%ngridmax)then
+  if(child_grid>m%ngridmax.and.child_grid<=m%ngridmax+m%ncachemax)then
      icache=child_grid-m%ngridmax
      if(m%locked(icache))m%nlocked=m%nlocked-1
      m%locked(icache)=.false.
@@ -316,6 +337,7 @@ subroutine get_grid(s,hash_key,child,flush_cache,fetch_cache,lock,use_ghost)
   logical::flush_cache,fetch_cache
   logical,optional::lock
   logical,optional::use_ghost
+  logical::in_halo
   !
   ! This routine acquires the grid
   ! corresponding to the input hash key.
@@ -338,6 +360,19 @@ subroutine get_grid(s,hash_key,child,flush_cache,fetch_cache,lock,use_ghost)
 
   associate(r=>s%r,g=>s%g,m=>s%mdl%m,mdl=>s%mdl)
 
+  in_halo=mdl%use_halo.and.hash_key(0)==mdl%halo_level
+  if(in_halo.and.flush_cache)then
+     write(*,*)'get_grid: halo writes require a reverse exchange'
+     call mdl_abort(mdl)
+  endif
+  if(mdl%halo_only)then
+     ! Only same-level reads are possible without a demand cache.
+     if(.not.in_halo)call mdl_abort(mdl)
+     child=hash_getp(m%grid_dict,hash_key)
+     if(child>0)return
+     child=max(0,hash_getp(m%halo_dict,hash_key))
+     return
+  endif
 #ifndef WITHOUTMPI
   ! If counter is good, check on incoming messages and perform actions
   if(mdl%mail_counter==32)then
@@ -349,6 +384,7 @@ subroutine get_grid(s,hash_key,child,flush_cache,fetch_cache,lock,use_ghost)
 
   ! Access hash table
   child=hash_getp(m%grid_dict,hash_key)
+  if(child==0.and.in_halo)child=hash_getp(m%halo_dict,hash_key)
 
   if(present(lock))then
      if(lock)call lock_cache(m,child)
