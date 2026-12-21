@@ -80,7 +80,7 @@ subroutine rt_upload_fine(s,ilevel)
   integer(kind=8),dimension(0:ndim)::hash_key
   integer,dimension(1:6,1:4)::hh
   real(kind=8)::average
-  type(msg_realdp)::dummy_realdp
+  type(msg_rt_realdp)::dummy_realdp
 
   hh(1,1:4)=(/1,3,5,7/)
   hh(2,1:4)=(/2,4,6,8/)
@@ -174,7 +174,7 @@ subroutine pack_flush_upload_rt(mesh,igrid,msg_size,msg_array)
   use amr_parameters, only: twotondim
   use rt_parameters, only: nrtvar
   use amr_commons, only: mesh_t
-  use cache_commons, only: msg_realdp
+  use cache_commons, only: msg_rt_realdp
   type(mesh_t)::mesh
   integer::igrid
   integer::msg_size
@@ -182,8 +182,9 @@ subroutine pack_flush_upload_rt(mesh,igrid,msg_size,msg_array)
 
 #ifdef DO_RT
   integer::ind,ivar
-  type(msg_realdp)::msg
+  type(msg_rt_realdp)::msg
 
+  msg%int4=0
   do ivar=1,nrtvar
      do ind=1,twotondim
         msg%realdp_rt(ind,ivar)=mesh%rtuold(ind,ivar,igrid)
@@ -202,7 +203,7 @@ subroutine unpack_flush_upload_rt(mesh,igrid,msg_size,msg_array,hash_key)
   use amr_parameters, only: ndim, twotondim
   use rt_parameters, only: nrtvar
   use amr_commons, only: mesh_t
-  use cache_commons, only: msg_realdp
+  use cache_commons, only: msg_rt_realdp
   type(mesh_t)::mesh
   integer::igrid
   integer::msg_size
@@ -211,7 +212,7 @@ subroutine unpack_flush_upload_rt(mesh,igrid,msg_size,msg_array,hash_key)
 
 #ifdef DO_RT
   integer::ind,ivar
-  type(msg_realdp)::msg
+  type(msg_rt_realdp)::msg
 
   mesh%grid(igrid)%lev=hash_key(0)
   mesh%grid(igrid)%ckey(1:ndim)=hash_key(1:ndim)

@@ -31,7 +31,7 @@ subroutine rt_flag(s,ilevel)
   logical::ok, do_rt_refine
   integer,dimension(1:twondim)::igridn
   real(kind=8),dimension(1:twondim)::c_factor
-  type(msg_realdp)::dummy_realdp
+  type(msg_rt_realdp)::dummy_realdp
 
   associate(r=>s%r,g=>s%g,m=>s%m,mdl=>s%mdl)
 
@@ -131,7 +131,7 @@ subroutine pack_fetch_rt(mesh,igrid,msg_size,msg_array)
   use amr_parameters, only: ndim, twotondim
   use rt_parameters, only: nrtvar
   use amr_commons, only: mesh_t
-  use cache_commons, only: msg_realdp
+  use cache_commons, only: msg_rt_realdp
   type(mesh_t)::mesh
   integer::igrid
   integer::msg_size
@@ -140,7 +140,7 @@ subroutine pack_fetch_rt(mesh,igrid,msg_size,msg_array)
 #ifdef DO_RT
 
   integer::ind,ivar
-  type(msg_realdp)::msg
+  type(msg_rt_realdp)::msg
 
   do ind=1,twotondim
      if(mesh%grid(igrid)%refined(ind))then
@@ -169,7 +169,7 @@ subroutine unpack_fetch_rt(mesh,igrid,msg_size,msg_array,hash_key)
   use amr_parameters, only: ndim, twotondim
   use rt_parameters, only: nrtvar
   use amr_commons, only: mesh_t
-  use cache_commons, only: msg_realdp
+  use cache_commons, only: msg_rt_realdp
   type(mesh_t)::mesh
   integer::igrid
   integer::msg_size
@@ -179,7 +179,7 @@ subroutine unpack_fetch_rt(mesh,igrid,msg_size,msg_array,hash_key)
 #ifdef DO_RT
 
   integer::ind,ivar
-  type(msg_realdp)::msg
+  type(msg_rt_realdp)::msg
 
   mesh%grid(igrid)%lev=hash_key(0)
   mesh%grid(igrid)%ckey(1:ndim)=hash_key(1:ndim)

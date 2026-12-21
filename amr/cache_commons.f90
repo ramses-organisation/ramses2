@@ -114,6 +114,10 @@ module cache_commons
      real(kind=8),dimension(1:twotondim,1:2*ndim+1)::realdp_mflux
 #endif
   end type msg_large_realdp
+  type msg_rt_realdp
+     integer(kind=4),dimension(1:twotondim)::int4
+     real(kind=8),dimension(1:twotondim,1:nrtvar)::realdp_rt
+  end type msg_rt_realdp
   type msg_rt_emissivity_realdp
      real(kind=8),dimension(1:twotondim,1:nrtgrp)::realdp
   end type msg_rt_emissivity_realdp
