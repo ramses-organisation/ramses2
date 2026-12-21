@@ -112,6 +112,9 @@ subroutine init_amr(r,g,m,type)
   integer(kind=8)::ngrid_tot,ikey,nblock
   integer(kind=4)::ngrid,nremain
   integer::grid_size
+#if defined(GRAV) && !defined(WITHOUTMPI)
+  integer::halo_size
+#endif
   integer(kind=8),dimension(1:nhilbert)::hk
   integer(kind=8),dimension(1:ndim)::ix
 
@@ -130,10 +133,11 @@ subroutine init_amr(r,g,m,type)
   ! Allocate main oct array
   grid_size=m%ngridmax+m%ncachemax
 #if defined(GRAV) && !defined(WITHOUTMPI)
-  if(type=='amr'.and.g%ncpu>1.and.r%nhalomax>0.and.r%poisson.and.r%gravity_type<=0.and..not.r%clump_only)then
-     grid_size=grid_size+r%nhalomax
+  if(g%ncpu>1.and.r%poisson.and.r%gravity_type<=0.and..not.r%clump_only)then
+     halo_size=merge(r%nhalomax_mg,r%nhalomax,m%multigrid)
+     grid_size=grid_size+halo_size
      ! All keys can collide. Only the first needs no chain entry.
-     call init_empty_hash(m%halo_dict,r%nhalomax,'simple',nchain=r%nhalomax-1)
+     if(halo_size>0)call init_empty_hash(m%halo_dict,halo_size,'simple',nchain=halo_size-1)
   endif
 #endif
   allocate(m%grid(1:grid_size))
@@ -177,14 +181,14 @@ subroutine init_amr(r,g,m,type)
 #endif
 #ifdef GRAV
      allocate(m%rho(1:twotondim,1:m%ngridmax+m%ncachemax))
-     allocate(m%phi(1:twotondim,1:m%ngridmax+m%ncachemax))
+     allocate(m%phi(1:twotondim,1:grid_size))
      allocate(m%nref(1:twotondim,1:m%ngridmax+m%ncachemax))
      allocate(m%f(1:twotondim,1:3,1:grid_size))
      allocate(m%phi_old(1:twotondim,1:m%ngridmax+m%ncachemax))
      ! Halo slots are filled by the exchange before the first read.
      m%f(:,:,1:m%ngridmax+m%ncachemax)=0d0
      m%rho=0d0
-     m%phi=0d0
+     m%phi(:,1:m%ngridmax+m%ncachemax)=0d0
      m%nref=0d0
      m%phi_old=0d0
 #endif
@@ -193,8 +197,8 @@ subroutine init_amr(r,g,m,type)
   ! Allocate MG solver specific arrays
 #ifdef GRAV
   if(type=='mg')then
-     allocate(m%phi(1:twotondim,1:m%ngridmax+m%ncachemax))
-     allocate(m%f(1:twotondim,1:3,1:m%ngridmax+m%ncachemax))
+     allocate(m%phi(1:twotondim,1:grid_size))
+     allocate(m%f(1:twotondim,1:3,1:grid_size))
   endif
 #endif
 

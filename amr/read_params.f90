@@ -362,6 +362,7 @@ subroutine m_read_params(pst)
   integer :: nvcycle = -1         ! Desired number of V-cycles
   integer :: mg_safe_mode_reset = 0 ! Number of solves a level stays in safe mode (0 = never reset)
   integer :: ngridmax_mg=0      ! Maximum number of multigrid octs (0: ngridmax/7)
+  integer :: nhalomax_mg=0      ! Multigrid halo size (0: nhalomax/3)
   real(kind=8),dimension(1:10)::gravity_params=0.0 ! Gravity parameters
   integer :: gravity_type=0 ! Type of gravity calculations (see user guide)
   integer :: cic_levelmax=0 ! Maximum level for CIC dark matter interpolation
@@ -639,7 +640,7 @@ subroutine m_read_params(pst)
        & ,nhalomax &
        & ,npartmax,nparttot,nexpand,boxlen
   ! Poisson solver parameters
-  namelist/poisson_params/epsilon,nvcycle,mg_safe_mode_reset,ngridmax_mg,gravity_type,gravity_params &
+  namelist/poisson_params/epsilon,nvcycle,mg_safe_mode_reset,ngridmax_mg,nhalomax_mg,gravity_type,gravity_params &
        & ,cg_levelmin,cic_levelmax,fast_solver,gravity_test &
        & ,part_mass_deposition_scheme,part_dep_algo,part_force_interpolation_scheme &
        & ,star_mass_deposition_scheme,star_dep_algo,star_force_interpolation_scheme &
@@ -1003,17 +1004,22 @@ subroutine m_read_params(pst)
      write(*,*)'Currently ngridmax=',ngridmax,' ncachemax=',ncachemax
      nml_ok=.false.
   endif
-  ! The halo hash and MPI element counts also use 32-bit indices.
-  if(nhalomax<0.or.int(ngridmax,8)+max(ncachemax,10000)+nhalomax>huge(1_4))then
-     write(*,*)'Invalid nhalomax or total oct count exceeds 32-bit indexing'
+  if(int(ngridmax_mg,8)+max(ncachemax/7,10000)>2_8**29)then
+     write(*,*)'ngridmax_mg plus the multigrid cache must not exceed 2^29 per MPI rank'
      nml_ok=.false.
-  else if(nhalomax>min(2**30,huge(1_4)/max(ndim,twotondim)))then
-     write(*,*)'nhalomax exceeds the hash or MPI count limit'
+  endif
+  ! The halo hash and MPI element counts also use 32-bit indices.
+  if(nhalomax_mg==0)nhalomax_mg=nhalomax/3
+  if(min(nhalomax,nhalomax_mg)<0.or.int(ngridmax,8)+max(ncachemax,10000)+nhalomax>huge(1_4))then
+     write(*,*)'Invalid halo size or total oct count exceeds 32-bit indexing'
+     nml_ok=.false.
+  else if(max(nhalomax,nhalomax_mg)>min(2**30,huge(1_4)/max(ndim,twotondim)))then
+     write(*,*)'nhalomax or nhalomax_mg exceeds the hash or MPI count limit'
      nml_ok=.false.
   endif
 #if defined(_CUDA) || defined(_METAL)
-  if(nhalomax>0)then
-     write(*,*)'nhalomax is only supported on CPUs'
+  if(nhalomax>0.or.nhalomax_mg>0)then
+     write(*,*)'nhalomax and nhalomax_mg are only supported on CPUs'
      nml_ok=.false.
   endif
 #endif
@@ -1809,6 +1815,7 @@ subroutine m_read_params(pst)
   s%r%nvcycle=nvcycle
   s%r%mg_safe_mode_reset=mg_safe_mode_reset
   s%r%ngridmax_mg=ngridmax_mg
+  s%r%nhalomax_mg=nhalomax_mg
   s%r%gravity_type=gravity_type
   s%r%gravity_params=gravity_params
   s%r%cic_levelmax=cic_levelmax

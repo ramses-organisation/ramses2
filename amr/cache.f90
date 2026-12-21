@@ -18,10 +18,34 @@ module cache
   end type cache_oct
 
 contains
-! Build after redistribution. Lower levels retain their offsets and lists.
-subroutine build_grid_halo(mdl,m,capacity,periodic,first,last,debug)
+! Release only the occupied slots. Keep the hash storage and exchange buffers.
+subroutine clear_grid_halo(m,first)
   use amr_commons, only: halo_level_t
   use amr_parameters, only: MAXLEVEL
+  implicit none
+  type(mesh_t)::m
+  integer,intent(in)::first
+  integer::l,i,base
+  integer(kind=8)::key(0:ndim)
+
+  associate(h=>m%halo)
+  base=m%ngridmax+m%ncachemax
+  do l=first,MAXLEVEL
+     if(h%level(l)%first==0)cycle
+     key(0)=l
+     do i=h%level(l)%first,h%level(l)%known
+        key(1:ndim)=m%grid(base+i)%ckey
+        call hash_free(m%halo_dict,key)
+     end do
+     ! Assignment also deallocates the peer, recv, send and index arrays.
+     h%level(l)=halo_level_t()
+  end do
+  if(first==1)h%ready=.false.
+  end associate
+end subroutine clear_grid_halo
+
+! Build after redistribution. Lower levels retain their offsets and lists.
+subroutine build_grid_halo(mdl,m,capacity,periodic,first,last,debug)
   implicit none
   type(mdl_t)::mdl
   type(mesh_t)::m
@@ -29,26 +53,15 @@ subroutine build_grid_halo(mdl,m,capacity,periodic,first,last,debug)
   logical::periodic(3)
   logical,intent(in)::debug
 #ifndef WITHOUTMPI
-  integer::l,ncpu,nr,ns,i,base,nwork
+  integer::l,ncpu,nr,ns,base,nwork
   integer(kind=8),allocatable::keys_out(:,:)
-  integer(kind=8)::key(0:ndim)
   integer,allocatable::work(:)
 
   associate(h=>m%halo)
   if(mdl%cache_opened.or.mdl%cache_opened_clump)call mdl_abort(mdl)
   ncpu=mdl_threads(mdl)
   base=m%ngridmax+m%ncachemax
-  do l=first,MAXLEVEL
-     if(h%ready.and.h%level(l)%first>0)then
-        key(0)=l
-        do i=h%level(l)%first,h%level(l)%known
-           key(1:ndim)=m%grid(base+i)%ckey
-           call hash_free(m%halo_dict,key)
-        end do
-     endif
-     ! Assignment also deallocates the peer, recv, send and index arrays.
-     h%level(l)=halo_level_t()
-  end do
+  if(h%ready)call clear_grid_halo(m,first)
   if(last<first)then
      if(debug.and.h%ready)call check_grid_halo(mdl,m,base)
      return
