@@ -823,6 +823,7 @@ module amr_commons
 
   type halo_t
      logical::ready=.false.
+     integer::known_max=0 ! Most keys held by any rank after the last build
      type(halo_level_t)::level(MAXLEVEL)
      integer,allocatable::request(:)
      real(dp),allocatable::recv_buf(:,:),send_buf(:,:)

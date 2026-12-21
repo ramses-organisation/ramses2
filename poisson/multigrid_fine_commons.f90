@@ -223,8 +223,14 @@ subroutine multigrid(pst,ilevel,icount)
   end do main_iteration_loop
 
   call r_noct_used_mg_max(pst,ilevel,1,noct_used_mg_max,1)
-  print '(A,I0,A,I0,A,1pE10.3,A,0pF0.1,A)','   ==> Level ',ilevel,' Step ',iter,' Error=',err,&
-       & ' mem=',real(100.0D0*dble(noct_used_mg_max)/dble(pst%s%m_mg%ngridmax)),'%'
+  if(pst%s%r%nhalomax_mg>0)then
+     print '(A,I0,A,I0,A,1pE10.3,A,0pF0.1,A,0pF0.1,A)','   ==> Level ',ilevel,' Step ',iter,' Error=',err,&
+          & ' mem=',real(100.0D0*dble(noct_used_mg_max)/dble(pst%s%m_mg%ngridmax)),'% ',&
+          & real(100.0D0*dble(pst%s%m_mg%halo%known_max)/dble(pst%s%r%nhalomax_mg)),'%'
+  else
+     print '(A,I0,A,I0,A,1pE10.3,A,0pF0.1,A)','   ==> Level ',ilevel,' Step ',iter,' Error=',err,&
+          & ' mem=',real(100.0D0*dble(noct_used_mg_max)/dble(pst%s%m_mg%ngridmax)),'%'
+  endif
   if(iter==MAXITER) print *,'WARN: Fine multigrid Poisson failed to converge...'
 
   ! ---------------------------------------------------------------------

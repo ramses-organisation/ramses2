@@ -142,15 +142,26 @@ subroutine m_update_time(pst,ilevel,done)
                 & real(100.0D0*dble(m%ifree_cache)/dble(m%ncachemax)),&
                 & real(100.0D0*dble(p%npart_max)/dble(r%npartmax+1))
 #else
-           write(line,888)g%nstep,g%t,dt,trim(astr),real(100.0D0*dble(m%noct_used_max)/dble(m%ngridmax)),&
-                & real(100.0D0*dble(p%npart_max)/dble(r%npartmax+1))
+           if(r%nhalomax>0)then
+              write(line,888)g%nstep,g%t,dt,trim(astr),real(100.0D0*dble(m%noct_used_max)/dble(m%ngridmax)),&
+                   & real(100.0D0*dble(m%halo%known_max)/dble(r%nhalomax)),&
+                   & real(100.0D0*dble(p%npart_max)/dble(r%npartmax+1))
+           else
+              write(line,888)g%nstep,g%t,dt,trim(astr),real(100.0D0*dble(m%noct_used_max)/dble(m%ngridmax)),&
+                   & real(100.0D0*dble(p%npart_max)/dble(r%npartmax+1))
+           endif
 #endif
         else
 #if defined(_CUDA) || defined(_METAL)
            write(line,888)g%nstep,g%t,dt,trim(astr),real(100.0D0*dble(m%noct_used_max)/dble(m%ngridmax)),&
                 & real(100.0D0*dble(m%ifree_cache)/dble(m%ncachemax))
 #else
-           write(line,888)g%nstep,g%t,dt,trim(astr),real(100.0D0*dble(m%noct_used_max)/dble(m%ngridmax))
+           if(r%nhalomax>0)then
+              write(line,888)g%nstep,g%t,dt,trim(astr),real(100.0D0*dble(m%noct_used_max)/dble(m%ngridmax)),&
+                   & real(100.0D0*dble(m%halo%known_max)/dble(r%nhalomax))
+           else
+              write(line,888)g%nstep,g%t,dt,trim(astr),real(100.0D0*dble(m%noct_used_max)/dble(m%ngridmax))
+           endif
 #endif
         endif
         write(*,'(a)')trim(line)
@@ -196,15 +207,26 @@ subroutine m_update_time(pst,ilevel,done)
                 & real(100.0D0*dble(m%ifree_cache)/dble(m%ncachemax)),&
                 & real(100.0D0*dble(p%npart_max)/dble(r%npartmax+1))
 #else
-           write(line,888)g%nstep,g%t,dt,trim(astr),real(100.0D0*dble(m%noct_used_max)/dble(m%ngridmax)),&
-                & real(100.0D0*dble(p%npart_max)/dble(r%npartmax+1))
+           if(r%nhalomax>0)then
+              write(line,888)g%nstep,g%t,dt,trim(astr),real(100.0D0*dble(m%noct_used_max)/dble(m%ngridmax)),&
+                   & real(100.0D0*dble(m%halo%known_max)/dble(r%nhalomax)),&
+                   & real(100.0D0*dble(p%npart_max)/dble(r%npartmax+1))
+           else
+              write(line,888)g%nstep,g%t,dt,trim(astr),real(100.0D0*dble(m%noct_used_max)/dble(m%ngridmax)),&
+                   & real(100.0D0*dble(p%npart_max)/dble(r%npartmax+1))
+           endif
 #endif
         else
 #if defined(_CUDA) || defined(_METAL)
            write(line,888)g%nstep,g%t,dt,trim(astr),real(100.0D0*dble(m%noct_used_max)/dble(m%ngridmax)),&
                 & real(100.0D0*dble(m%ifree_cache)/dble(m%ncachemax))
 #else
-           write(line,888)g%nstep,g%t,dt,trim(astr),real(100.0D0*dble(m%noct_used_max)/dble(m%ngridmax))
+           if(r%nhalomax>0)then
+              write(line,888)g%nstep,g%t,dt,trim(astr),real(100.0D0*dble(m%noct_used_max)/dble(m%ngridmax)),&
+                   & real(100.0D0*dble(m%halo%known_max)/dble(r%nhalomax))
+           else
+              write(line,888)g%nstep,g%t,dt,trim(astr),real(100.0D0*dble(m%noct_used_max)/dble(m%ngridmax))
+           endif
 #endif
         endif
         write(*,'(a)')c_dim()//trim(line)//c_reset()

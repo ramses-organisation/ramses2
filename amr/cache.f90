@@ -40,7 +40,10 @@ subroutine clear_grid_halo(m,first)
      ! Assignment also deallocates the peer, recv, send and index arrays.
      h%level(l)=halo_level_t()
   end do
-  if(first==1)h%ready=.false.
+  if(first==1)then
+     h%ready=.false.
+     h%known_max=0
+  endif
   end associate
 end subroutine clear_grid_halo
 
@@ -53,7 +56,7 @@ subroutine build_grid_halo(mdl,m,capacity,periodic,first,last,debug)
   logical::periodic(3)
   logical,intent(in)::debug
 #ifndef WITHOUTMPI
-  integer::l,ncpu,nr,ns,base,nwork
+  integer::l,ncpu,nr,ns,base,nwork,info
   integer(kind=8),allocatable::keys_out(:,:)
   integer,allocatable::work(:)
 
@@ -62,12 +65,13 @@ subroutine build_grid_halo(mdl,m,capacity,periodic,first,last,debug)
   ncpu=mdl_threads(mdl)
   base=m%ngridmax+m%ncachemax
   if(h%ready)call clear_grid_halo(m,first)
+  nr=0
+  if(first>1)nr=h%level(first-1)%known
   if(last<first)then
+     call MPI_ALLREDUCE(nr,h%known_max,1,MPI_INTEGER,MPI_MAX,MPI_COMM_WORLD,info)
      if(debug.and.h%ready)call check_grid_halo(mdl,m,base)
      return
   endif
-  nr=0
-  if(first>1)nr=h%level(first-1)%known
   if(.not.allocated(h%request))allocate(h%request(2*ncpu))
   ! No rank can request more than one neighbour per face of its local octs.
   nwork=max(1,int(min(int(capacity-nr,8),2_8*ndim*maxval(m%tail(first:last)-m%head(first:last)+1))))
@@ -76,6 +80,8 @@ subroutine build_grid_halo(mdl,m,capacity,periodic,first,last,debug)
      call build_halo_level(mdl,m,l,periodic,ncpu,capacity,nr,keys_out,work)
   end do
   deallocate(keys_out,work)
+  ! Most keys held by any rank, for the memory report.
+  call MPI_ALLREDUCE(h%level(last)%known,h%known_max,1,MPI_INTEGER,MPI_MAX,MPI_COMM_WORLD,info)
 
   ! Only one level exchanges values at a time. Keep its workspace between solves.
   nr=0
