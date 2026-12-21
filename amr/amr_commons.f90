@@ -101,6 +101,7 @@ module amr_commons
      integer :: nvcycle = -1          ! Desired number of V-cycles
      integer :: mg_safe_mode_reset = 0 ! Number of solves a level stays in safe mode (0 = never reset)
      integer :: ngridmax_mg=0      ! Maximum number of multigrid octs (0: ngridmax/7)
+     integer :: nhalomax_mg=0      ! Multigrid halo size (0: nhalomax/3)
      real(kind=8),dimension(1:10)::gravity_params=0.0 ! Gravity parameters
      integer :: gravity_type=0     ! Type of force computation
      integer :: cic_levelmax=0     ! Maximum level for CIC dark matter interpolation
@@ -822,7 +823,6 @@ module amr_commons
 
   type halo_t
      logical::ready=.false.
-     integer::exhausted_at=0 ! First level with no free slots on any rank
      type(halo_level_t)::level(MAXLEVEL)
      integer,allocatable::request(:)
      real(dp),allocatable::recv_buf(:,:),send_buf(:,:)

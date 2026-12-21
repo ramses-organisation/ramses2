@@ -267,7 +267,8 @@ subroutine cmp_residual_mg(s,m,ilevel)
   use ramses_commons, only: ramses_t
   use amr_commons, only: mesh_t
   use nbors_utils
-  use cache, only: close_cache
+  use cache_commons
+  use cache
   use hilbert
   use hash
   implicit none
@@ -285,6 +286,8 @@ subroutine cmp_residual_mg(s,m,ilevel)
   real(kind=8) :: dx, oneoverdx2, phi_c, dis_c, nb_sum
   integer  :: igrid, ind, inbor, idim, igridn, id, ig
   real(kind=8) :: dtwondim = (twondim)
+  logical::in_box
+  type(msg_twin_realdp)::dummy_twin_realdp
 
   associate(r=>s%r,g=>s%g,mdl=>s%mdl)
 
@@ -299,7 +302,8 @@ subroutine cmp_residual_mg(s,m,ilevel)
   iii(3,1,1:8)=(/5,5,5,5,0,0,0,0/); jjj(3,1,1:8)=(/5,6,7,8,1,2,3,4/)
   iii(3,2,1:8)=(/0,0,0,0,6,6,6,6/); jjj(3,2,1:8)=(/5,6,7,8,1,2,3,4/)
 
-  call open_cache_mg_phi(s,m,ilevel)
+  call open_cache(mdl, m, pack_size=storage_size(dummy_twin_realdp)/32, &
+       pack=pack_fetch_mg, unpack=unpack_fetch_mg, level=ilevel, update_halo=update_halo_mg_phi)
 
   hash_nbor(0)=ilevel
 
@@ -318,16 +322,18 @@ subroutine cmp_residual_mg(s,m,ilevel)
         ! Get neighboring grid
         hash_nbor(1:ndim)=m%grid(igrid)%ckey(1:ndim)+shift(1:ndim,inbor)
 
-        ! Periodic boundary conditions
-        do idim=1,ndim
-           if(r%periodic(idim))then
-              if(hash_nbor(idim)< m%box_ckey_min(idim,ilevel))hash_nbor(idim)=m%box_ckey_max(idim,ilevel)-1
-              if(hash_nbor(idim)>=m%box_ckey_max(idim,ilevel))hash_nbor(idim)=m%box_ckey_min(idim,ilevel)
-           endif
-        enddo
+        ! A face neighbour differs from the central oct along one axis only.
+        idim=(inbor+1)/2
+        if(r%periodic(idim))then
+           if(hash_nbor(idim)< m%box_ckey_min(idim,ilevel))hash_nbor(idim)=m%box_ckey_max(idim,ilevel)-1
+           if(hash_nbor(idim)>=m%box_ckey_max(idim,ilevel))hash_nbor(idim)=m%box_ckey_min(idim,ilevel)
+        endif
+        in_box=hash_nbor(idim)>=m%box_ckey_min(idim,ilevel) &
+             & .and.hash_nbor(idim)< m%box_ckey_max(idim,ilevel)
 
         ! Get neighbouring grid using read-only cache
-        call get_grid(s,hash_nbor,igridn,flush_cache=.false.,fetch_cache=.true.)
+        igridn=0
+        if(in_box)call get_grid(s,hash_nbor,igridn,flush_cache=.false.,fetch_cache=.true.)
 
         ! If grid exists, then copy into array
         if(igridn>0)then
@@ -404,28 +410,6 @@ subroutine cmp_residual_mg(s,m,ilevel)
   end associate
 
 end subroutine cmp_residual_mg
-
-subroutine open_cache_mg_phi(s,m,ilevel)
-  use amr_parameters, only: ndim
-  use amr_commons, only: mesh_t
-  use ramses_commons, only: ramses_t
-  use cache, only: open_cache
-  use cache_commons, only: msg_twin_realdp
-  use boundaries, only: init_bound_mg
-  implicit none
-  type(ramses_t)::s
-  type(mesh_t),target::m
-  integer,intent(in)::ilevel
-  type(msg_twin_realdp)::msg
-
-  if(all(s%r%periodic(1:ndim)))then
-     call open_cache(s%mdl,m, pack_size=storage_size(msg)/32, &
-          pack=pack_fetch_mg, unpack=unpack_fetch_mg, level=ilevel, update_halo=update_halo_mg_phi)
-  else
-     call open_cache(s%mdl,m, pack_size=storage_size(msg)/32, &
-          pack=pack_fetch_mg, unpack=unpack_fetch_mg, bound=init_bound_mg)
-  endif
-end subroutine open_cache_mg_phi
 
 ! Each colour and residual needs the latest potential.
 subroutine update_halo_mg_phi(m,ilevel)
@@ -533,7 +517,8 @@ subroutine gauss_seidel_mg(s,m,ilevel,safe,redstep)
   use ramses_commons, only: ramses_t
   use amr_commons, only: mesh_t
   use nbors_utils
-  use cache, only: close_cache
+  use cache_commons
+  use cache
   use hilbert
   use hash
   implicit none
@@ -554,6 +539,8 @@ subroutine gauss_seidel_mg(s,m,ilevel,safe,redstep)
   real(kind=8) :: phi_c, dis_c, dx2, nb_sum, weight
   integer  :: igrid, ind, inbor, idim, igridn, id, ig, ind0
   real(kind=8) :: dtwondim = (twondim)
+  logical::in_box
+  type(msg_twin_realdp)::dummy_twin_realdp
 
   integer, dimension(1:4) :: ired, iblack
 
@@ -572,7 +559,8 @@ subroutine gauss_seidel_mg(s,m,ilevel,safe,redstep)
   iii(3,1,1:8)=(/5,5,5,5,0,0,0,0/); jjj(3,1,1:8)=(/5,6,7,8,1,2,3,4/)
   iii(3,2,1:8)=(/0,0,0,0,6,6,6,6/); jjj(3,2,1:8)=(/5,6,7,8,1,2,3,4/)
 
-  call open_cache_mg_phi(s,m,ilevel)
+  call open_cache(mdl, m, pack_size=storage_size(dummy_twin_realdp)/32, &
+       pack=pack_fetch_mg, unpack=unpack_fetch_mg, level=ilevel, update_halo=update_halo_mg_phi)
 
   hash_nbor(0)=ilevel
 
@@ -591,16 +579,18 @@ subroutine gauss_seidel_mg(s,m,ilevel,safe,redstep)
         ! Get neighboring grid
         hash_nbor(1:ndim)=m%grid(igrid)%ckey(1:ndim)+shift(1:ndim,inbor)
 
-        ! Periodic boundary conditions
-        do idim=1,ndim
-           if(r%periodic(idim))then
-              if(hash_nbor(idim)< m%box_ckey_min(idim,ilevel))hash_nbor(idim)=m%box_ckey_max(idim,ilevel)-1
-              if(hash_nbor(idim)>=m%box_ckey_max(idim,ilevel))hash_nbor(idim)=m%box_ckey_min(idim,ilevel)
-           endif
-        enddo
+        ! A face neighbour differs from the central oct along one axis only.
+        idim=(inbor+1)/2
+        if(r%periodic(idim))then
+           if(hash_nbor(idim)< m%box_ckey_min(idim,ilevel))hash_nbor(idim)=m%box_ckey_max(idim,ilevel)-1
+           if(hash_nbor(idim)>=m%box_ckey_max(idim,ilevel))hash_nbor(idim)=m%box_ckey_min(idim,ilevel)
+        endif
+        in_box=hash_nbor(idim)>=m%box_ckey_min(idim,ilevel) &
+             & .and.hash_nbor(idim)< m%box_ckey_max(idim,ilevel)
 
         ! Get neighbouring grid using read-only cache
-        call get_grid(s,hash_nbor,igridn,flush_cache=.false.,fetch_cache=.true.)
+        igridn=0
+        if(in_box)call get_grid(s,hash_nbor,igridn,flush_cache=.false.,fetch_cache=.true.)
 
         ! If grid exists, then copy into array
         if(igridn>0)then
@@ -1197,7 +1187,6 @@ end subroutine unpack_fetch_rho
 recursive subroutine r_set_scan_flag(pst,input,input_size)
   use mdl_module
   use cache, only: build_grid_halo
-  use amr_parameters, only: ndim
   use ramses_commons, only: pst_t
   use mdl_parameters
   use hash
@@ -1206,7 +1195,7 @@ recursive subroutine r_set_scan_flag(pst,input,input_size)
   integer,VALUE::input_size
   type(scan_level_t)::input
 
-  integer::rID,capacity
+  integer::rID
 
   if(pst%nLower>0)then
      rID = mdl_send_request(pst%s%mdl,MDL_SET_SCAN_FLAG,pst%iUpper+1,input_size,0,input)
@@ -1218,10 +1207,8 @@ recursive subroutine r_set_scan_flag(pst,input,input_size)
 #else
      if(input%ifine==input%ilevel)then
         associate(s=>pst%s,mg=>pst%s%m_mg)
-        if(s%m%halo%ready.and.s%m%halo%exhausted_at==0.and. &
-             input%ilevel>input%levelmin_mg.and.all(s%r%periodic(1:ndim)))then
-           capacity=min(s%r%nhalomax-maxval(s%m%halo%level%known),size(mg%grid)-mg%ngridmax-mg%ncachemax)
-           call build_grid_halo(s%mdl,mg,capacity,s%r%periodic,input%levelmin_mg,input%ilevel-1,s%r%debug)
+        if(allocated(mg%halo_dict%data).and.input%ilevel>input%levelmin_mg)then
+           call build_grid_halo(s%mdl,mg,s%r%nhalomax_mg,s%r%periodic,input%levelmin_mg,input%ilevel-1,s%r%debug)
         endif
         end associate
         call set_scan_flag(pst%s,pst%s%m,input%ifine)
@@ -1242,7 +1229,6 @@ subroutine set_scan_flag(s,m,ilevel)
   use cache
   use hilbert
   use hash
-  use boundaries, only: init_bound_mg
   implicit none
   type(ramses_t)::s
   type(mesh_t),target::m
@@ -1255,6 +1241,7 @@ subroutine set_scan_flag(s,m,ilevel)
   integer,dimension(1:3,1:6),save::shift=reshape(&
        & (/-1,0,0,1,0,0,0,-1,0,0,1,0,0,0,-1,0,0,1/),(/3,6/))
   real(kind=8)::dis_c
+  logical::in_box
   type(msg_small_realdp)::dummy_small_realdp
 
   associate(r=>s%r,g=>s%g,mdl=>s%mdl)
@@ -1266,13 +1253,8 @@ subroutine set_scan_flag(s,m,ilevel)
   iii(3,1,1:8)=(/5,5,5,5,0,0,0,0/); jjj(3,1,1:8)=(/5,6,7,8,1,2,3,4/)
   iii(3,2,1:8)=(/0,0,0,0,6,6,6,6/); jjj(3,2,1:8)=(/5,6,7,8,1,2,3,4/)
 
-  if(all(r%periodic(1:ndim)))then
-     call open_cache(mdl, m, pack_size=storage_size(dummy_small_realdp)/32, &
-          pack=pack_fetch_scan, unpack=unpack_fetch_scan, level=ilevel, update_halo=update_halo_mg_mask)
-  else
-     call open_cache(mdl, m, pack_size=storage_size(dummy_small_realdp)/32, &
-          pack=pack_fetch_scan, unpack=unpack_fetch_scan, bound=init_bound_mg)
-  endif
+  call open_cache(mdl, m, pack_size=storage_size(dummy_small_realdp)/32, &
+       pack=pack_fetch_scan, unpack=unpack_fetch_scan, level=ilevel, update_halo=update_halo_mg_mask)
 
   hash_nbor(0)=ilevel
 
@@ -1290,16 +1272,18 @@ subroutine set_scan_flag(s,m,ilevel)
         ! Get neighboring grid
         hash_nbor(1:ndim)=m%grid(igrid)%ckey(1:ndim)+shift(1:ndim,inbor)
 
-        ! Periodic boundary conditions
-        do idim=1,ndim
-           if(r%periodic(idim))then
-              if(hash_nbor(idim)< m%box_ckey_min(idim,ilevel))hash_nbor(idim)=m%box_ckey_max(idim,ilevel)-1
-              if(hash_nbor(idim)>=m%box_ckey_max(idim,ilevel))hash_nbor(idim)=m%box_ckey_min(idim,ilevel)
-           endif
-        enddo
+        ! A face neighbour differs from the central oct along one axis only.
+        idim=(inbor+1)/2
+        if(r%periodic(idim))then
+           if(hash_nbor(idim)< m%box_ckey_min(idim,ilevel))hash_nbor(idim)=m%box_ckey_max(idim,ilevel)-1
+           if(hash_nbor(idim)>=m%box_ckey_max(idim,ilevel))hash_nbor(idim)=m%box_ckey_min(idim,ilevel)
+        endif
+        in_box=hash_nbor(idim)>=m%box_ckey_min(idim,ilevel) &
+             & .and.hash_nbor(idim)< m%box_ckey_max(idim,ilevel)
 
         ! Get neighbouring grid using read-only cache
-        call get_grid(s,hash_nbor,igridn,flush_cache=.false.,fetch_cache=.true.)
+        igridn=0
+        if(in_box)call get_grid(s,hash_nbor,igridn,flush_cache=.false.,fetch_cache=.true.)
 
         ! If grid exists, then copy into array
         if(igridn>0)then

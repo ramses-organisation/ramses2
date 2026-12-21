@@ -40,7 +40,6 @@ subroutine clear_grid_halo(m,first)
      ! Assignment also deallocates the peer, recv, send and index arrays.
      h%level(l)=halo_level_t()
   end do
-  if(h%exhausted_at>=first)h%exhausted_at=0
   if(first==1)h%ready=.false.
   end associate
 end subroutine clear_grid_halo
@@ -151,7 +150,7 @@ subroutine build_halo_level(mdl,m,l,periodic,ncpu,cap,nr,keys_out,work)
   integer::work(:)
   integer::nreq(ncpu),nin(ncpu),qoff(0:ncpu),ioff(0:ncpu),next(ncpu)
   integer::i,j,k,d,r,nout,nkeys,np,info,base
-  logical::truncated,global(2)
+  logical::truncated
 
   associate(a=>m%halo%level(l))
   base=m%ngridmax+m%ncachemax
@@ -222,10 +221,8 @@ subroutine build_halo_level(mdl,m,l,periodic,ncpu,cap,nr,keys_out,work)
   deallocate(keys_in)
   np=count(nreq+nin>0)
   allocate(a%peer(np),a%recv(0:np),a%send(0:np),a%index(count(idx(1:nkeys)>0)))
-  ! An exact fit completes this level but leaves no room for another mesh.
-  call MPI_ALLREDUCE([.not.truncated,nr+nout==cap],global,2,MPI_LOGICAL,MPI_LAND,MPI_COMM_WORLD,info)
-  a%complete=global(1)
-  if(global(2).and.m%halo%exhausted_at==0)m%halo%exhausted_at=l
+  ! Skip cache synchronisation only for levels fully covered on every rank.
+  call MPI_ALLREDUCE(.not.truncated,a%complete,1,MPI_LOGICAL,MPI_LAND,MPI_COMM_WORLD,info)
 
   ! Compact present keys in peer order. Missing keys need no payload.
   a%first=nr+1
