@@ -40,13 +40,11 @@ subroutine rt_godunov_fine(s,ilevel)
   use ramses_commons, only: ramses_t
   use cache_commons
   use cache
-  use marshal, only: pack_fetch_refine,unpack_fetch_refine
   use rt_flag_module, only: pack_fetch_rt, unpack_fetch_rt
   use boundaries, only: init_bound_refine
   implicit none
   type(ramses_t)::s
   integer::ilevel
-  type(msg_large_realdp)::dummy_large_realdp
   type(msg_rt_realdp)::dummy_rt
   !--------------------------------------------------------------------------
   ! This routine is a wrapper to the second order Godunov solver.
@@ -60,18 +58,10 @@ subroutine rt_godunov_fine(s,ilevel)
 
   associate(r=>s%r,g=>s%g,m=>s%m,mdl=>s%mdl)
 
-  if(all(r%periodic(1:ndim)).and.r%nbound==0)then
-     call open_cache(mdl, m, pack_size=storage_size(dummy_rt)/32, &
-          pack=pack_fetch_rt, unpack=unpack_fetch_rt, &
-          init=init_flush_rt_godunov, flush=pack_flush_rt_godunov, &
-          combine=unpack_flush_rt_godunov)
-  else
-     ! Physical boundary conditions can also read the gas and magnetic fields.
-     call open_cache(mdl, m, pack_size=storage_size(dummy_large_realdp)/32, &
-          pack=pack_fetch_refine, unpack=unpack_fetch_refine, &
-          init=init_flush_rt_godunov, flush=pack_flush_rt_godunov, &
-          combine=unpack_flush_rt_godunov, bound=init_bound_refine)
-  endif
+  call open_cache(mdl, m, pack_size=storage_size(dummy_rt)/32, &
+       pack=pack_fetch_rt, unpack=unpack_fetch_rt, &
+       init=init_flush_rt_godunov, flush=pack_flush_rt_godunov, &
+       combine=unpack_flush_rt_godunov, bound=init_bound_refine)
 
   ! Loop over active grids by blocks of nsubgrid**ndim octs
   do igrid=m%head(ilevel),m%tail(ilevel),nsubgrid**ndim
@@ -892,9 +882,7 @@ subroutine pack_flush_rt_godunov(mesh,igrid,msg_size,msg_array)
      end do
   end do
 
-  ! The cache uses the same buffer length for fetch and flush.
-  msg_array(1:storage_size(msg)/32)=transfer(msg,msg_array)
-  msg_array(storage_size(msg)/32+1:)=0
+  msg_array=transfer(msg,msg_array)
 #endif
 
 end subroutine pack_flush_rt_godunov
