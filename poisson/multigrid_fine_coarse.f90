@@ -273,7 +273,7 @@ subroutine cmp_residual_mg(s,m,ilevel)
   use hash
   implicit none
   type(ramses_t)::s
-  type(mesh_t),target::m
+  type(mesh_t)::m
   integer, intent(in) :: ilevel
 
   ! Computes the residual for MG levels, and stores it into grid(igrid)%f(ind,1)
@@ -523,7 +523,7 @@ subroutine gauss_seidel_mg(s,m,ilevel,safe,redstep)
   use hash
   implicit none
   type(ramses_t)::s
-  type(mesh_t),target::m
+  type(mesh_t)::m
   integer, intent(in) :: ilevel
   logical, intent(in) :: safe
   logical, intent(in) :: redstep
@@ -1231,7 +1231,7 @@ subroutine set_scan_flag(s,m,ilevel)
   use hash
   implicit none
   type(ramses_t)::s
-  type(mesh_t),target::m
+  type(mesh_t)::m
   integer, intent(in) :: ilevel
   !
   integer :: ind, igrid, igridn, inbor, idim, id, ig
