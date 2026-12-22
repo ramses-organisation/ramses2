@@ -75,17 +75,104 @@ subroutine godunov_fine(s,ilevel)
   call open_cache(mdl, m, pack_size=storage_size(dummy_large_realdp)/32, &
        pack=pack_fetch_refine, unpack=unpack_fetch_refine, &
        init=init_flush_godunov, flush=pack_flush_godunov, &
-       combine=unpack_flush_godunov, bound=init_bound_refine)
+       combine=unpack_flush_godunov, bound=init_bound_refine, level=ilevel, hydro_halo=update_halo_hydro)
 
   ! Loop over active grids by blocks of nsubgrid**ndim octs
   do igrid=m%head(ilevel),m%tail(ilevel),nsubgrid**ndim
      call godfine1(s,igrid,ilevel,m%hydro_w%kernel)
   end do
 
-  call close_cache(mdl)
+  call close_cache(mdl,flush_halo_hydro)
 
   end associate
 end subroutine godunov_fine
+
+subroutine update_halo_hydro(m,ilevel)
+  use amr_parameters, only: dp,ndim
+  use amr_commons, only: mesh_t
+  use hydro_parameters, only: nvar
+  use cache, only: exchange_halo,reserve_halo_buffer,hydro_halo_fields
+  implicit none
+  type(mesh_t)::m
+  integer::ilevel
+#ifdef HYDRO
+  associate(h=>m%halo)
+  if(h%gravity)call fetch(h%level(ilevel),.false.)
+  call fetch(h%hydro(ilevel),.false.)
+  if(ilevel>h%hydro_min)call fetch(h%hydro(-ilevel),.true.)
+  end associate
+
+contains
+  subroutine fetch(a,parent)
+    use amr_commons, only: halo_level_t
+    type(halo_level_t)::a
+    logical::parent
+    integer::i,j,k,n,base
+    base=m%ngridmax+m%ncachemax
+    associate(h=>m%halo)
+    n=hydro_halo_fields(parent)
+    call reserve_halo_buffer(h%send_buf,n*size(a%index))
+    call reserve_halo_buffer(h%recv_buf,n*(a%last-a%first+1))
+    do i=1,size(a%index)
+       j=a%index(i)
+       k=(i-1)*n
+       h%send_buf(:,k+1:k+nvar)=m%uold(:,:,j)
+#ifdef GRAV
+       h%send_buf(:,k+nvar+1:k+nvar+ndim)=m%f(:,1:ndim,j)
+#endif
+       if(.not.parent)h%send_buf(:,k+n)=merge(1.0_dp,0.0_dp,m%grid(j)%refined)
+    end do
+    call exchange_halo(a%peer,a%recv,a%send,h%recv_buf,h%send_buf,n,h%request)
+    do i=a%first,a%last
+       j=base+i
+       k=(i-a%first)*n
+       m%uold(:,:,j)=h%recv_buf(:,k+1:k+nvar)
+#ifdef GRAV
+       m%f(:,1:ndim,j)=h%recv_buf(:,k+nvar+1:k+nvar+ndim)
+#endif
+       if(.not.parent)m%grid(j)%refined=h%recv_buf(:,k+n)>0
+    end do
+    if(parent)then
+       do i=1,size(a%peer)
+          j=base+a%first+a%recv(i-1)
+          m%unew(:,:,j:j+a%return_count(i)-1)=0.0_dp
+       end do
+    endif
+    end associate
+  end subroutine fetch
+#endif
+end subroutine update_halo_hydro
+
+subroutine flush_halo_hydro(m,ilevel)
+  use amr_commons, only: mesh_t
+  use hydro_parameters, only: nvar
+  use cache, only: exchange_halo
+  implicit none
+  type(mesh_t)::m
+  integer::ilevel
+#ifdef HYDRO
+  integer::i,j,k,r,base
+  base=m%ngridmax+m%ncachemax
+  associate(h=>m%halo,a=>m%halo%hydro(-ilevel))
+  do r=1,size(a%peer)
+     do i=a%recv(r-1)+1,a%recv(r-1)+a%return_count(r)
+        k=(i-1)*nvar
+        j=base+a%first+i-1
+        h%recv_buf(:,k+1:k+nvar)=m%unew(:,:,j)
+     end do
+  end do
+  call exchange_halo(a%peer,a%send,a%recv,h%send_buf,h%recv_buf,nvar,h%request,a%accept_count,a%return_count)
+  ! Several peers may contribute to the same parent oct in one substep.
+  do r=1,size(a%peer)
+     do i=a%send(r-1)+1,a%send(r-1)+a%accept_count(r)
+        j=a%index(i)
+        k=(i-1)*nvar
+        m%unew(:,:,j)=m%unew(:,:,j)+h%send_buf(:,k+1:k+nvar)
+     end do
+  end do
+  end associate
+#endif
+end subroutine flush_halo_hydro
 !###########################################################
 !###########################################################
 !###########################################################
