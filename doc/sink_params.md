@@ -11,6 +11,8 @@ The three namelist blocks `&SINK_PARAMS`, `&SINK_ACCRETION_PARAMS` and `&SINK_FE
 | `sink_form`                | `logical`    | `.false.`     | Activate sink particle formation.                                                                  |
 | `nstep_per_sink`           | `integer`    | 1             | Call sink formation every `nstep_per_sink` coarse steps.                                          |
 | `sink_merge`               | `logical`    | `.false.`     | Activate sink-sink merging.                                                                        |
+| `sink_merge_type`          | `integer`    | 1             | Sink merging criterion (1: within the merging radius and bound, 2: within the radius only).        |
+| `sink_merge_radius`        | `real`       | 1.0           | Sink merging radius in cells of the merger level, at most 2.                                       |
 | `sink_dump`                | `logical`    | `.false.`     | Dump sink particle data on the fly (in `dump/`).                                                   |
 | `sink_delta_tout`          | `real`       | 0             | Time interval (in Myr) between successive high-frequency sink dumps in `sinklog/`.                         |
 | `sink_recenter_on_peak`    | `logical`    | `.true.`      | Reset the position of newly formed sinks to the centre of mass of their host peak.                 |

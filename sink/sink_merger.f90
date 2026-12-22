@@ -501,12 +501,13 @@ contains
     integer::ilevel, n_total, n_filtered
 
     integer::i, idim
-    real(kind=8)::dx_loc, factG
+    real(kind=8)::dx_loc, factG, r_merge
     real(kind=8)::separation, dvx, dvy, dvz, vel_squared
     real(kind=8)::total_mass, binding_criteria
     real(kind=8),dimension(1:3)::dpos
 
     dx_loc = s%r%boxlen/2**ilevel
+    r_merge = s%r%sink_merge_radius*dx_loc
     factG = 1.0d0
     if(s%r%cosmo) factG = 3.0d0/4.0d0/twopi * s%g%omega_m * s%g%aexp
 
@@ -531,20 +532,20 @@ contains
        end do
        separation = norm2(dpos)
 
-       if (separation < dx_loc) then
+       if (separation < r_merge .and. s%r%sink_merge_type == 1) then
           dvx = vel1(1, i) - vel2(1, i)
           dvy = vel1(2, i) - vel2(2, i)
           dvz = vel1(3, i) - vel2(3, i)
           vel_squared = dvx*dvx + dvy*dvy + dvz*dvz
 
           total_mass = mass1(i) + mass2(i)
-          binding_criteria = (factG * total_mass) / dx_loc * (1.0d0 - (separation/dx_loc)**2)
+          binding_criteria = (factG * total_mass) / r_merge * (1.0d0 - (separation/r_merge)**2)
 
           if (vel_squared >= binding_criteria) then
              all_id1(i) = 0
              all_id2(i) = 0
           endif
-       else
+       else if (separation >= r_merge) then
           all_id1(i) = 0
           all_id2(i) = 0
        endif

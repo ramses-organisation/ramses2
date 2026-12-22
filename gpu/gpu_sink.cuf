@@ -1431,12 +1431,14 @@ contains
   !> pairs beyond ncollision_max are dropped, these sinks still overlap and
   !> are merged at the next call.
   attributes(global) subroutine merge_sinks_kernel(npart, dx_loc, factG, texp, &
-       & periodic_d, bs1, bs2, bs3)
+       & periodic_d, bs1, bs2, bs3, merge_type, r_merge)
     implicit none
     integer(kind=4), intent(in), value :: npart
     real(kind=dp), intent(in), value :: dx_loc, factG, texp
     logical, device :: periodic_d(3)
     real(kind=dp), intent(in), value :: bs1, bs2, bs3
+    integer(kind=4), intent(in), value :: merge_type
+    real(kind=dp), intent(in), value :: r_merge
 
     integer, shared :: s_n
     integer :: i, k, n, ipart, idim, j1, j2, tmp1, tmp2
@@ -1507,14 +1509,14 @@ contains
           endif
        end do
        separation = sqrt(dpos(1)**2 + dpos(2)**2 + dpos(3)**2)
-       if (separation < dx_loc) then
+       if (separation < r_merge .and. merge_type == 1) then
           vel_squared = (sink_vp(j1,1) - sink_vp(j2,1))**2 + (sink_vp(j1,2) - sink_vp(j2,2))**2 &
                & + (sink_vp(j1,3) - sink_vp(j2,3))**2
-          binding_criteria = factG * (sink_mp(j1) + sink_mp(j2)) / dx_loc * (1.0_dp - (separation/dx_loc)**2)
+          binding_criteria = factG * (sink_mp(j1) + sink_mp(j2)) / r_merge * (1.0_dp - (separation/r_merge)**2)
           if (vel_squared >= binding_criteria) then
              pair_id1_d(i) = 0; pair_id2_d(i) = 0
           endif
-       else
+       else if (separation >= r_merge) then
           pair_id1_d(i) = 0; pair_id2_d(i) = 0
        endif
     end do
@@ -1854,7 +1856,8 @@ contains
     call nvtxStartRange("GPU Sink Merge", color=5)!red
     call merge_sinks_kernel<<<1, 256>>>(p%npart, real(dx_loc,kind=dp), real(factG,kind=dp), &
          & real(g%texp,kind=dp), periodic, &
-         & real(r%box_size(1),kind=dp), real(r%box_size(2),kind=dp), real(r%box_size(3),kind=dp))
+         & real(r%box_size(1),kind=dp), real(r%box_size(2),kind=dp), real(r%box_size(3),kind=dp), &
+         & r%sink_merge_type, real(r%sink_merge_radius*dx_loc,kind=dp))
     call GPU_Error_Check(__FILE__, __LINE__)
     call nvtxEndRange()
 

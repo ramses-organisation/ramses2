@@ -481,6 +481,8 @@ module amr_commons
      integer::core_merger_search_order=4 ! Core merger search half-width in dx_min
      real(kind=8)::core_merging_timescale=1000d0 ! Core merger age gate in yr
      logical::sink_merge=.false.
+     integer::sink_merge_type=1 ! 1: proximity and bound, 2: proximity only
+     real(kind=8)::sink_merge_radius=1d0 ! Sink merging radius in cells of the merger level
      logical::sink_refine=.false.
      logical::sink_dump=.false.
      logical::static_sink=.false.
