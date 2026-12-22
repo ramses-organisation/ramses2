@@ -298,6 +298,12 @@ subroutine sink_formation(r,g,m,p,c,msink_loc)
   do i=1,nsink_loc
      p%idp(p%npart-nsink_loc+i)=p%npart_tot+nsink_cum(g%myid-1)+i
   end do
+  if(r%verbose_sink)then
+     do i=p%npart-nsink_loc+1,p%npart
+        write(*,'(" Sink ",I0," formed t=",ES12.5," m=",ES10.3," x=",3ES13.5," v=",3ES11.3," lev=",I0)') &
+             & p%idp(i), g%texp, p%mp(i), p%xp(i,1:ndim), p%vp(i,1:ndim), p%levelp(i)
+     end do
+  endif
   p%npart_tot=p%npart_tot+nsink_cum(g%ncpu)
 
   if(g%myid==1)write(*,'(" Formed",I11,"  new sinks for a total of ",I0)')int(nsink_cum(g%ncpu),kind=4),int(p%npart_tot,kind=4)
