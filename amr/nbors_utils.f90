@@ -337,7 +337,7 @@ subroutine get_grid(s,hash_key,child,flush_cache,fetch_cache,lock,use_ghost)
   logical::flush_cache,fetch_cache
   logical,optional::lock
   logical,optional::use_ghost
-  logical::in_halo
+  logical::in_halo,parent_halo
   !
   ! This routine acquires the grid
   ! corresponding to the input hash key.
@@ -365,12 +365,20 @@ subroutine get_grid(s,hash_key,child,flush_cache,fetch_cache,lock,use_ghost)
      write(*,*)'get_grid: halo writes require a reverse exchange'
      call mdl_abort(mdl)
   endif
-  if(mdl%halo_only)then
-     ! Only same-level reads are possible without a demand cache.
-     if(.not.in_halo)call mdl_abort(mdl)
+  if(mdl%halo_only.and.in_halo)then
      child=hash_getp(m%grid_dict,hash_key)
      if(child>0)return
      child=max(0,hash_getp(m%halo_dict,hash_key))
+     return
+  endif
+  parent_halo=mdl%halo_parent.and.hash_key(0)==mdl%halo_level-1
+  if(mdl%halo_only)then
+     if(.not.parent_halo)call mdl_abort(mdl)
+     child=hash_getp(m%grid_dict,hash_key)
+     if(child>0)return
+     hash_child=hash_key
+     hash_child(0)=-mdl%halo_level
+     child=hash_getp(m%halo_dict,hash_child)
      return
   endif
 #ifndef WITHOUTMPI
@@ -385,6 +393,12 @@ subroutine get_grid(s,hash_key,child,flush_cache,fetch_cache,lock,use_ghost)
   ! Access hash table
   child=hash_getp(m%grid_dict,hash_key)
   if(child==0.and.in_halo)child=hash_getp(m%halo_dict,hash_key)
+
+  if(child==0.and.parent_halo)then
+     hash_child=hash_key
+     hash_child(0)=-mdl%halo_level
+     child=hash_getp(m%halo_dict,hash_child)
+  endif
 
   if(present(lock))then
      if(lock)call lock_cache(m,child)
@@ -522,6 +536,15 @@ subroutine get_grid(s,hash_key,child,flush_cache,fetch_cache,lock,use_ghost)
               hash_child(1:ndim)=mdl%recv_fetch_array(iskip+1:iskip+ndim)
               iskip=iskip+ndim+1
 
+              ! A prefetched tile must not create a second writable copy.
+              if(parent_halo)then
+                 hash_ref=hash_child
+                 hash_ref(0)=-mdl%halo_level
+                 if(hash_getp(m%halo_dict,hash_ref)>0)then
+                    iskip=iskip+mdl%size_msg_array
+                    cycle
+                 endif
+              endif
               ! If grid does not already exist, create it in local memory
               if(hash_getp(m%grid_dict,hash_child)<=0)then
 

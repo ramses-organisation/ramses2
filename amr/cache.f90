@@ -1,6 +1,6 @@
 module cache
-  use amr_parameters, only: ndim, twotondim, nhilbert
-  use amr_commons, only: mesh_t
+  use amr_parameters, only: ndim, twotondim, nhilbert, nsubgrid
+  use amr_commons, only: mesh_t, halo_level_t
   use clfind_commons, only: clump_t
   use cache_commons
   use hash
@@ -20,34 +20,45 @@ module cache
 contains
 ! Release only the occupied slots. Keep the hash storage and exchange buffers.
 subroutine clear_grid_halo(m,first)
-  use amr_commons, only: halo_level_t
   use amr_parameters, only: MAXLEVEL
   implicit none
   type(mesh_t)::m
   integer,intent(in)::first
-  integer::l,i,base
-  integer(kind=8)::key(0:ndim)
-
+  integer::l
   associate(h=>m%halo)
-  base=m%ngridmax+m%ncachemax
   do l=first,MAXLEVEL
-     if(h%level(l)%first==0)cycle
-     key(0)=l
-     do i=h%level(l)%first,h%level(l)%known
-        key(1:ndim)=m%grid(base+i)%ckey
-        call hash_free(m%halo_dict,key)
-     end do
-     ! Assignment also deallocates the peer, recv, send and index arrays.
-     h%level(l)=halo_level_t()
+     call release(h%level(l),l)
   end do
+  if(allocated(h%hydro))then
+     ! In a mixed run the start of the Hydro workspace can move.
+     do l=merge(h%hydro_min,first,h%gravity),ubound(h%hydro,1)
+        call release(h%hydro(l),l)
+        call release(h%hydro(-l),-l)
+     end do
+  endif
   if(first==1)then
      h%ready=.false.
      h%known_max=0
   endif
   end associate
+
+contains
+  subroutine release(a,tag)
+    type(halo_level_t)::a
+    integer::tag,i
+    integer(kind=8)::key(0:ndim)
+    if(a%first==0)return
+    key(0)=tag
+    do i=a%first,a%known
+       key(1:ndim)=m%grid(m%ngridmax+m%ncachemax+i)%ckey
+       call hash_free(m%halo_dict,key)
+    end do
+    a=halo_level_t() ! Also deallocates the list arrays.
+  end subroutine release
 end subroutine clear_grid_halo
 
-! Build after redistribution. Lower levels retain their offsets and lists.
+! Gravity gets the original face lists first. The remaining slots hold
+! Hydro neighbours and parents, so their offsets can change after remapping.
 subroutine build_grid_halo(mdl,m,capacity,periodic,first,last,debug)
   implicit none
   type(mdl_t)::mdl
@@ -56,7 +67,8 @@ subroutine build_grid_halo(mdl,m,capacity,periodic,first,last,debug)
   logical::periodic(3)
   logical,intent(in)::debug
 #ifndef WITHOUTMPI
-  integer::l,ncpu,nr,ns,base,nwork,info
+  integer::l,ncpu,nr,ns,base,nwork,info,start
+  integer(kind=8)::nmax
   integer(kind=8),allocatable::keys_out(:,:)
   integer,allocatable::work(:)
 
@@ -64,32 +76,61 @@ subroutine build_grid_halo(mdl,m,capacity,periodic,first,last,debug)
   if(mdl%cache_opened.or.mdl%cache_opened_clump)call mdl_abort(mdl)
   ncpu=mdl_threads(mdl)
   base=m%ngridmax+m%ncachemax
+  ! No active or previously allocated level above the refinement.
+  if(last<first.and.h%ready.and.allocated(h%hydro))then
+     if(first>ubound(h%hydro,1))return
+     if(h%hydro(first)%first==0)return
+  endif
   if(h%ready)call clear_grid_halo(m,first)
   nr=0
-  if(first>1)nr=h%level(first-1)%known
-  if(last<first)then
+  start=first
+  if(allocated(h%hydro).and.h%gravity)start=h%hydro_min
+  if(first>1)then
+     if(h%gravity)then
+        nr=h%level(first-1)%known
+     else
+        nr=max(h%hydro(first-1)%known,h%hydro(1-first)%known)
+     endif
+  endif
+  if(last<start)then
      call MPI_ALLREDUCE(nr,h%known_max,1,MPI_INTEGER,MPI_MAX,MPI_COMM_WORLD,info)
      if(debug.and.h%ready)call check_grid_halo(mdl,m,base)
      return
   endif
   if(.not.allocated(h%request))allocate(h%request(2*ncpu))
-  ! No rank can request more than one neighbour per face of its local octs.
-  nwork=max(1,int(min(int(capacity-nr,8),2_8*ndim*maxval(m%tail(first:last)-m%head(first:last)+1))))
+  nmax=maxval(m%tail(start:last)-m%head(start:last)+1)
+  if(allocated(h%hydro))then
+     nmax=((nmax+nsubgrid**ndim-1)/nsubgrid**ndim)*((nsubgrid+2)**ndim-nsubgrid**ndim)*(ndim+1)
+  else
+     nmax=nmax*2*ndim
+  endif
+  nwork=max(1,int(min(int(capacity-nr,8),nmax)))
   allocate(keys_out(ndim,nwork),work(nwork))
-  do l=first,last
-     call build_halo_level(mdl,m,l,periodic,ncpu,capacity,nr,keys_out,work)
-  end do
+  ! Keep the original face lists and their capacity across all gravity levels.
+  if(h%gravity)then
+     do l=first,last
+        call build_halo_level(mdl,m,h%level(l),l,periodic,ncpu,capacity,nr,keys_out,work,.false.)
+     end do
+  endif
+  if(allocated(h%hydro))then
+     do l=start,last
+        call build_halo_level(mdl,m,h%hydro(l),l,periodic,ncpu,capacity,nr,keys_out,work,.true.)
+        if(l>h%hydro_min)call build_halo_level(mdl,m,h%hydro(-l),-l,periodic,ncpu,capacity,nr,keys_out,work,.true.)
+     end do
+  endif
   deallocate(keys_out,work)
   ! Most keys held by any rank, for the memory report.
-  call MPI_ALLREDUCE(h%level(last)%known,h%known_max,1,MPI_INTEGER,MPI_MAX,MPI_COMM_WORLD,info)
+  call MPI_ALLREDUCE(nr,h%known_max,1,MPI_INTEGER,MPI_MAX,MPI_COMM_WORLD,info)
 
   ! Only one level exchanges values at a time. Keep its workspace between solves.
   nr=0
   ns=0
-  do l=first,last
-     nr=max(nr,h%level(l)%last-h%level(l)%first+1)
-     ns=max(ns,size(h%level(l)%index))
-  end do
+  if(h%gravity)then
+     do l=first,last
+        nr=max(nr,h%level(l)%last-h%level(l)%first+1)
+        ns=max(ns,size(h%level(l)%index))
+     end do
+  endif
   call reserve_halo_buffer(h%recv_buf,nr)
   call reserve_halo_buffer(h%send_buf,ns)
   if(debug)call check_grid_halo(mdl,m,base)
@@ -104,32 +145,45 @@ subroutine check_grid_halo(mdl,m,base)
   type(mdl_t)::mdl
   type(mesh_t),intent(in)::m
   integer,intent(in)::base
-  integer::l,i,n,slot
-  integer(kind=8)::key(0:ndim)
+  integer::l,n
 
   n=0
-  do l=1,size(m%halo%level)
-     associate(a=>m%halo%level(l))
-     if(a%first==0)cycle
-     key(0)=l
-     do i=a%first,a%known
-        key(1:ndim)=m%grid(base+i)%ckey
-        slot=hash_getp(m%halo_dict,key)
-        if(m%grid(base+i)%lev/=l.or.slot/=merge(base+i,-1,i<=a%last))then
-           write(*,*)'check_grid_halo: inconsistent halo slot',key,slot,base+i
-           call mdl_abort(mdl)
-        endif
-     end do
-     n=n+a%known-a%first+1
-     end associate
+  associate(h=>m%halo)
+  do l=1,size(h%level)
+     call check(h%level(l),l)
   end do
+  if(allocated(h%hydro))then
+     do l=lbound(h%hydro,1),ubound(h%hydro,1)
+        call check(h%hydro(l),l)
+     end do
+  endif
+  end associate
   associate(d=>m%halo_dict)
   if(d%total_size-d%nfree-d%nfree_chain/=n)then
      write(*,*)'check_grid_halo: inconsistent key count'
      call mdl_abort(mdl)
   endif
   end associate
+
+contains
+  subroutine check(a,tag)
+    type(halo_level_t),intent(in)::a
+    integer::tag,i,slot
+    integer(kind=8)::key(0:ndim)
+    if(a%first==0)return
+    key(0)=tag
+    do i=a%first,a%known
+       key(1:ndim)=m%grid(base+i)%ckey
+       slot=hash_getp(m%halo_dict,key)
+       if(m%grid(base+i)%lev/=merge(tag,-tag-1,tag>0).or.slot/=merge(base+i,-1,i<=a%last))then
+          write(*,*)'check_grid_halo: inconsistent halo slot',key,slot,base+i
+          call mdl_abort(mdl)
+       endif
+    end do
+    n=n+a%known-a%first+1
+  end subroutine check
 end subroutine check_grid_halo
+#endif
 
 subroutine reserve_halo_buffer(buf,n)
   use amr_parameters, only: dp
@@ -144,53 +198,64 @@ subroutine reserve_halo_buffer(buf,n)
   allocate(buf(twotondim,n))
 end subroutine reserve_halo_buffer
 
-subroutine build_halo_level(mdl,m,l,periodic,ncpu,cap,nr,keys_out,work)
+integer function hydro_halo_fields(parent) result(n)
+  implicit none
+  logical,intent(in)::parent
+  n=nvar
+#ifdef GRAV
+  n=n+ndim
+#endif
+  if(.not.parent)n=n+1 ! Refinement flags
+end function hydro_halo_fields
+
+#ifndef WITHOUTMPI
+subroutine build_halo_level(mdl,m,a,list,periodic,ncpu,cap,nr,keys_out,work,hydro)
   implicit none
   type(mdl_t)::mdl
   type(mesh_t)::m
-  integer::l,ncpu,cap,nr,ns
+  type(halo_level_t)::a
+  logical::hydro
+  integer::list,l,ncpu,cap,nr,ns
   logical::periodic(3)
   integer(kind=8)::keys_out(:,:),key(0:ndim),hk(nhilbert)
   integer(kind=8),allocatable::keys_in(:,:)
   integer,allocatable::idx(:)
   integer::work(:)
+  integer,allocatable::outgoing(:,:),incoming(:,:)
   integer::nreq(ncpu),nin(ncpu),qoff(0:ncpu),ioff(0:ncpu),next(ncpu)
-  integer::i,j,k,d,r,nout,nkeys,np,info,base
+  integer::i,j,k,d,r,nout,nkeys,np,info,base,nfield,max_peer
   logical::truncated
 
-  associate(a=>m%halo%level(l))
+  ! List -l belongs to the fine sweep on l, but routes keys using domain(l-1).
+  l=merge(list,-list-1,list>0)
   base=m%ngridmax+m%ncachemax
   nout=0
   nreq=0
   truncated=.false.
-  key(0)=l
-  grids: do i=m%head(l),m%tail(l)
-     do j=1,2*ndim
-        d=(j+1)/2
-        key(1:ndim)=m%grid(i)%ckey
-        key(d)=key(d)+merge(-1,1,mod(j,2)==1)
-        if(key(d)<m%box_ckey_min(d,l).or.key(d)>=m%box_ckey_max(d,l))then
-           if(.not.periodic(d))cycle
-           key(d)=merge(m%box_ckey_max(d,l)-1,m%box_ckey_min(d,l),mod(j,2)==1)
-        endif
-        if(hash_getp(m%grid_dict,key)/=0)cycle
-        hk=hilbert_key(key(1:ndim),l-1)
-        if(m%domain(l)%in_rank(hk))cycle
-        if(hash_getp(m%halo_dict,key)/=0)cycle
-        ! Leave excess keys to get_grid, but still service other ranks below.
-        if(nr+nout>=cap)then
-           truncated=.true.
-           exit grids
-        endif
-        r=m%domain(l)%get_rank(hk)
-        nout=nout+1
-        work(nout)=r
-        m%grid(base+nr+nout)%lev=l
-        m%grid(base+nr+nout)%ckey=key(1:ndim)
-        nreq(r)=nreq(r)+1
-        call hash_setp(m%halo_dict,key,halo_pending)
-     end do
-  end do grids
+  if(list<0)then
+     ! Put writable face parents first. The rest are only used for interpolation.
+     allocate(outgoing(2,ncpu),incoming(2,ncpu))
+     call hydro_keys(.true.)
+     outgoing(2,:)=nreq
+     if(.not.truncated)call hydro_keys(.false.)
+  else if(hydro)then
+     call hydro_keys(.false.)
+  else
+     grids: do i=m%head(l),m%tail(l)
+        do j=1,2*ndim
+           d=(j+1)/2
+           key(1:ndim)=m%grid(i)%ckey
+           key(d)=key(d)+merge(-1,1,mod(j,2)==1)
+           if(key(d)<m%box_ckey_min(d,l).or.key(d)>=m%box_ckey_max(d,l))then
+              if(.not.periodic(d))cycle
+              key(d)=merge(m%box_ckey_max(d,l)-1,m%box_ckey_min(d,l),mod(j,2)==1)
+           endif
+           call add_key(key(1:ndim))
+           if(truncated)exit grids
+        end do
+     end do grids
+  endif
+  key(0)=list
   ! Group Cartesian keys by owner in the same order as gpu_halo_build.
   qoff(0)=0
   do r=1,ncpu
@@ -206,7 +271,13 @@ subroutine build_halo_level(mdl,m,l,periodic,ncpu,cap,nr,keys_out,work)
   end do
 
   ! All ranks must agree before transferring keys, including empty ranks.
-  call MPI_ALLTOALL(nreq,1,MPI_INTEGER,nin,1,MPI_INTEGER,MPI_COMM_WORLD,info)
+  if(list<0)then
+     outgoing(1,:)=nreq
+     call MPI_ALLTOALL(outgoing,2,MPI_INTEGER,incoming,2,MPI_INTEGER,MPI_COMM_WORLD,info)
+     nin=incoming(1,:)
+  else
+     call MPI_ALLTOALL(nreq,1,MPI_INTEGER,nin,1,MPI_INTEGER,MPI_COMM_WORLD,info)
+  endif
   ! Multiple ranks may need the same oct. Size exports from the requests,
   ! independently of the fixed number of keys stored on the receiving side.
   if(sum(int(nin,8))>huge(1)/max(ndim,twotondim))call mdl_abort(mdl)
@@ -218,19 +289,28 @@ subroutine build_halo_level(mdl,m,l,periodic,ncpu,cap,nr,keys_out,work)
   end do
   call MPI_ALLTOALLV(keys_out,ndim*nreq,ndim*qoff(0:ncpu-1),MPI_INTEGER8, &
        keys_in,ndim*nin,ndim*ioff(0:ncpu-1),MPI_INTEGER8,MPI_COMM_WORLD,info)
+  key(0)=l
   do i=1,nkeys
      key(1:ndim)=keys_in(:,i)
      idx(i)=hash_getp(m%grid_dict,key)
   end do
-  ! After grouping, the owner array is free to receive the replies.
-  call MPI_ALLTOALLV(idx,nin,ioff,MPI_INTEGER,work,nreq,qoff,MPI_INTEGER,MPI_COMM_WORLD,info)
+  ! Parents must exist. Compacting a missing parent would shift the face prefix.
+  if(list<0)then
+     if(any(idx(1:nkeys)<=0))call mdl_abort(mdl)
+     ! Only the owner uses the indices. Every parent is present.
+     work(1:nout)=1
+  else
+     call MPI_ALLTOALLV(idx,nin,ioff,MPI_INTEGER,work,nreq,qoff,MPI_INTEGER,MPI_COMM_WORLD,info)
+  endif
   deallocate(keys_in)
   np=count(nreq+nin>0)
   allocate(a%peer(np),a%recv(0:np),a%send(0:np),a%index(count(idx(1:nkeys)>0)))
+  if(list<0)allocate(a%return_count(np),a%accept_count(np))
   ! Skip cache synchronisation only for levels fully covered on every rank.
   call MPI_ALLREDUCE(.not.truncated,a%complete,1,MPI_LOGICAL,MPI_LAND,MPI_COMM_WORLD,info)
 
   ! Compact present keys in peer order. Missing keys need no payload.
+  key(0)=list
   a%first=nr+1
   a%known=nr+nout
   k=a%known
@@ -238,10 +318,15 @@ subroutine build_halo_level(mdl,m,l,periodic,ncpu,cap,nr,keys_out,work)
   a%send(0)=0
   ns=0
   np=0
+  max_peer=0
   do r=1,ncpu
      if(nreq(r)+nin(r)==0)cycle
      np=np+1
      a%peer(np)=r
+     if(list<0)then
+        a%return_count(np)=outgoing(2,r)
+        a%accept_count(np)=incoming(2,r)
+     endif
      do i=qoff(r-1)+1,qoff(r)
         key(1:ndim)=keys_out(:,i)
         if(work(i)>0)then
@@ -264,10 +349,85 @@ subroutine build_halo_level(mdl,m,l,periodic,ncpu,cap,nr,keys_out,work)
      end do
      a%recv(np)=nr-a%first+1
      a%send(np)=ns
+     max_peer=max(max_peer,a%recv(np)-a%recv(np-1),a%send(np)-a%send(np-1))
   end do
   a%last=nr
   nr=a%known
-  end associate
+
+  ! Buffer offsets count columns, MPI counts elements per peer.
+  if(allocated(m%halo%hydro))then
+     nfield=hydro_halo_fields(list<0)
+     if(max(ns,a%last-a%first+1)>huge(1)/nfield.or.max_peer>huge(1)/nfield/twotondim)then
+        write(*,*)'build_halo_level: Hydro halo too large for list',list
+        call mdl_abort(mdl)
+     endif
+  endif
+
+contains
+  subroutine add_key(x)
+    integer(kind=8),intent(in)::x(ndim)
+    integer(kind=8)::q(0:ndim)
+    q(0)=l
+    q(1:ndim)=x
+    if(hash_getp(m%grid_dict,q)/=0)return
+    q(0)=list
+    if(hash_getp(m%halo_dict,q)/=0)return
+    hk=hilbert_key(x,l-1)
+    if(m%domain(l)%in_rank(hk))return
+    if(nr+nout>=cap)then
+       truncated=.true.
+       return
+    endif
+    r=m%domain(l)%get_rank(hk)
+    nout=nout+1
+    work(nout)=r
+    m%grid(base+nr+nout)%lev=l
+    m%grid(base+nr+nout)%ckey=x
+    nreq(r)=nreq(r)+1
+    call hash_setp(m%halo_dict,q,halo_pending)
+  end subroutine add_key
+
+  subroutine hydro_keys(faces)
+    logical,intent(in)::faces
+    integer::lev,ib,jb,axis,side,outer
+    integer(kind=8)::corner(ndim),q(0:ndim),x(ndim),lo(ndim),width(ndim)
+    integer::offset(ndim)
+    lev=abs(list)
+    lo=m%box_ckey_min(1:ndim,lev)
+    width=m%box_ckey_max(1:ndim,lev)-lo
+    q(0)=lev
+    ! Match the one-oct shell gathered by godfine1, including corners.
+    do ib=m%head(lev),m%tail(lev),nsubgrid**ndim
+       corner=(m%grid(ib)%ckey/nsubgrid)*nsubgrid
+       do jb=0,(nsubgrid+2)**ndim-1
+          do axis=1,ndim
+             offset(axis)=mod(jb/(nsubgrid+2)**(axis-1),nsubgrid+2)-1
+          end do
+          outer=count(offset<0.or.offset>=nsubgrid)
+          if(outer==0.or.(faces.and.outer/=1))cycle
+          if(list>0.and.m%halo%gravity.and.outer==1)cycle
+          q(1:ndim)=lo+modulo(corner+offset-lo,width)
+          if(list>0)then
+             call add_key(q(1:ndim))
+          else
+             ! Only missing children need the parent interpolation stencil.
+             if(hash_getp(m%grid_dict,q)>0)cycle
+             if(hash_getp(m%halo_dict,q)>0)cycle
+             if(faces.or.outer>1)call add_key(q(1:ndim)/2)
+             ! Of the two neighbours along each axis, one shares q's parent.
+             if(.not.faces)then
+                do axis=1,ndim
+                   x=q(1:ndim)
+                   side=merge(-1,1,mod(x(axis),2_8)==0)
+                   x(axis)=lo(axis)+modulo(x(axis)+side-lo(axis),width(axis))
+                   call add_key(x/2)
+                end do
+             endif
+          endif
+          if(truncated)return
+       end do
+    end do
+  end subroutine hydro_keys
 end subroutine build_halo_level
 #endif
 
@@ -280,35 +440,56 @@ subroutine update_grid_halo(h,l,base,field)
   integer::l,base
   real(dp),intent(inout)::field(:,:)
 #ifndef WITHOUTMPI
-  integer,parameter::halo_tag=703,real_type=merge(MPI_REAL,MPI_DOUBLE_PRECISION,dp==kind(1.e0))
-  integer::i,n,nmsg,info,r,off
+  integer::i
 
   associate(a=>h%level(l))
-  nmsg=0
-  do r=1,size(a%peer)
-     off=a%recv(r-1)
-     n=a%recv(r)-off
-     if(n==0)cycle
-     nmsg=nmsg+1
-     call MPI_IRECV(h%recv_buf(1,off+1),n*twotondim,real_type,a%peer(r)-1,halo_tag,MPI_COMM_WORLD,h%request(nmsg),info)
-  end do
-  do r=1,size(a%peer)
-     off=a%send(r-1)
-     n=a%send(r)-off
-     if(n==0)cycle
-     do i=off+1,off+n
-        h%send_buf(:,i)=field(:,a%index(i))
-     end do
-     nmsg=nmsg+1
-     call MPI_ISEND(h%send_buf(1,off+1),n*twotondim,real_type,a%peer(r)-1,halo_tag,MPI_COMM_WORLD,h%request(nmsg),info)
-  end do
-  if(nmsg>0)call MPI_WAITALL(nmsg,h%request,MPI_STATUSES_IGNORE,info)
+  call exchange_halo(a%peer,a%recv,a%send,h%recv_buf,h%send_buf,1,h%request,field=field,index=a%index)
   do i=a%first,a%last
      field(1:twotondim,base+i)=h%recv_buf(1:twotondim,i-a%first+1)
   end do
   end associate
 #endif
 end subroutine update_grid_halo
+
+! Swap offsets and buffers for the return trip.
+subroutine exchange_halo(peer,recv,send,recv_buf,send_buf,nfield,request,nrecv,nsend,field,index)
+  use amr_parameters, only: dp
+  implicit none
+  integer,intent(in)::peer(:),recv(0:),send(0:),nfield
+  integer::request(:)
+  integer,optional::nrecv(:),nsend(:),index(:)
+  real(dp),optional,intent(in)::field(:,:)
+  real(dp)::recv_buf(twotondim,*),send_buf(twotondim,*)
+#ifndef WITHOUTMPI
+  integer,parameter::halo_tag=703,real_type=merge(MPI_REAL,MPI_DOUBLE_PRECISION,dp==kind(1.e0))
+  integer::i,n,nmsg,info,r,off
+
+  nmsg=0
+  do r=1,size(peer)
+     off=recv(r-1)
+     n=recv(r)-off
+     if(present(nrecv))n=nrecv(r)
+     if(n==0)cycle
+     nmsg=nmsg+1
+     call MPI_IRECV(recv_buf(1,off*nfield+1),n*nfield*twotondim,real_type,peer(r)-1,halo_tag,MPI_COMM_WORLD,request(nmsg),info)
+  end do
+  do r=1,size(peer)
+     off=send(r-1)
+     n=send(r)-off
+     if(present(nsend))n=nsend(r)
+     if(n==0)cycle
+     ! Start scalar sends as soon as each peer's values are ready.
+     if(present(field))then
+        do i=off+1,off+n
+           send_buf(:,i)=field(1:twotondim,index(i))
+        end do
+     endif
+     nmsg=nmsg+1
+     call MPI_ISEND(send_buf(1,off*nfield+1),n*nfield*twotondim,real_type,peer(r)-1,halo_tag,MPI_COMM_WORLD,request(nmsg),info)
+  end do
+  if(nmsg>0)call MPI_WAITALL(nmsg,request,MPI_STATUSES_IGNORE,info)
+#endif
+end subroutine exchange_halo
 
 !##############################################################
 !##############################################################
@@ -345,7 +526,26 @@ end subroutine get_tile
 !##############################################################
 !##############################################################
 !##############################################################
-subroutine close_cache(mdl)
+subroutine close_cache(mdl,flush_halo)
+  implicit none
+  type(mdl_t)::mdl
+  procedure(halo_function),optional::flush_halo
+
+  ! With a partial halo, finish servicing demand requests before waiting
+  ! for peers in the reverse exchange. A full halo needs no cache barrier.
+  if(.not.mdl%halo_only)call drain_cache(mdl)
+  if(mdl%halo_parent)then
+     if(.not.present(flush_halo))call mdl_abort(mdl)
+     call flush_halo(mdl%m,mdl%halo_level)
+  endif
+  mdl%halo_parent=.false.
+  mdl%use_halo=.false.
+  mdl%halo_only=.false.
+  mdl%halo_level=0
+  nullify(mdl%m)
+end subroutine close_cache
+
+subroutine drain_cache(mdl)
   implicit none
   type(mdl_t)::mdl
   !
@@ -368,13 +568,6 @@ subroutine close_cache(mdl)
   logical::flush_cancelled,flush_clump_cancelled
 #endif
 
-  mdl%use_halo=.false.
-  mdl%halo_level=0
-  if(mdl%halo_only)then
-     mdl%halo_only=.false.
-     nullify(mdl%m)
-     return
-  endif
   associate(m=>mdl%m,c=>mdl%c)
 
   ! EMPTY AND CLEAN THE GRID CACHE
@@ -612,18 +805,17 @@ subroutine close_cache(mdl)
 #endif
 
   mdl%cache_opened=.false.
-  nullify(mdl%m)
   mdl%cache_opened_clump=.false.
   nullify(mdl%c)
 
   end associate
 
-end subroutine close_cache
+end subroutine drain_cache
 !##############################################################
 !##############################################################
 !##############################################################
 !##############################################################
-subroutine open_cache(mdl, m, pack_size, pack, unpack, init, flush, combine, bound, level, update_halo)
+subroutine open_cache(mdl, m, pack_size, pack, unpack, init, flush, combine, bound, level, update_halo, hydro_halo)
   implicit none
   type(mdl_t)::mdl
   type(mesh_t),target::m
@@ -635,25 +827,36 @@ subroutine open_cache(mdl, m, pack_size, pack, unpack, init, flush, combine, bou
   procedure(cache_function_unpack),optional::combine
   procedure(cache_function_bound),optional::bound
   integer,optional::level
-  procedure(halo_function),optional::update_halo
+  procedure(halo_function),optional::update_halo,hydro_halo
 
 #ifndef WITHOUTMPI
   integer::info,icpu
 #endif
 
   mdl%m => m
-  if(present(update_halo).neqv.present(level))call mdl_abort(mdl)
-  if(present(update_halo).and.m%halo%ready)then
-     ! Finish the halo exchange before posting any demand-cache receives.
-     if(.not.allocated(m%halo%level(level)%peer))then
-        write(*,*)'open_cache: no halo list for level',level
-        call mdl_abort(mdl)
+  if((present(update_halo).or.present(hydro_halo)).neqv.present(level))call mdl_abort(mdl)
+  if(m%halo%ready.and.present(level))then
+     associate(h=>m%halo)
+     if(present(hydro_halo).and.allocated(h%hydro))then
+        if(.not.allocated(h%hydro(level)%peer))call mdl_abort(mdl)
+        call hydro_halo(m,level)
+        mdl%halo_parent=level>h%hydro_min
+        mdl%halo_only=h%hydro(level)%complete
+        if(h%gravity)mdl%halo_only=mdl%halo_only.and.h%level(level)%complete
+        if(mdl%halo_parent)mdl%halo_only=mdl%halo_only.and.h%hydro(-level)%complete
+        mdl%use_halo=.true.
+     else if(present(update_halo))then
+        if(.not.allocated(h%level(level)%peer))then
+           write(*,*)'open_cache: no halo list for level',level
+           call mdl_abort(mdl)
+        endif
+        call update_halo(m,level)
+        mdl%use_halo=.true.
+        mdl%halo_only=h%level(level)%complete
      endif
-     call update_halo(m,level)
-     mdl%use_halo=.true.
-     mdl%halo_level=level
-     mdl%halo_only=m%halo%level(level)%complete
+     if(mdl%use_halo)mdl%halo_level=level
      if(mdl%halo_only)return
+     end associate
   endif
   mdl%size_msg_array = pack_size
 
