@@ -51,6 +51,7 @@ subroutine godunov_fine(s,ilevel)
   type(ramses_t)::s
   integer::ilevel
   type(msg_large_realdp)::dummy_large_realdp
+  type(msg_godunov)::dummy_godunov
   !--------------------------------------------------------------------------
   ! This routine is a wrapper to the second order Godunov solver.
   ! Small grids (2x2x2) are gathered from level ilevel and sent to the
@@ -72,10 +73,27 @@ subroutine godunov_fine(s,ilevel)
 #endif
 #endif
 
-  call open_cache(mdl, m, pack_size=storage_size(dummy_large_realdp)/32, &
-       pack=pack_fetch_refine, unpack=unpack_fetch_refine, &
-       init=init_flush_godunov, flush=pack_flush_godunov, &
-       combine=unpack_flush_godunov, bound=init_bound_refine)
+#if defined(HYDRO) && !defined(MHD) && !defined(TRCFLX)
+  if(m%halo%ready.and.m%halo%order==ndim.and.r%nbound==0.and.all(r%periodic(1:ndim)))then
+     ! Only the base level has no parent interpolation or flux corrections.
+     if(ilevel==r%levelmin)then
+        call open_cache(mdl, m, pack_size=storage_size(dummy_godunov)/32, &
+             pack=pack_fetch_godunov, unpack=unpack_fetch_godunov, level=ilevel, full=.true.)
+     else
+        call open_cache(mdl, m, pack_size=storage_size(dummy_godunov)/32, &
+             pack=pack_fetch_godunov, unpack=unpack_fetch_godunov, &
+             init=init_flush_godunov, flush=pack_flush_godunov, &
+             combine=unpack_flush_godunov, level=ilevel, full=.true.)
+     endif
+  else
+#endif
+     call open_cache(mdl, m, pack_size=storage_size(dummy_large_realdp)/32, &
+          pack=pack_fetch_refine, unpack=unpack_fetch_refine, &
+          init=init_flush_godunov, flush=pack_flush_godunov, &
+          combine=unpack_flush_godunov, bound=init_bound_refine)
+#if defined(HYDRO) && !defined(MHD) && !defined(TRCFLX)
+  endif
+#endif
 
   ! Loop over active grids by blocks of nsubgrid**ndim octs
   do igrid=m%head(ilevel),m%tail(ilevel),nsubgrid**ndim
@@ -1362,6 +1380,49 @@ end subroutine godfine1
 !###########################################################
 !###########################################################
 !###########################################################
+subroutine pack_fetch_godunov(mesh,igrid,msg_size,msg_array)
+  use amr_parameters, only: ndim
+  use amr_commons, only: mesh_t
+  use cache_commons, only: msg_godunov
+  implicit none
+  type(mesh_t)::mesh
+  integer::igrid,msg_size
+  integer,dimension(1:msg_size),optional::msg_array
+  type(msg_godunov)::msg
+
+#ifdef HYDRO
+  msg%int4=merge(1,0,mesh%grid(igrid)%refined)
+  msg%realdp_hydro=mesh%uold(:,:,igrid)
+#ifdef GRAV
+  msg%realdp_force=mesh%f(:,1:ndim,igrid)
+#endif
+  msg_array=transfer(msg,msg_array)
+#endif
+end subroutine pack_fetch_godunov
+
+subroutine unpack_fetch_godunov(mesh,igrid,msg_size,msg_array,hash_key)
+  use amr_parameters, only: ndim
+  use amr_commons, only: mesh_t
+  use cache_commons, only: msg_godunov
+  implicit none
+  type(mesh_t)::mesh
+  integer::igrid,msg_size
+  integer,dimension(1:msg_size),optional::msg_array
+  integer(kind=8),dimension(0:ndim)::hash_key
+  type(msg_godunov)::msg
+
+#ifdef HYDRO
+  msg=transfer(msg_array,msg)
+  mesh%grid(igrid)%lev=hash_key(0)
+  mesh%grid(igrid)%ckey=hash_key(1:ndim)
+  mesh%grid(igrid)%refined=msg%int4==1
+  mesh%uold(:,:,igrid)=msg%realdp_hydro
+#ifdef GRAV
+  mesh%f(:,1:ndim,igrid)=msg%realdp_force
+#endif
+#endif
+end subroutine unpack_fetch_godunov
+
 subroutine init_flush_godunov(mesh,igrid,hash_key)
   use amr_parameters, only: ndim, twotondim
   use hydro_parameters, only: nvar
@@ -1404,7 +1465,7 @@ subroutine pack_flush_godunov(mesh,igrid,msg_size,msg_array)
   use amr_parameters, only: twotondim
   use hydro_parameters, only: nvar
   use amr_commons, only: mesh_t
-  use cache_commons, only: msg_large_realdp
+  use cache_commons, only: msg_large_realdp, msg_godunov
   type(mesh_t)::mesh
   integer::igrid
   integer::msg_size
@@ -1413,7 +1474,17 @@ subroutine pack_flush_godunov(mesh,igrid,msg_size,msg_array)
 #ifdef HYDRO
   integer::ind,ivar
   type(msg_large_realdp)::msg
+  type(msg_godunov)::small
 
+  if(msg_size==storage_size(small)/32)then
+     small%int4=0
+     small%realdp_hydro=mesh%unew(:,:,igrid)
+#ifdef GRAV
+     small%realdp_force=0.0d0
+#endif
+     msg_array=transfer(small,msg_array)
+     return
+  endif
   do ivar=1,nvar
      do ind=1,twotondim
         msg%realdp_hydro(ind,ivar)=mesh%unew(ind,ivar,igrid)
@@ -1445,7 +1516,7 @@ subroutine unpack_flush_godunov(mesh,igrid,msg_size,msg_array,hash_key)
   use amr_parameters, only: ndim, twotondim
   use hydro_parameters, only: nvar
   use amr_commons, only: mesh_t
-  use cache_commons, only: msg_large_realdp
+  use cache_commons, only: msg_large_realdp, msg_godunov
   type(mesh_t)::mesh
   integer::igrid
   integer::msg_size
@@ -1455,9 +1526,15 @@ subroutine unpack_flush_godunov(mesh,igrid,msg_size,msg_array,hash_key)
 #ifdef HYDRO
   integer::ind,ivar
   type(msg_large_realdp)::msg
+  type(msg_godunov)::small
 
   mesh%grid(igrid)%lev=int(hash_key(0),kind=4)
   mesh%grid(igrid)%ckey(1:ndim)=int(hash_key(1:ndim),kind=4)
+  if(msg_size==storage_size(small)/32)then
+     small=transfer(msg_array,small)
+     mesh%unew(:,:,igrid)=mesh%unew(:,:,igrid)+small%realdp_hydro
+     return
+  endif
   msg=transfer(msg_array,msg)
 
   do ivar=1,nvar

@@ -97,6 +97,13 @@ module cache_commons
      real(kind=8),dimension(1:twotondim,1:6)::realdp_mhd
 #endif
   end type msg_upload_hydro_mflux_mhd
+  type msg_godunov
+     integer(kind=4),dimension(1:twotondim)::int4
+     real(kind=8),dimension(1:twotondim,1:nvar)::realdp_hydro
+#ifdef GRAV
+     real(kind=8),dimension(1:twotondim,1:ndim)::realdp_force
+#endif
+  end type msg_godunov
   type msg_large_realdp
      integer(kind=4),dimension(1:twotondim)::int4
 #ifdef HYDRO
