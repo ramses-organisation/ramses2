@@ -311,8 +311,8 @@ kernel void deposit_rho_kernel(
             if (m_refine >= 0.0f) {
                 deposit = monopole * vol_cic[ind] / mass_sph;
                 if (ivar_refine > 0) {
-                    float mask = u_get_r(uold, tgt_oct_idx, ivar_refine, tgt_cell_idx)
-                               / u_get_r(uold, tgt_oct_idx, 1, tgt_cell_idx);
+                    float mask = u_get_r(uold, oct_idx, ivar_refine, cell_idx)
+                               / u_get_r(uold, oct_idx, 1, cell_idx);
                     if (mask > var_cut_refine)
                         rho_atomic_add(nref, tgt_oct_idx, tgt_cell_idx, deposit);
                 } else {

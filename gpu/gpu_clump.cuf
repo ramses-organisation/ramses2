@@ -3249,18 +3249,20 @@ contains
   attributes(global) subroutine count_sink_site_kernel( &
        & npeak, relevance_threshold, mass_threshold, saddle_threshold, &
        & purity_threshold, mp_min, rho_type_sink, &
-       & nstar_threshold, mseed, boxlen, prefix_sum)
+       & nstar_threshold, mseed, boxlen, ivar_refine, var_cut_refine, prefix_sum)
     integer, value :: npeak
     real(kind=8), value :: relevance_threshold, mass_threshold, saddle_threshold
     real(kind=8), value :: purity_threshold, mp_min
     integer, value :: rho_type_sink
     real(kind=8), value :: nstar_threshold, mseed, boxlen
+    integer, value :: ivar_refine
+    real(kind=8), value :: var_cut_refine
     integer(kind=4), device :: prefix_sum(*)
 
     integer :: gid, tid, jpeak
 #ifdef HYDRO
     integer :: ind, igrid, ilevel
-    real(kind=dp) :: dgas, dx_loc, vol_loc
+    real(kind=dp) :: dgas, dx_loc, vol_loc, mask
 #endif
     real(kind=dp) :: purity
     logical :: ok
@@ -3303,6 +3305,11 @@ contains
        if (dgas <= nstar_threshold) ok = .false.
        ! 8. Enough gas mass available check
        if (mseed > 0.75d0 * dgas * vol_loc) ok = .false.
+       ! 9. Zoom region check
+       if (ivar_refine > 0) then
+          mask = uold(ind, ivar_refine, igrid) / dgas
+          if (mask <= var_cut_refine) ok = .false.
+       endif
     endif
 #endif
 
@@ -3451,6 +3458,7 @@ contains
          & sim%c%relevance_threshold, sim%c%mass_threshold, sim%c%saddle_threshold, &
          & sim%c%purity_threshold, sim%g%mp_min, sim%r%rho_type_sink, &
          & sim%r%sink_nstar_frac * sim%r%n_star / scale_nH, mseed, sim%r%boxlen, &
+         & sim%r%ivar_refine, sim%r%var_cut_refine, &
          & prefix_sum)
     call GPU_Error_Check(__FILE__, __LINE__)
     call nvtxEndRange()
@@ -3505,13 +3513,19 @@ contains
   ! =========================================================================
   attributes(global) subroutine count_tree_site_kernel( &
        & npeak, relevance_threshold, mass_threshold, saddle_threshold, &
-       & purity_threshold, mp_min, prefix_sum)
+       & purity_threshold, mp_min, ivar_refine, var_cut_refine, prefix_sum)
     integer, value :: npeak
     real(kind=dp), value :: relevance_threshold, mass_threshold, saddle_threshold
     real(kind=dp), value :: purity_threshold, mp_min
+    integer, value :: ivar_refine
+    real(kind=dp), value :: var_cut_refine
     integer(kind=4), device :: prefix_sum(*)
 
     integer :: gid, tid, jpeak
+#ifdef HYDRO
+    integer :: ind, igrid
+    real(kind=dp) :: mask
+#endif
     real(kind=dp) :: purity
     logical :: ok
 
@@ -3540,6 +3554,15 @@ contains
        purity = npart_d(jpeak) * mp_min / particle_mass_d(jpeak)
        if (purity <= purity_threshold) ok = .false.
     endif
+    ! 6. Zoom region check
+#ifdef HYDRO
+    if (ok .and. ivar_refine > 0) then
+       ind = peak_cell_d(jpeak)
+       igrid = peak_grid_d(jpeak)
+       mask = uold(ind, ivar_refine, igrid) / uold(ind, 1, igrid)
+       if (mask <= var_cut_refine) ok = .false.
+    endif
+#endif
 
     if (ok) then
        prefix_sum(jpeak) = 1
@@ -3617,7 +3640,8 @@ contains
             & sim%c%npeak, &
             & real(sim%c%relevance_threshold, kind=dp), real(sim%c%mass_threshold, kind=dp), &
             & real(sim%c%saddle_threshold, kind=dp), real(sim%c%purity_threshold, kind=dp), &
-            & real(sim%g%mp_min, kind=dp), prefix_sum)
+            & real(sim%g%mp_min, kind=dp), sim%r%ivar_refine, &
+            & real(sim%r%var_cut_refine, kind=dp), prefix_sum)
        call GPU_Error_Check(__FILE__, __LINE__)
        call nvtxEndRange()
 

@@ -1,7 +1,7 @@
 !> GPU thermal feedback CUDA kernels.
 module feedback_device
   use amr_parameters, only: ndim, twotondim, dp, i8b
-  use hydro_parameters, only: nvar
+  use hydro_parameters, only: nvar, nener
 #ifdef DO_CR
   use cr_parameters, only: ncrgrp
 #endif
@@ -75,7 +75,7 @@ contains
        & isp_swap, num_selected, &
        & hash_key_d, hash_val_d, hash_size_d, ckey_max_d, key_off_d, ngridmax, &
        & eta_SNII, yield_SNII, e_SN, metal, imetal, entropy, dual_energy, gamma, &
-       & ientropy, d_skip, dx_loc, vol_loc, ilevel, leading, &
+       & ientropy, smallr, d_skip, dx_loc, vol_loc, ilevel, leading, &
 #ifdef DO_CR
        & cr, iecr, fecr, &
 #endif
@@ -103,6 +103,7 @@ contains
     real(kind=8), intent(in), value :: dual_energy
     real(kind=8), intent(in), value :: gamma
     integer(kind=4), intent(in), value :: ientropy
+    real(kind=dp), intent(in), value :: smallr
     real(kind=8), device :: d_skip(1:3)
     real(kind=8), intent(in), value :: dx_loc, vol_loc
     integer(kind=4), intent(in), value :: ilevel
@@ -115,7 +116,7 @@ contains
     integer :: igrp
 #endif
 
-    integer :: tid, ipart, igrid, icell, idim, info
+    integer :: tid, ipart, igrid, icell, idim, ivar, info
     real(kind=dp) :: mejecta, dloss, ethermal, ekinetic, zloss, dzloss, dold
     real(kind=dp) :: vol_cell, vp_sum, s_new
     real(kind=8) :: xs, inv_dx_loc, inv_2dx_loc, inv_4dx_loc
@@ -206,6 +207,14 @@ contains
     if (metal) then
        info = atomicadd(unew(icell, imetal, igrid), dzloss)
     endif
+
+    ! Update passive scalars so that they don't change
+    dold = max(uold(icell, 1, igrid), smallr)
+    do ivar = 6 + nener, nvar
+       if (metal .and. ivar == imetal) cycle
+       if (entropy .and. ivar == ientropy) cycle
+       info = atomicadd(unew(icell, ivar, igrid), dloss * uold(icell, ivar, igrid) / dold)
+    end do
 
 #ifdef DO_CR
     ! The CR part of the thermal energy goes to the CR groups

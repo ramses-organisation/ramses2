@@ -50,6 +50,7 @@ end subroutine r_thermal_feedback
 !##############################################################################
 subroutine thermal_feedback(s,p,ilevel,texp_old,msn_loc)
   use amr_parameters, only: ndim, twotondim
+  use hydro_parameters, only: nvar, nener
   use ramses_commons, only: ramses_t
   use pm_commons, only: part_t
   use cr_parameters, only: ncrgrp
@@ -76,7 +77,7 @@ subroutine thermal_feedback(s,p,ilevel,texp_old,msn_loc)
   ! Local variables
   integer,dimension(1:ndim)::ckey
   integer(kind=8),dimension(0:ndim)::hash_cell
-  integer::ipart,icell,igrid,idim
+  integer::ipart,icell,igrid,idim,ivar
   real(kind=8)::scale_nH,scale_T2,scale_l,scale_d,scale_t,scale_v
   real(kind=8)::dx_loc,vol_loc,vol_cell
   real(kind=8)::mejecta,dloss,dzloss,zloss,ekinetic,ethermal
@@ -181,6 +182,14 @@ subroutine thermal_feedback(s,p,ilevel,texp_old,msn_loc)
      m%unew(icell,4,igrid)=m%unew(icell,4,igrid)+dloss*p%vp(ipart,3)
      m%unew(icell,5,igrid)=m%unew(icell,5,igrid)+ekinetic+ethermal
      if(r%metal)m%unew(icell,r%imetal,igrid)=m%unew(icell,r%imetal,igrid)+dzloss
+
+     ! Update passive scalars so that they don't change
+     dold=max(dble(m%uold(icell,1,igrid)),r%smallr)
+     do ivar=6+nener,nvar
+        if(r%metal.and.ivar==r%imetal)cycle
+        if(r%entropy.and.ivar==r%ientropy)cycle
+        m%unew(icell,ivar,igrid)=m%unew(icell,ivar,igrid)+dloss*m%uold(icell,ivar,igrid)/dold
+     end do
 
      if(r%cr) then
 #if NENER>0

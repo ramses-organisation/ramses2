@@ -165,7 +165,7 @@ subroutine sink_formation(r,g,m,p,c,msink_loc)
   integer::i,j,icpu,ilevel,nsink_loc,igrid,ind,idim
   real(kind=8)::purity,mseed
 #ifdef HYDRO
-  real(kind=8)::mgas,dgas,dseed,mass_frac
+  real(kind=8)::mgas,dgas,dseed,mass_frac,mask
 #endif
   logical::ok
 
@@ -206,6 +206,11 @@ subroutine sink_formation(r,g,m,p,c,msink_loc)
      if(dgas<=r%sink_nstar_frac*r%n_star)ok=.false.
      mgas=m%uold(ind,1,igrid)*vol
      if(mseed>0.75*mgas)ok=.false.
+     ! Select peaks in zoom region
+     if(r%ivar_refine>0)then
+        mask=m%uold(ind,r%ivar_refine,igrid)/m%uold(ind,1,igrid)
+        if(mask<=r%var_cut_refine)ok=.false.
+     endif
 #endif
      ! Set sink formation flag
      if(ok)c%form_sink(j)=1

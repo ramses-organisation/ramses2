@@ -472,7 +472,7 @@ contains
           if (m_refine >= 0) then
              deposit = monopole * vol_cic(ind) / mass_sph
              if (ivar_refine > 0) then
-                mask = uold(tgt_cell_idx, ivar_refine, tgt_oct_idx) / uold(tgt_cell_idx, 1, tgt_oct_idx)
+                mask = uold(cell_idx, ivar_refine, oct_idx) / uold(cell_idx, 1, oct_idx)
                 if (mask > var_cut_refine) then
                    info = atomicadd(nref(tgt_cell_idx, tgt_oct_idx), deposit)
                 endif

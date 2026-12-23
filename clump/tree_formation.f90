@@ -101,6 +101,10 @@ subroutine tree_formation(r,g,m,p,c)
   integer,dimension(1:g%ncpu)::nsite_cpu,ntree_cpu
   integer::i,j,icpu,nsite,ntree_loc,idim
   real(kind=8)::purity
+#ifdef HYDRO
+  integer::igrid,ind
+  real(kind=8)::mask
+#endif
   logical::ok
 
   !---------------------------
@@ -127,6 +131,15 @@ subroutine tree_formation(r,g,m,p,c)
         purity=c%npart(j)*g%mp_min/c%particle_mass(j)
         if(purity<=c%purity_threshold)ok=.false.
      endif
+#ifdef HYDRO
+     ! Select peaks in zoom region
+     if(r%ivar_refine>0)then
+        igrid=c%peak_grid(j)
+        ind=c%peak_cell(j)
+        mask=m%uold(ind,r%ivar_refine,igrid)/m%uold(ind,1,igrid)
+        if(mask<=r%var_cut_refine)ok=.false.
+     endif
+#endif
      ! Set tree formation flag
      if(ok)c%form_tree(j)=1
      if(ok)nsite=nsite+1
