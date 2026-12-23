@@ -5,9 +5,9 @@ module call_back
        use ramses_commons, only: pst_t
        type(pst_t)::pst
        integer,VALUE::input_size
-       integer,optional::output_size
+       integer::output_size
        TYPE(*)::input
-       TYPE(*),optional::output
+       TYPE(*)::output
      end subroutine ramses_function
   end interface
 
