@@ -25,7 +25,6 @@ module mdl_module
      logical::cache_opened_clump=.false.
      logical::use_halo=.false.,halo_only=.false.
      integer::halo_level=0
-     logical::halo_parent=.false.
 
      ! Communication-related objects
      integer::mail_counter

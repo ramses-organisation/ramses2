@@ -816,22 +816,19 @@ module amr_commons
 
   ! Fixed receive keys across levels, with one export list per level.
   type halo_level_t
-     logical::complete=.false.
+     logical::complete=.false.,faces_complete=.false.
      integer::first=0,last=0,known=0
-     integer,allocatable::peer(:),recv(:),send(:),index(:)
-     integer,allocatable::return_count(:),accept_count(:) ! Face parents first for each peer
+     integer,allocatable::peer(:),recv(:),send(:),index(:),slot(:)
+     integer,allocatable::recv_face(:),send_face(:)
   end type halo_level_t
 
   type halo_t
      logical::ready=.false.
+     integer::order=1
      integer::known_max=0 ! Most keys held by any rank after the last build
-     type(halo_level_t)::level(1:MAXLEVEL)
-     ! Hydro adds the remaining neighbours on l and their parents on -l.
-     type(halo_level_t),allocatable::hydro(:)
-     integer::hydro_min=0
-     logical::gravity=.true.
+     type(halo_level_t)::level(MAXLEVEL)
      integer,allocatable::request(:)
-     real(dp),allocatable::recv_buf(:,:),send_buf(:,:)
+     integer,allocatable::recv_buf(:),send_buf(:)
   end type halo_t
 
   type mesh_t

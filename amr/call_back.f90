@@ -15,14 +15,6 @@ module call_back
      procedure(ramses_function),pointer,nopass::proc
   end type call_back_f
 
-  abstract interface
-     subroutine halo_function(m,ilevel)
-       use amr_commons, only: mesh_t
-       type(mesh_t)::m
-       integer::ilevel
-     end subroutine halo_function
-  end interface
-
   interface
 
      subroutine cache_function(m,igrid,msg_size,msg_array)

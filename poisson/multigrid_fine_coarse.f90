@@ -287,7 +287,6 @@ subroutine cmp_residual_mg(s,m,ilevel)
   integer  :: igrid, ind, inbor, idim, igridn, id, ig
   real(kind=8) :: dtwondim = (twondim)
   logical::in_box
-  type(msg_twin_realdp)::dummy_twin_realdp
 
   associate(r=>s%r,g=>s%g,mdl=>s%mdl)
 
@@ -302,8 +301,7 @@ subroutine cmp_residual_mg(s,m,ilevel)
   iii(3,1,1:8)=(/5,5,5,5,0,0,0,0/); jjj(3,1,1:8)=(/5,6,7,8,1,2,3,4/)
   iii(3,2,1:8)=(/0,0,0,0,6,6,6,6/); jjj(3,2,1:8)=(/5,6,7,8,1,2,3,4/)
 
-  call open_cache(mdl, m, pack_size=storage_size(dummy_twin_realdp)/32, &
-       pack=pack_fetch_mg, unpack=unpack_fetch_mg, level=ilevel, update_halo=update_halo_mg_phi)
+  call open_mg_cache(mdl,m,ilevel)
 
   hash_nbor(0)=ilevel
 
@@ -411,16 +409,26 @@ subroutine cmp_residual_mg(s,m,ilevel)
 
 end subroutine cmp_residual_mg
 
-! Each colour and residual needs the latest potential.
-subroutine update_halo_mg_phi(m,ilevel)
+subroutine open_mg_cache(mdl,m,ilevel)
   use amr_commons, only: mesh_t
-  use cache, only: update_grid_halo
+  use cache_commons
+  use cache
   implicit none
+  type(mdl_t)::mdl
   type(mesh_t)::m
   integer::ilevel
+  type(msg_small_realdp)::dummy_small_realdp
+  type(msg_twin_realdp)::dummy_twin_realdp
 
-  call update_grid_halo(m%halo,ilevel,m%ngridmax+m%ncachemax,m%phi)
-end subroutine update_halo_mg_phi
+  ! The scan left the mask in the face slots. A cache miss still needs both fields.
+  if(m%halo%ready.and.m%halo%level(ilevel)%faces_complete)then
+     call open_cache(mdl, m, pack_size=storage_size(dummy_small_realdp)/32, &
+          pack=pack_fetch_phi, unpack=unpack_fetch_phi, level=ilevel)
+  else
+     call open_cache(mdl, m, pack_size=storage_size(dummy_twin_realdp)/32, &
+          pack=pack_fetch_mg, unpack=unpack_fetch_mg, level=ilevel)
+  endif
+end subroutine open_mg_cache
 
 subroutine pack_fetch_mg(mesh,igrid,msg_size,msg_array)
   use amr_parameters, only: twotondim
@@ -540,7 +548,6 @@ subroutine gauss_seidel_mg(s,m,ilevel,safe,redstep)
   integer  :: igrid, ind, inbor, idim, igridn, id, ig, ind0
   real(kind=8) :: dtwondim = (twondim)
   logical::in_box
-  type(msg_twin_realdp)::dummy_twin_realdp
 
   integer, dimension(1:4) :: ired, iblack
 
@@ -559,8 +566,7 @@ subroutine gauss_seidel_mg(s,m,ilevel,safe,redstep)
   iii(3,1,1:8)=(/5,5,5,5,0,0,0,0/); jjj(3,1,1:8)=(/5,6,7,8,1,2,3,4/)
   iii(3,2,1:8)=(/0,0,0,0,6,6,6,6/); jjj(3,2,1:8)=(/5,6,7,8,1,2,3,4/)
 
-  call open_cache(mdl, m, pack_size=storage_size(dummy_twin_realdp)/32, &
-       pack=pack_fetch_mg, unpack=unpack_fetch_mg, level=ilevel, update_halo=update_halo_mg_phi)
+  call open_mg_cache(mdl,m,ilevel)
 
   hash_nbor(0)=ilevel
 
@@ -1084,22 +1090,20 @@ end subroutine interpolate_and_correct
 subroutine pack_fetch_phi(mesh,igrid,msg_size,msg_array)
   use amr_parameters, only: twotondim
   use amr_commons, only: mesh_t
-  use cache_commons, only: msg_small_realdp
+  use cache_commons, only: msg_small_realdp, msg_small_words
   type(mesh_t)::mesh
   integer::igrid
   integer::msg_size
   integer,dimension(1:msg_size),optional::msg_array
 
-  integer::ind
   type(msg_small_realdp)::msg
+  type(msg_small_words)::buf
 
 #ifdef GRAV
-  do ind=1,twotondim
-     msg%realdp(ind)=mesh%phi(ind,igrid)
-  end do
+  msg%realdp=mesh%phi(1:twotondim,igrid)
+  buf=transfer(msg,buf)
+  msg_array=buf%words
 #endif
-
-  msg_array=transfer(msg,msg_array)
 
 end subroutine pack_fetch_phi
 
@@ -1113,17 +1117,14 @@ subroutine unpack_fetch_phi(mesh,igrid,msg_size,msg_array,hash_key)
   integer,dimension(1:msg_size),optional::msg_array
   integer(kind=8),dimension(0:ndim)::hash_key
 
-  integer::ind
   type(msg_small_realdp)::msg
 
   mesh%grid(igrid)%lev=hash_key(0)
   mesh%grid(igrid)%ckey(1:ndim)=hash_key(1:ndim)
-  msg=transfer(msg_array,msg)
 
 #ifdef GRAV
-  do ind=1,twotondim
-     mesh%phi(ind,igrid)=msg%realdp(ind)
-  end do
+  msg=transfer(msg_array(1:storage_size(msg)/32),msg)
+  mesh%phi(1:twotondim,igrid)=msg%realdp
 #endif
 
 end subroutine unpack_fetch_phi
@@ -1254,7 +1255,7 @@ subroutine set_scan_flag(s,m,ilevel)
   iii(3,2,1:8)=(/0,0,0,0,6,6,6,6/); jjj(3,2,1:8)=(/5,6,7,8,1,2,3,4/)
 
   call open_cache(mdl, m, pack_size=storage_size(dummy_small_realdp)/32, &
-       pack=pack_fetch_scan, unpack=unpack_fetch_scan, level=ilevel, update_halo=update_halo_mg_mask)
+       pack=pack_fetch_scan, unpack=unpack_fetch_scan, level=ilevel)
 
   hash_nbor(0)=ilevel
 
@@ -1339,36 +1340,23 @@ subroutine set_scan_flag(s,m,ilevel)
 
 end subroutine set_scan_flag
 
-! The mask stays fixed after restriction.
-subroutine update_halo_mg_mask(m,ilevel)
-  use amr_commons, only: mesh_t
-  use cache, only: update_grid_halo
-  implicit none
-  type(mesh_t)::m
-  integer::ilevel
-
-  call update_grid_halo(m%halo,ilevel,m%ngridmax+m%ncachemax,m%f(:,3,:))
-end subroutine update_halo_mg_mask
-
 subroutine pack_fetch_scan(mesh,igrid,msg_size,msg_array)
   use amr_parameters, only: twotondim
   use amr_commons, only: mesh_t
-  use cache_commons, only: msg_small_realdp
+  use cache_commons, only: msg_small_realdp, msg_small_words
   type(mesh_t)::mesh
   integer::igrid
   integer::msg_size
   integer,dimension(1:msg_size),optional::msg_array
 
-  integer::ind
   type(msg_small_realdp)::msg
+  type(msg_small_words)::buf
 
 #ifdef GRAV
-  do ind=1,twotondim
-     msg%realdp(ind)=mesh%f(ind,3,igrid)
-  end do
+  msg%realdp=mesh%f(1:twotondim,3,igrid)
+  buf=transfer(msg,buf)
+  msg_array=buf%words
 #endif
-
-  msg_array=transfer(msg,msg_array)
 
 end subroutine pack_fetch_scan
 
@@ -1382,17 +1370,14 @@ subroutine unpack_fetch_scan(mesh,igrid,msg_size,msg_array,hash_key)
   integer,dimension(1:msg_size),optional::msg_array
   integer(kind=8),dimension(0:ndim)::hash_key
 
-  integer::ind
   type(msg_small_realdp)::msg
 
   mesh%grid(igrid)%lev=hash_key(0)
   mesh%grid(igrid)%ckey(1:ndim)=hash_key(1:ndim)
-  msg=transfer(msg_array,msg)
 
 #ifdef GRAV
-  do ind=1,twotondim
-     mesh%f(ind,3,igrid)=msg%realdp(ind)
-  end do
+  msg=transfer(msg_array(1:storage_size(msg)/32),msg)
+  mesh%f(1:twotondim,3,igrid)=msg%realdp
 #endif
 
 end subroutine unpack_fetch_scan

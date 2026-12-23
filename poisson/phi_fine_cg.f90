@@ -476,7 +476,7 @@ subroutine cmp_Ap_cg(s,ilevel)
   iii(3,2,1:8)=(/0,0,0,0,6,6,6,6/); jjj(3,2,1:8)=(/5,6,7,8,1,2,3,4/)
 
   call open_cache(mdl, m, pack_size=storage_size(dummy_small_realdp)/32, &
-       pack=pack_fetch_cg, unpack=unpack_fetch_cg, level=ilevel, update_halo=update_halo_cg)
+       pack=pack_fetch_cg, unpack=unpack_fetch_cg, level=ilevel)
 
   hash_nbor(0)=ilevel
 
@@ -764,35 +764,23 @@ end subroutine unpack_fetch_interpol
 ! ########################################################################
 ! ########################################################################
 ! ########################################################################
-subroutine update_halo_cg(m,ilevel)
-  use amr_commons, only: mesh_t
-  use cache, only: update_grid_halo
-  implicit none
-  type(mesh_t)::m
-  integer::ilevel
-
-  call update_grid_halo(m%halo,ilevel,m%ngridmax+m%ncachemax,m%f(:,2,:))
-end subroutine update_halo_cg
-
 subroutine pack_fetch_cg(mesh,igrid,msg_size,msg_array)
   use amr_parameters, only: twotondim
   use amr_commons, only: mesh_t
-  use cache_commons, only: msg_small_realdp
+  use cache_commons, only: msg_small_realdp, msg_small_words
   type(mesh_t)::mesh
   integer::igrid
   integer::msg_size
   integer,dimension(1:msg_size),optional::msg_array
 
-  integer::ind
   type(msg_small_realdp)::msg
+  type(msg_small_words)::buf
 
 #ifdef GRAV
-  do ind=1,twotondim
-     msg%realdp(ind)=mesh%f(ind,2,igrid)
-  end do
+  msg%realdp=mesh%f(1:twotondim,2,igrid)
+  buf=transfer(msg,buf)
+  msg_array=buf%words
 #endif
-
-  msg_array=transfer(msg,msg_array)
 
 end subroutine pack_fetch_cg
 ! ########################################################################
@@ -809,17 +797,14 @@ subroutine unpack_fetch_cg(mesh,igrid,msg_size,msg_array,hash_key)
   integer,dimension(1:msg_size),optional::msg_array
   integer(kind=8),dimension(0:ndim)::hash_key
 
-  integer::ind
   type(msg_small_realdp)::msg
 
   mesh%grid(igrid)%lev=hash_key(0)
   mesh%grid(igrid)%ckey(1:ndim)=hash_key(1:ndim)
-  msg=transfer(msg_array,msg)
 
 #ifdef GRAV
-  do ind=1,twotondim
-     mesh%f(ind,2,igrid)=msg%realdp(ind)
-  end do
+  msg=transfer(msg_array(1:storage_size(msg)/32),msg)
+  mesh%f(1:twotondim,2,igrid)=msg%realdp
 #endif
 
 end subroutine unpack_fetch_cg

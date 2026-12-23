@@ -53,6 +53,10 @@ module cache_commons
   type msg_small_realdp
      real(kind=8),dimension(1:twotondim)::realdp
   end type msg_small_realdp
+  ! Integer view of one oct of double precision values.
+  type msg_small_words
+     integer(kind=4),dimension(1:2*twotondim)::words
+  end type msg_small_words
   type msg_int4_small_realdp
      integer(kind=4),dimension(1:twotondim)::flg
      integer(kind=4),dimension(1:twotondim)::ref
