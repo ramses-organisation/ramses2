@@ -570,7 +570,7 @@ subroutine select_core_candidates(r,g,m,c,mseed)
   real(kind=8)::scale_nH,scale_T2,scale_l,scale_d,scale_t,scale_v
   real(kind=8)::dx,vol
 #ifdef HYDRO
-  real(kind=8)::mgas
+  real(kind=8)::mgas,mask
 #endif
 
   !-------------------------------------------------------------------
@@ -596,6 +596,11 @@ subroutine select_core_candidates(r,g,m,c,mseed)
 #ifdef HYDRO
      mgas=m%uold(ind,1,igrid)*vol
      if(mseed>0.75*mgas)ok=.false.
+     ! Select peaks in zoom region
+     if(r%ivar_refine>0)then
+        mask=m%uold(ind,r%ivar_refine,igrid)/m%uold(ind,1,igrid)
+        if(mask<=r%var_cut_refine)ok=.false.
+     endif
 #endif
      ! With LP the cell test replaces the fixed threshold
      if(.not.r%core_use_LP_criteria.and. &

@@ -1142,13 +1142,13 @@ contains
   ! =========================================================================
   attributes(global) subroutine phew_select_kernel(npeak, relevance_threshold, density_threshold, &
        & mass4_threshold, use_lp, use_prop, use_mass4, use_energy, use_contracting, &
-       & mseed, boxlen, smallr, gamma, u_floor, factG, pi)
-    integer, value :: npeak
-    real(kind=dp), value :: relevance_threshold, density_threshold, mass4_threshold, mseed
+       & mseed, boxlen, ivar_refine, var_cut_refine, smallr, gamma, u_floor, factG, pi)
+    integer, value :: npeak, ivar_refine
+    real(kind=dp), value :: relevance_threshold, density_threshold, mass4_threshold, mseed, var_cut_refine
     logical, value :: use_lp, use_prop, use_mass4, use_energy, use_contracting
     real(kind=dp), value :: boxlen, smallr, gamma, u_floor, factG, pi
     integer :: ipeak, itest, igrid, ind
-    real(kind=dp) :: dx, dens, mgas, vv(3), e, ekin, ethermal, c_s2, d_core_LP
+    real(kind=dp) :: dx, dens, mgas, mask, vv(3), e, ekin, ethermal, c_s2, d_core_LP
     logical :: ok
 #ifdef MHD
     real(kind=dp) :: bx, by, bz, emag
@@ -1198,6 +1198,12 @@ contains
     ! Enough gas in the peak cell for the seed
     mgas = dens*dx**3
     if (mseed > 0.75*mgas) ok = .false.
+
+    ! Zoom region check
+    if (ivar_refine > 0) then
+       mask = uold(ind, ivar_refine, igrid) / dens
+       if (mask <= var_cut_refine) ok = .false.
+    endif
 
     ! With LP the cell test replaces the fixed threshold
     if (.not. use_lp .and. density_threshold > 0.0d0) then
@@ -1342,7 +1348,8 @@ contains
          & sim%r%core_use_LP_criteria, use_prop, sim%r%core_use_mass4_criteria, &
          & sim%r%core_use_energy_criteria, &
          & sim%r%core_use_contracting_criteria .or. sim%r%core_use_contracting_all_axes, &
-         & real(mseed, kind=dp), real(sim%r%boxlen, kind=dp), real(sim%r%smallr, kind=dp), &
+         & real(mseed, kind=dp), real(sim%r%boxlen, kind=dp), &
+         & sim%r%ivar_refine, real(sim%r%var_cut_refine, kind=dp), real(sim%r%smallr, kind=dp), &
          & real(sim%r%gamma, kind=dp), real(u_floor, kind=dp), real(factG, kind=dp), real(pi, kind=dp))
     call GPU_Error_Check(__FILE__, __LINE__)
 
