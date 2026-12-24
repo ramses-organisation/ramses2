@@ -53,6 +53,10 @@ module cache_commons
   type msg_small_realdp
      real(kind=8),dimension(1:twotondim)::realdp
   end type msg_small_realdp
+  ! Integer view of one oct of double precision values.
+  type msg_small_words
+     integer(kind=4),dimension(1:2*twotondim)::words
+  end type msg_small_words
   type msg_int4_small_realdp
      integer(kind=4),dimension(1:twotondim)::flg
      integer(kind=4),dimension(1:twotondim)::ref
@@ -93,6 +97,19 @@ module cache_commons
      real(kind=8),dimension(1:twotondim,1:6)::realdp_mhd
 #endif
   end type msg_upload_hydro_mflux_mhd
+  type msg_godunov
+     integer(kind=4),dimension(1:twotondim)::int4
+     real(kind=8),dimension(1:twotondim,1:nvar)::realdp_hydro
+#ifdef GRAV
+     real(kind=8),dimension(1:twotondim,1:ndim)::realdp_force
+#endif
+#ifdef MHD
+     real(kind=8),dimension(1:twotondim,1:6)::realdp_mhd
+#endif
+#ifdef TRCFLX
+     real(kind=8),dimension(1:twotondim,1:2*ndim+1)::realdp_mflux
+#endif
+  end type msg_godunov
   type msg_large_realdp
      integer(kind=4),dimension(1:twotondim)::int4
 #ifdef HYDRO

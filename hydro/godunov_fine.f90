@@ -41,16 +41,15 @@ end subroutine r_godunov_fine
 !###########################################################
 !###########################################################
 subroutine godunov_fine(s,ilevel)
-  use amr_parameters, only: nsubgrid
+  use amr_parameters, only: ndim, nsubgrid
   use ramses_commons, only: ramses_t
   use cache_commons
   use cache
-  use marshal, only: pack_fetch_refine, unpack_fetch_refine
   use boundaries, only: init_bound_refine
   implicit none
   type(ramses_t)::s
   integer::ilevel
-  type(msg_large_realdp)::dummy_large_realdp
+  type(msg_godunov)::dummy_godunov
   !--------------------------------------------------------------------------
   ! This routine is a wrapper to the second order Godunov solver.
   ! Small grids (2x2x2) are gathered from level ilevel and sent to the
@@ -72,10 +71,11 @@ subroutine godunov_fine(s,ilevel)
 #endif
 #endif
 
-  call open_cache(mdl, m, pack_size=storage_size(dummy_large_realdp)/32, &
-       pack=pack_fetch_refine, unpack=unpack_fetch_refine, &
-       init=init_flush_godunov, flush=pack_flush_godunov, &
-       combine=unpack_flush_godunov, bound=init_bound_refine)
+  call open_cache(mdl, m, pack_size=storage_size(dummy_godunov)/32, &
+       pack=pack_fetch_godunov, unpack=unpack_fetch_godunov, &
+       init=init_flush_godunov, flush=pack_godunov_flux, &
+       combine=unpack_godunov_flux, bound=init_bound_refine, &
+       halo_level=ilevel, halo_order=ndim)
 
   ! Loop over active grids by blocks of nsubgrid**ndim octs
   do igrid=m%head(ilevel),m%tail(ilevel),nsubgrid**ndim
@@ -1362,6 +1362,119 @@ end subroutine godfine1
 !###########################################################
 !###########################################################
 !###########################################################
+subroutine pack_fetch_godunov(mesh,igrid,msg_size,msg_array)
+  use amr_parameters, only: ndim
+  use amr_commons, only: mesh_t
+  use cache_commons, only: msg_godunov
+  implicit none
+  type(mesh_t)::mesh
+  integer::igrid,msg_size
+  integer,dimension(1:msg_size),optional::msg_array
+  type(msg_godunov)::msg
+
+#ifdef HYDRO
+  msg%int4=merge(1,0,mesh%grid(igrid)%refined)
+  msg%realdp_hydro=mesh%uold(:,:,igrid)
+#ifdef GRAV
+  msg%realdp_force=mesh%f(:,1:ndim,igrid)
+#endif
+#ifdef MHD
+  msg%realdp_mhd=mesh%bold(:,:,igrid)
+#endif
+#ifdef TRCFLX
+  ! Tracer fluxes are returned by the flush, not fetched.
+  msg%realdp_mflux=0.0d0
+#endif
+  msg_array=transfer(msg,msg_array)
+#endif
+end subroutine pack_fetch_godunov
+
+subroutine unpack_fetch_godunov(mesh,igrid,msg_size,msg_array,hash_key)
+  use amr_parameters, only: ndim
+  use amr_commons, only: mesh_t
+  use cache_commons, only: msg_godunov
+  implicit none
+  type(mesh_t)::mesh
+  integer::igrid,msg_size
+  integer,dimension(1:msg_size),optional::msg_array
+  integer(kind=8),dimension(0:ndim)::hash_key
+  type(msg_godunov)::msg
+
+#ifdef HYDRO
+  msg=transfer(msg_array,msg)
+  mesh%grid(igrid)%lev=hash_key(0)
+  mesh%grid(igrid)%ckey=hash_key(1:ndim)
+  mesh%grid(igrid)%refined=msg%int4==1
+  mesh%uold(:,:,igrid)=msg%realdp_hydro
+#ifdef GRAV
+  mesh%f(:,1:ndim,igrid)=msg%realdp_force
+#endif
+#ifdef MHD
+  mesh%bold(:,:,igrid)=msg%realdp_mhd
+#endif
+#endif
+end subroutine unpack_fetch_godunov
+!###########################################################
+!###########################################################
+!###########################################################
+!###########################################################
+subroutine pack_godunov_flux(mesh,igrid,msg_size,msg_array)
+  use amr_commons, only: mesh_t
+  use cache_commons, only: msg_godunov
+  implicit none
+  type(mesh_t)::mesh
+  integer::igrid,msg_size
+  integer,dimension(1:msg_size),optional::msg_array
+  type(msg_godunov)::msg
+
+#ifdef HYDRO
+  msg%int4=0
+  msg%realdp_hydro=mesh%unew(:,:,igrid)
+#ifdef GRAV
+  msg%realdp_force=0.0d0
+#endif
+#ifdef MHD
+  msg%realdp_mhd=mesh%bnew(:,:,igrid)
+#endif
+#ifdef TRCFLX
+  msg%realdp_mflux=mesh%mflux(:,:,igrid)
+#endif
+  msg_array=transfer(msg,msg_array)
+#endif
+end subroutine pack_godunov_flux
+!###########################################################
+!###########################################################
+!###########################################################
+!###########################################################
+subroutine unpack_godunov_flux(mesh,igrid,msg_size,msg_array,hash_key)
+  use amr_parameters, only: ndim
+  use amr_commons, only: mesh_t
+  use cache_commons, only: msg_godunov
+  implicit none
+  type(mesh_t)::mesh
+  integer::igrid,msg_size
+  integer,dimension(1:msg_size),optional::msg_array
+  integer(kind=8),dimension(0:ndim)::hash_key
+  type(msg_godunov)::msg
+
+#ifdef HYDRO
+  msg=transfer(msg_array,msg)
+  mesh%grid(igrid)%lev=int(hash_key(0),kind=4)
+  mesh%grid(igrid)%ckey=int(hash_key(1:ndim),kind=4)
+  mesh%unew(:,:,igrid)=mesh%unew(:,:,igrid)+msg%realdp_hydro
+#ifdef MHD
+  mesh%bnew(:,:,igrid)=mesh%bnew(:,:,igrid)+msg%realdp_mhd
+#endif
+#ifdef TRCFLX
+  mesh%mflux(:,:,igrid)=mesh%mflux(:,:,igrid)+msg%realdp_mflux
+#endif
+#endif
+end subroutine unpack_godunov_flux
+!###########################################################
+!###########################################################
+!###########################################################
+!###########################################################
+
 subroutine init_flush_godunov(mesh,igrid,hash_key)
   use amr_parameters, only: ndim, twotondim
   use hydro_parameters, only: nvar

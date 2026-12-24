@@ -111,10 +111,7 @@ subroutine init_amr(r,g,m,type)
   real(kind=8)::dx
   integer(kind=8)::ngrid_tot,ikey,nblock
   integer(kind=4)::ngrid,nremain
-  integer::grid_size
-#if defined(GRAV) && !defined(WITHOUTMPI)
-  integer::halo_size
-#endif
+  integer::grid_size,halo_size
   integer(kind=8),dimension(1:nhilbert)::hk
   integer(kind=8),dimension(1:ndim)::ix
 
@@ -131,15 +128,23 @@ subroutine init_amr(r,g,m,type)
   endif
 
   ! Allocate main oct array
-  grid_size=m%ngridmax+m%ncachemax
-#if defined(GRAV) && !defined(WITHOUTMPI)
-  if(g%ncpu>1.and.r%poisson.and.r%gravity_type<=0.and..not.r%clump_only)then
-     halo_size=merge(r%nhalomax_mg,r%nhalomax,m%multigrid)
-     grid_size=grid_size+halo_size
-     ! All keys can collide. Only the first needs no chain entry.
+  halo_size=0
+#ifndef WITHOUTMPI
+  if(ndim>1.and.g%ncpu>1.and..not.r%clump_only)then
+#ifdef GRAV
+     if(r%poisson.and.r%gravity_type<=0)halo_size=merge(r%nhalomax_mg,r%nhalomax,m%multigrid)
+#endif
+#if defined(HYDRO) && !defined(MHD) && !defined(TRCFLX)
+     if(type=='amr'.and.r%hydro.and..not.r%static_gas.and.r%nhalomax>0.and. &
+          r%nbound==0.and.all(r%periodic(1:ndim)))then
+        m%halo%order=ndim
+        halo_size=r%nhalomax
+     endif
+#endif
      if(halo_size>0)call init_empty_hash(m%halo_dict,halo_size,'simple',nchain=halo_size-1)
   endif
 #endif
+  grid_size=m%ngridmax+m%ncachemax+halo_size
   allocate(m%grid(1:grid_size))
   do igrid=1,m%ngridmax+m%ncachemax
      m%grid(igrid)%lev=0
@@ -154,9 +159,10 @@ subroutine init_amr(r,g,m,type)
   ! Allocate AMR specific arrays
   if(type=='amr')then
 #ifdef HYDRO
-     allocate(m%uold(1:twotondim,1:nvar,1:m%ngridmax+m%ncachemax))
+     ngrid=m%ngridmax+m%ncachemax
+     allocate(m%uold(1:twotondim,1:nvar,1:merge(grid_size,ngrid,m%halo%order==ndim)))
      allocate(m%unew(1:twotondim,1:nvar,1:m%ngridmax+m%ncachemax))
-     m%uold=0d0
+     m%uold(:,:,1:ngrid)=0d0
      m%unew=0d0
 #ifdef TRCFLX
      allocate(m%mflux(1:twotondim,1:2*ndim+1,1:m%ngridmax+m%ncachemax))
