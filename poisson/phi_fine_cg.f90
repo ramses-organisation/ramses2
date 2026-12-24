@@ -476,7 +476,7 @@ subroutine cmp_Ap_cg(s,ilevel)
   iii(3,2,1:8)=(/0,0,0,0,6,6,6,6/); jjj(3,2,1:8)=(/5,6,7,8,1,2,3,4/)
 
   call open_cache(mdl, m, pack_size=storage_size(dummy_small_realdp)/32, &
-       pack=pack_fetch_cg, unpack=unpack_fetch_cg, level=ilevel)
+       pack=pack_fetch_cg, unpack=unpack_fetch_cg, halo_level=ilevel, halo_order=1)
 
   hash_nbor(0)=ilevel
 

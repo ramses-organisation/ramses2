@@ -287,6 +287,7 @@ subroutine cmp_residual_mg(s,m,ilevel)
   integer  :: igrid, ind, inbor, idim, igridn, id, ig
   real(kind=8) :: dtwondim = (twondim)
   logical::in_box
+  type(msg_twin_realdp)::dummy_twin_realdp
 
   associate(r=>s%r,g=>s%g,mdl=>s%mdl)
 
@@ -301,7 +302,8 @@ subroutine cmp_residual_mg(s,m,ilevel)
   iii(3,1,1:8)=(/5,5,5,5,0,0,0,0/); jjj(3,1,1:8)=(/5,6,7,8,1,2,3,4/)
   iii(3,2,1:8)=(/0,0,0,0,6,6,6,6/); jjj(3,2,1:8)=(/5,6,7,8,1,2,3,4/)
 
-  call open_mg_cache(mdl,m,ilevel)
+  call open_cache(mdl, m, pack_size=storage_size(dummy_twin_realdp)/32, &
+       pack=pack_fetch_mg, unpack=unpack_fetch_mg, halo_level=ilevel, halo_order=1)
 
   hash_nbor(0)=ilevel
 
@@ -408,27 +410,6 @@ subroutine cmp_residual_mg(s,m,ilevel)
   end associate
 
 end subroutine cmp_residual_mg
-
-subroutine open_mg_cache(mdl,m,ilevel)
-  use amr_commons, only: mesh_t
-  use cache_commons
-  use cache
-  implicit none
-  type(mdl_t)::mdl
-  type(mesh_t)::m
-  integer::ilevel
-  type(msg_small_realdp)::dummy_small_realdp
-  type(msg_twin_realdp)::dummy_twin_realdp
-
-  ! The scan left the mask in the face slots. A cache miss still needs both fields.
-  if(m%halo%ready.and.m%halo%level(ilevel)%faces_complete)then
-     call open_cache(mdl, m, pack_size=storage_size(dummy_small_realdp)/32, &
-          pack=pack_fetch_phi, unpack=unpack_fetch_phi, level=ilevel)
-  else
-     call open_cache(mdl, m, pack_size=storage_size(dummy_twin_realdp)/32, &
-          pack=pack_fetch_mg, unpack=unpack_fetch_mg, level=ilevel)
-  endif
-end subroutine open_mg_cache
 
 subroutine pack_fetch_mg(mesh,igrid,msg_size,msg_array)
   use amr_parameters, only: twotondim
@@ -548,6 +529,7 @@ subroutine gauss_seidel_mg(s,m,ilevel,safe,redstep)
   integer  :: igrid, ind, inbor, idim, igridn, id, ig, ind0
   real(kind=8) :: dtwondim = (twondim)
   logical::in_box
+  type(msg_twin_realdp)::dummy_twin_realdp
 
   integer, dimension(1:4) :: ired, iblack
 
@@ -566,7 +548,8 @@ subroutine gauss_seidel_mg(s,m,ilevel,safe,redstep)
   iii(3,1,1:8)=(/5,5,5,5,0,0,0,0/); jjj(3,1,1:8)=(/5,6,7,8,1,2,3,4/)
   iii(3,2,1:8)=(/0,0,0,0,6,6,6,6/); jjj(3,2,1:8)=(/5,6,7,8,1,2,3,4/)
 
-  call open_mg_cache(mdl,m,ilevel)
+  call open_cache(mdl, m, pack_size=storage_size(dummy_twin_realdp)/32, &
+       pack=pack_fetch_mg, unpack=unpack_fetch_mg, halo_level=ilevel, halo_order=1)
 
   hash_nbor(0)=ilevel
 
@@ -1255,7 +1238,7 @@ subroutine set_scan_flag(s,m,ilevel)
   iii(3,2,1:8)=(/0,0,0,0,6,6,6,6/); jjj(3,2,1:8)=(/5,6,7,8,1,2,3,4/)
 
   call open_cache(mdl, m, pack_size=storage_size(dummy_small_realdp)/32, &
-       pack=pack_fetch_scan, unpack=unpack_fetch_scan, level=ilevel)
+       pack=pack_fetch_scan, unpack=unpack_fetch_scan, halo_level=ilevel, halo_order=1)
 
   hash_nbor(0)=ilevel
 

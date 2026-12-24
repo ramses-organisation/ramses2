@@ -103,6 +103,12 @@ module cache_commons
 #ifdef GRAV
      real(kind=8),dimension(1:twotondim,1:ndim)::realdp_force
 #endif
+#ifdef MHD
+     real(kind=8),dimension(1:twotondim,1:6)::realdp_mhd
+#endif
+#ifdef TRCFLX
+     real(kind=8),dimension(1:twotondim,1:2*ndim+1)::realdp_mflux
+#endif
   end type msg_godunov
   type msg_large_realdp
      integer(kind=4),dimension(1:twotondim)::int4

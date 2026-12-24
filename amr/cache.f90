@@ -209,9 +209,9 @@ subroutine build_halo_level(mdl,m,l,periodic,ncpu,cap,nr,keys_out,work)
   integer,allocatable::idx(:)
   integer::work(:)
   integer::nreq(ncpu),nin(ncpu),qoff(0:ncpu),ioff(0:ncpu),next(ncpu)
-  integer::outgoing(2,ncpu),incoming(2,ncpu)
+  integer::outgoing(m%halo%order,ncpu),incoming(m%halo%order,ncpu)
   integer::i,j,k,r,nout,nkeys,np,info,base,order
-  logical::truncated,local(2),complete(2)
+  logical::truncated,local(m%halo%order)
 
   associate(a=>m%halo%level(l))
   base=m%ngridmax+m%ncachemax
@@ -220,15 +220,12 @@ subroutine build_halo_level(mdl,m,l,periodic,ncpu,cap,nr,keys_out,work)
   truncated=.false.
   key(0)=l
   do order=1,m%halo%order
-     call collect_halo_keys(m,l,periodic,order,base+nr,cap-nr,work,nout,nreq,truncated)
-     if(order==1)then
-        outgoing(1,:)=nreq
-        local(1)=.not.truncated
+     if(.not.truncated)then
+        call collect_halo_keys(m,l,periodic,order,base+nr,cap-nr,work,nout,nreq,truncated)
      endif
-     if(truncated)exit
+     outgoing(order,:)=nreq
+     local(order)=.not.truncated
   end do
-  local(2)=.not.truncated
-  outgoing(2,:)=nreq
   allocate(a%slot(nout))
   ! Group Cartesian keys by owner in the same order as gpu_halo_build.
   qoff(0)=0
@@ -246,8 +243,9 @@ subroutine build_halo_level(mdl,m,l,periodic,ncpu,cap,nr,keys_out,work)
   end do
 
   ! All ranks must agree before transferring keys, including empty ranks.
-  call MPI_ALLTOALL(outgoing,2,MPI_INTEGER,incoming,2,MPI_INTEGER,MPI_COMM_WORLD,info)
-  nin=incoming(2,:)
+  order=m%halo%order
+  call MPI_ALLTOALL(outgoing,order,MPI_INTEGER,incoming,order,MPI_INTEGER,MPI_COMM_WORLD,info)
+  nin=incoming(order,:)
   ! Multiple ranks may need the same oct. Size exports from the requests,
   ! independently of the fixed number of keys stored on the receiving side.
   if(sum(int(nin,8))>huge(1)/max(ndim,twotondim))call mdl_abort(mdl)
@@ -268,10 +266,8 @@ subroutine build_halo_level(mdl,m,l,periodic,ncpu,cap,nr,keys_out,work)
   deallocate(keys_in)
   np=count(nreq+nin>0)
   allocate(a%peer(np),a%recv(0:np),a%send(0:np),a%index(count(idx(1:nkeys)>0)))
-  allocate(a%recv_face(np),a%send_face(np))
-  call MPI_ALLREDUCE(local,complete,2,MPI_LOGICAL,MPI_LAND,MPI_COMM_WORLD,info)
-  a%faces_complete=complete(1)
-  a%complete=complete(2)
+  allocate(a%recv_count(order,np),a%send_count(order,np))
+  call MPI_ALLREDUCE(local,a%complete,order,MPI_LOGICAL,MPI_LAND,MPI_COMM_WORLD,info)
 
   ! Compact in stencil order. The reply positions now hold the slots
   ! in message order. Absent keys have no payload.
@@ -304,8 +300,10 @@ subroutine build_halo_level(mdl,m,l,periodic,ncpu,cap,nr,keys_out,work)
      if(nreq(r)+nin(r)==0)cycle
      np=np+1
      a%peer(np)=r
-     a%recv_face(np)=count(work(qoff(r-1)+1:qoff(r-1)+outgoing(1,r))>0)
-     a%send_face(np)=count(idx(ioff(r-1)+1:ioff(r-1)+incoming(1,r))>0)
+     do order=1,m%halo%order
+        a%recv_count(order,np)=count(work(qoff(r-1)+1:qoff(r-1)+outgoing(order,r))>0)
+        a%send_count(order,np)=count(idx(ioff(r-1)+1:ioff(r-1)+incoming(order,r))>0)
+     end do
      do i=qoff(r-1)+1,qoff(r)
         if(work(i)==0)cycle
         k=k+1
@@ -326,12 +324,11 @@ end subroutine build_halo_level
 #endif
 
 ! Use the same message for an oct fetched on demand or through the halo.
-subroutine exchange_halo(mdl,m,l,full,words,pack,unpack)
+subroutine exchange_halo(mdl,m,l,order,words,pack,unpack)
   implicit none
   type(mdl_t)::mdl
   type(mesh_t)::m
-  integer::l,words
-  logical::full
+  integer::l,order,words
   procedure(cache_function)::pack
   procedure(cache_function_unpack)::unpack
 #ifndef WITHOUTMPI
@@ -345,14 +342,14 @@ subroutine exchange_halo(mdl,m,l,full,words,pack,unpack)
   nmsg=0
   do r=1,size(a%peer)
      off=a%recv(r-1)
-     n=merge(a%recv(r)-off,a%recv_face(r),full)
+     n=a%recv_count(order,r)
      if(n==0)cycle
      nmsg=nmsg+1
      call MPI_IRECV(h%recv_buf(off*words+1),n*words,MPI_INTEGER,a%peer(r)-1,halo_tag,MPI_COMM_WORLD,h%request(nmsg),info)
   end do
   do r=1,size(a%peer)
      off=a%send(r-1)
-     n=merge(a%send(r)-off,a%send_face(r),full)
+     n=a%send_count(order,r)
      if(n==0)cycle
      do i=off+1,off+n
         call pack(m,a%index(i),words,msg_array=h%send_buf((i-1)*words+1:i*words))
@@ -364,7 +361,7 @@ subroutine exchange_halo(mdl,m,l,full,words,pack,unpack)
   key(0)=l
   do r=1,size(a%peer)
      off=a%recv(r-1)
-     n=merge(a%recv(r)-off,a%recv_face(r),full)
+     n=a%recv_count(order,r)
      do i=off+1,off+n
         j=a%slot(i)
         key(1:ndim)=m%grid(j)%ckey
@@ -688,7 +685,7 @@ end subroutine close_cache
 !##############################################################
 !##############################################################
 !##############################################################
-subroutine open_cache(mdl, m, pack_size, pack, unpack, init, flush, combine, bound, level, full)
+subroutine open_cache(mdl, m, pack_size, pack, unpack, init, flush, combine, bound, halo_level, halo_order)
   implicit none
   type(mdl_t)::mdl
   type(mesh_t),target::m
@@ -699,31 +696,32 @@ subroutine open_cache(mdl, m, pack_size, pack, unpack, init, flush, combine, bou
   procedure(cache_function_init),optional::init
   procedure(cache_function_unpack),optional::combine
   procedure(cache_function_bound),optional::bound
-  integer,optional::level
-  logical,optional::full
-  logical::all_neighbours
+  integer,optional::halo_level,halo_order
+  integer::order
 
 #ifndef WITHOUTMPI
   integer::info,icpu
 #endif
 
   mdl%m => m
-  if(present(level).and.m%halo%ready)then
-     all_neighbours=.false.
-     if(present(full))all_neighbours=full
-     ! Finish the halo exchange before posting any demand-cache receives.
-     if(.not.allocated(m%halo%level(level)%peer))then
-        write(*,*)'open_cache: no halo list for level',level
-        call mdl_abort(mdl)
+  if(present(halo_level).and.m%halo%ready)then
+     order=m%halo%order
+     if(present(halo_order))order=halo_order
+     if(order>=1.and.order<=m%halo%order)then
+        ! Finish the halo exchange before posting any demand-cache receives.
+        associate(a=>m%halo%level(halo_level))
+        if(.not.allocated(a%peer))then
+           write(*,*)'open_cache: no halo list for level',halo_level
+           call mdl_abort(mdl)
+        endif
+        call exchange_halo(mdl,m,halo_level,order,pack_size,pack,unpack)
+        mdl%use_halo=.true.
+        mdl%halo_level=halo_level
+        ! A complete same-level halo does not cover parent updates.
+        mdl%halo_only=a%complete(order).and..not.present(flush)
+        end associate
+        if(mdl%halo_only)return
      endif
-     call exchange_halo(mdl,m,level,all_neighbours,pack_size,pack,unpack)
-     mdl%use_halo=.true.
-     mdl%halo_level=level
-     ! A complete same-level halo does not cover parent updates.
-     associate(a=>m%halo%level(level))
-     mdl%halo_only=merge(a%complete,a%faces_complete,all_neighbours).and..not.present(flush)
-     end associate
-     if(mdl%halo_only)return
   endif
   mdl%size_msg_array = pack_size
 

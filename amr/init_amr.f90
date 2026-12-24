@@ -130,7 +130,7 @@ subroutine init_amr(r,g,m,type)
   ! Allocate main oct array
   halo_size=0
 #ifndef WITHOUTMPI
-  if(g%ncpu>1.and..not.r%clump_only)then
+  if(ndim>1.and.g%ncpu>1.and..not.r%clump_only)then
 #ifdef GRAV
      if(r%poisson.and.r%gravity_type<=0)halo_size=merge(r%nhalomax_mg,r%nhalomax,m%multigrid)
 #endif
