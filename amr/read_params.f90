@@ -564,7 +564,6 @@ subroutine m_read_params(pst)
   real(kind=8)::eddington_cap = -1 ! Factor of Eddington rate to cap accretion at
   integer::sink_b_spline_order = 4 ! Order of B-spline interpolation used for sink accretion and dynamics
   logical::verbose_sink = .false. ! Whether to print verbose statements for sink particles
-  logical::log_sink_pairs = .false. ! Whether to print all sink pairs within 8 cells
   logical::bondi_use_gas_mass = .false. ! Whether to include the local gas mass in the Bondi calculation
   logical::use_local_bondi_rate = .false. ! Switch to average after (true) or before (false) computing the Bondi rate
   logical::use_rho_inf = .true. ! Whether to use bondi_alpha(x) to extrapolate density at infinity from Bondi solution
@@ -763,7 +762,7 @@ subroutine m_read_params(pst)
        & ,sink_relevance_threshold,sink_density_threshold,sink_saddle_threshold &
        & ,sink_mass_threshold,sink_purity_threshold,sink_fraction_threshold &
        & ,sink_nstar_frac,sink_mseed,sink_delta_tout &
-       & ,sink_form,sink_merge,verbose_sink,log_sink_pairs,sink_dump,drag_sink,nstep_per_sink &
+       & ,sink_form,sink_merge,verbose_sink,sink_dump,drag_sink,nstep_per_sink &
        & ,sink_merge_type,sink_merge_radius
   ! Black Hole accretion parameters
   namelist/sink_accretion_params/accretion_type,acc_sink_boost,bondi_use_vrel,use_rho_inf &
@@ -2269,7 +2268,6 @@ subroutine m_read_params(pst)
   s%r%sink_dump = sink_dump
   s%r%sink_b_spline_order = sink_b_spline_order
   s%r%verbose_sink = verbose_sink
-  s%r%log_sink_pairs = log_sink_pairs
   s%r%bondi_use_gas_mass = bondi_use_gas_mass
   s%r%use_local_bondi_rate = use_local_bondi_rate
   s%r%use_rho_inf = use_rho_inf

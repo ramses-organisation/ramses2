@@ -71,7 +71,7 @@ contains
     if(pst%s%g%myid==1.and.pst%s%r%verbose) write(*,*) 'Entering sink merger...'
 
 #if NDIM==3
-    if(pst%s%r%log_sink_pairs .and. ilevel == pst%s%r%nlevelmax) call log_sink_distances(pst%s, pst%s%sink, ilevel)
+    if(pst%s%r%verbose_sink .and. ilevel == pst%s%r%nlevelmax) call log_sink_distances(pst%s, pst%s%sink, ilevel)
 #endif
 
     ! Step 1: Deposit sink IDs to grid
@@ -310,7 +310,6 @@ contains
              neighbor_id = m%flag1(icelln,igridn)
 
              if(neighbor_id < my_id) then
-                if(r%verbose_sink)write(*,*)'Sink overlap:', neighbor_id, my_id, ilevel
                 if(neighbor_id < neighbor_id_min) then
                    neighbor_id_min = neighbor_id
                 endif
@@ -418,11 +417,14 @@ contains
     integer::ilevel
 
     integer, parameter :: nlog_cells = 8, nval = 8
-    integer::ipart, ilev, i, j, idim, n_local, n_total, ierr
+    integer::ipart, ilev, i, j, idim, n_local, n_total
     real(kind=8)::dx_loc, separation, dv
     real(kind=8),dimension(1:3)::dpos
     real(kind=8),allocatable,dimension(:,:)::sbuf, rbuf
+#ifndef WITHOUTMPI
+    integer::ierr
     integer,allocatable,dimension(:)::recvcounts, displs
+#endif
 
     dx_loc = s%r%boxlen/2**ilevel
 
@@ -624,9 +626,10 @@ contains
           dvy = vel1(2, i) - vel2(2, i)
           dvz = vel1(3, i) - vel2(3, i)
           vel_squared = dvx*dvx + dvy*dvy + dvz*dvz
-          binding_criteria = (factG*(mass1(i)+mass2(i)))/r_merge*max(1.0d0-(separation/r_merge)**2,0.0d0)
-          write(*,'(" Sink pair ",I0,"-",I0," lev=",I0," sep/dx=",ES10.3," v2=",ES10.3," vbind2=",ES10.3)') &
-               & all_id1(i), all_id2(i), ilevel, separation/dx_loc, vel_squared, binding_criteria
+          binding_criteria = (factG*(mass1(i)+mass2(i)))/dx_loc*max(1.0d0-(separation/r_merge)**2,0.0d0)
+          write(*,'(" Sink pair ",I0,"-",I0," lev=",I0," sep/dx=",ES10.3," v2=",ES10.3," vbind2=",ES10.3," merge=",L1)') &
+               & all_id1(i), all_id2(i), ilevel, separation/dx_loc, vel_squared, binding_criteria, &
+               & separation < r_merge .and. (s%r%sink_merge_type == 2 .or. vel_squared < binding_criteria)
        endif
 
        if (separation < r_merge .and. s%r%sink_merge_type == 1) then

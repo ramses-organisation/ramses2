@@ -27,8 +27,7 @@ The three namelist blocks `&SINK_PARAMS`, `&SINK_ACCRETION_PARAMS` and `&SINK_FE
 | `sink_mseed`               | `real`       | 1e6           | Seed mass of newly formed sinks in solar masses.                                                               |
 | `sink_nstar_frac`          | `real`       | -1            | Gas density threshold for sink formation in units of the star-formation density `n_star`.                      |
 | `drag_sink`                | `logical`    | `.false.`     | Enable gaseous dynamical friction (Ostriker 1999) on sink particles.                               |
-| `verbose_sink`             | `logical`    | `.false.`     | Print verbose diagnostics for sink particles.                                                      |
-| `log_sink_pairs`           | `logical`    | `.false.`     | Print all sink pairs within 8 cells on the finest level (3D only).                                 |
+| `verbose_sink`             | `logical`    | `.false.`     | Print verbose diagnostics for sink particles. Sink merger printouts are only available on the CPU. |
 
 ## `&SINK_ACCRETION_PARAMS`: accretion
 
