@@ -114,7 +114,7 @@ subroutine smooth_fine(s,ilevel,nflag)
 
      call open_cache(mdl, m, pack_size=storage_size(dummy_int4)/32, &
           pack=pack_fetch_flag, unpack=unpack_fetch_flag, &
-          bound=init_bound_flag)
+          bound=init_bound_flag, halo_level=ilevel, halo_order=1)
 
      ! Count neighbors and set flag2 accordingly
      do igrid=m%head(ilevel),m%tail(ilevel)

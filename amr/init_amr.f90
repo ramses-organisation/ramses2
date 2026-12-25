@@ -151,7 +151,7 @@ subroutine init_amr(r,g,m,type)
   end do
 
   ! Allocate grid arrays
-  allocate(m%flag1(1:twotondim,1:m%ngridmax+m%ncachemax))
+  allocate(m%flag1(1:twotondim,1:grid_size))
   allocate(m%flag2(1:twotondim,1:m%ngridmax+m%ncachemax))
   m%flag1=0
   m%flag2=0
