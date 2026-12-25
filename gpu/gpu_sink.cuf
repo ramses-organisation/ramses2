@@ -1512,7 +1512,7 @@ contains
        if (separation < r_merge .and. merge_type == 1) then
           vel_squared = (sink_vp(j1,1) - sink_vp(j2,1))**2 + (sink_vp(j1,2) - sink_vp(j2,2))**2 &
                & + (sink_vp(j1,3) - sink_vp(j2,3))**2
-          binding_criteria = factG * (sink_mp(j1) + sink_mp(j2)) / r_merge * (1.0_dp - (separation/r_merge)**2)
+          binding_criteria = factG * (sink_mp(j1) + sink_mp(j2)) / dx_loc * (1.0_dp - (separation/r_merge)**2)
           if (vel_squared >= binding_criteria) then
              pair_id1_d(i) = 0; pair_id2_d(i) = 0
           endif

@@ -636,7 +636,7 @@ contains
           vel_squared = dvx*dvx + dvy*dvy + dvz*dvz
 
           total_mass = mass1(i) + mass2(i)
-          binding_criteria = (factG * total_mass) / r_merge * (1.0d0 - (separation/r_merge)**2)
+          binding_criteria = (factG * total_mass) / dx_loc * (1.0d0 - (separation/r_merge)**2)
 
           if (vel_squared >= binding_criteria) then
              all_id1(i) = 0
