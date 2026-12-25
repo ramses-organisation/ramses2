@@ -549,6 +549,8 @@ subroutine m_read_params(pst)
   logical::sink_form=.false.
   integer::nstep_per_sink=1 ! Call sink formation every n coarse steps
   logical::sink_merge=.false.
+  integer::sink_merge_type=1 ! 1: proximity and bound, 2: proximity only
+  real(kind=8)::sink_merge_radius=1d0 ! Sink merging radius in cells of the merger level
   logical::sink_refine=.false.
   logical::sink_dump=.false.
   logical::static_sink=.false.
@@ -760,7 +762,8 @@ subroutine m_read_params(pst)
        & ,sink_relevance_threshold,sink_density_threshold,sink_saddle_threshold &
        & ,sink_mass_threshold,sink_purity_threshold,sink_fraction_threshold &
        & ,sink_nstar_frac,sink_mseed,sink_delta_tout &
-       & ,sink_form,sink_merge,verbose_sink,sink_dump,drag_sink,nstep_per_sink
+       & ,sink_form,sink_merge,verbose_sink,sink_dump,drag_sink,nstep_per_sink &
+       & ,sink_merge_type,sink_merge_radius
   ! Black Hole accretion parameters
   namelist/sink_accretion_params/accretion_type,acc_sink_boost,bondi_use_vrel,use_rho_inf &
        & ,eddington_cap,sink_b_spline_order,bondi_use_gas_mass,use_bondi_lambda &
@@ -1463,6 +1466,17 @@ subroutine m_read_params(pst)
   if(sink_form.and.sink_density_threshold<=0)then
      write(*,*)'Error: sink_form=.true. needs sink_density_threshold > 0'
      write(*,*)'Currently sink_density_threshold=',sink_density_threshold
+     nml_ok=.false.
+  endif
+
+  if(sink.and.sink_merge.and.(sink_merge_type<1.or.sink_merge_type>2))then
+     write(*,*)'Error: sink_merge_type must be 1 (proximity and bound) or 2 (proximity only)'
+     write(*,*)'Currently sink_merge_type=',sink_merge_type
+     nml_ok=.false.
+  endif
+  if(sink.and.sink_merge.and.(sink_merge_radius<=0d0.or.sink_merge_radius>2d0))then
+     write(*,*)'Error: sink_merge_radius must be in (0,2] cells'
+     write(*,*)'Currently sink_merge_radius=',sink_merge_radius
      nml_ok=.false.
   endif
 
@@ -2248,6 +2262,8 @@ subroutine m_read_params(pst)
   s%r%sink_form = sink_form
   s%r%nstep_per_sink = nstep_per_sink
   s%r%sink_merge = sink_merge
+  s%r%sink_merge_type = sink_merge_type
+  s%r%sink_merge_radius = sink_merge_radius
   s%r%sink_refine = sink_refine
   s%r%sink_dump = sink_dump
   s%r%sink_b_spline_order = sink_b_spline_order

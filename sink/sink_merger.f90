@@ -70,6 +70,10 @@ contains
 
     if(pst%s%g%myid==1.and.pst%s%r%verbose) write(*,*) 'Entering sink merger...'
 
+#if NDIM==3
+    if(pst%s%r%verbose_sink .and. ilevel == pst%s%r%nlevelmax) call log_sink_distances(pst%s, pst%s%sink, ilevel)
+#endif
+
     ! Step 1: Deposit sink IDs to grid
     call sink_id_deposition(pst%s, pst%s%sink, ilevel)
 
@@ -402,6 +406,91 @@ contains
   end subroutine deduplicate_collisions
 
   !==============================================================================
+  ! Log all sink pairs within nlog_cells cells, for diagnostics only
+  !==============================================================================
+  subroutine log_sink_distances(s, p, ilevel)
+    use ramses_commons, only: ramses_t
+    use pm_commons, only: part_t
+    implicit none
+    type(ramses_t)::s
+    type(part_t)::p
+    integer::ilevel
+
+    integer, parameter :: nlog_cells = 8, nval = 8
+    integer::ipart, ilev, i, j, idim, n_local, n_total
+    real(kind=8)::dx_loc, separation, dv
+    real(kind=8),dimension(1:3)::dpos
+    real(kind=8),allocatable,dimension(:,:)::sbuf, rbuf
+#ifndef WITHOUTMPI
+    integer::ierr
+    integer,allocatable,dimension(:)::recvcounts, displs
+#endif
+
+    dx_loc = s%r%boxlen/2**ilevel
+
+    n_local = 0
+    do ilev = lbound(p%headp,1), s%r%nlevelmax
+       do ipart = p%headp(ilev), p%tailp(ilev)
+          if(p%mp(ipart) > 0.0d0) n_local = n_local + 1
+       end do
+    end do
+
+    allocate(sbuf(1:nval, 1:max(n_local,1)))
+    n_local = 0
+    do ilev = lbound(p%headp,1), s%r%nlevelmax
+       do ipart = p%headp(ilev), p%tailp(ilev)
+          if(p%mp(ipart) <= 0.0d0) cycle
+          n_local = n_local + 1
+          sbuf(1, n_local) = dble(p%idp(ipart))
+          sbuf(2, n_local) = dble(ilev)
+          sbuf(3:5, n_local) = p%xp(ipart, 1:3)
+          sbuf(6:8, n_local) = p%vp(ipart, 1:3)
+       end do
+    end do
+
+#ifndef WITHOUTMPI
+    allocate(recvcounts(1:s%g%ncpu), displs(1:s%g%ncpu))
+    call MPI_ALLGATHER(nval*n_local, 1, MPI_INTEGER, recvcounts, 1, MPI_INTEGER, MPI_COMM_WORLD, ierr)
+    displs(1) = 0
+    do i = 2, s%g%ncpu
+       displs(i) = displs(i-1) + recvcounts(i-1)
+    end do
+    n_total = (displs(s%g%ncpu) + recvcounts(s%g%ncpu))/nval
+    allocate(rbuf(1:nval, 1:max(n_total,1)))
+    call MPI_GATHERV(sbuf, nval*n_local, MPI_DOUBLE_PRECISION, rbuf, recvcounts, displs, &
+         & MPI_DOUBLE_PRECISION, 0, MPI_COMM_WORLD, ierr)
+    deallocate(recvcounts, displs)
+#else
+    n_total = n_local
+    allocate(rbuf(1:nval, 1:max(n_total,1)))
+    rbuf(:, 1:n_total) = sbuf(:, 1:n_total)
+#endif
+
+    if(s%g%myid == 1)then
+       do i = 1, n_total
+          do j = i+1, n_total
+             dpos = rbuf(3:5, i) - rbuf(3:5, j)
+             do idim = 1, 3
+                if(s%r%periodic(idim))then
+                   if(dpos(idim) >  0.5d0*s%r%box_size(idim)) dpos(idim) = dpos(idim) - s%r%box_size(idim)
+                   if(dpos(idim) < -0.5d0*s%r%box_size(idim)) dpos(idim) = dpos(idim) + s%r%box_size(idim)
+                endif
+             end do
+             separation = norm2(dpos)
+             if(separation >= nlog_cells*dx_loc) cycle
+             dv = norm2(rbuf(6:8, i) - rbuf(6:8, j))
+             write(*,'(" Sink dist ",I0,"-",I0," lev=",I0,",",I0," t=",ES12.5," sep=",ES10.3," sep/dx=",ES10.3," dv=",ES10.3)') &
+                  & nint(rbuf(1, i)), nint(rbuf(1, j)), nint(rbuf(2, i)), nint(rbuf(2, j)), &
+                  & s%g%texp, separation, separation/dx_loc, dv
+          end do
+       end do
+    endif
+
+    deallocate(sbuf, rbuf)
+
+  end subroutine log_sink_distances
+
+  !==============================================================================
   ! Gather sink physical data
   !==============================================================================
   subroutine gather_sink_data(s, p, n_pairs)
@@ -501,12 +590,13 @@ contains
     integer::ilevel, n_total, n_filtered
 
     integer::i, idim
-    real(kind=8)::dx_loc, factG
+    real(kind=8)::dx_loc, factG, r_merge
     real(kind=8)::separation, dvx, dvy, dvz, vel_squared
     real(kind=8)::total_mass, binding_criteria
     real(kind=8),dimension(1:3)::dpos
 
     dx_loc = s%r%boxlen/2**ilevel
+    r_merge = s%r%sink_merge_radius*dx_loc
     factG = 1.0d0
     if(s%r%cosmo) factG = 3.0d0/4.0d0/twopi * s%g%omega_m * s%g%aexp
 
@@ -531,20 +621,31 @@ contains
        end do
        separation = norm2(dpos)
 
-       if (separation < dx_loc) then
+       if(s%r%verbose_sink .and. s%g%myid==1)then
+          dvx = vel1(1, i) - vel2(1, i)
+          dvy = vel1(2, i) - vel2(2, i)
+          dvz = vel1(3, i) - vel2(3, i)
+          vel_squared = dvx*dvx + dvy*dvy + dvz*dvz
+          binding_criteria = (factG*(mass1(i)+mass2(i)))/dx_loc*max(1.0d0-(separation/r_merge)**2,0.0d0)
+          write(*,'(" Sink pair ",I0,"-",I0," lev=",I0," sep/dx=",ES10.3," v2=",ES10.3," vbind2=",ES10.3," merge=",L1)') &
+               & all_id1(i), all_id2(i), ilevel, separation/dx_loc, vel_squared, binding_criteria, &
+               & separation < r_merge .and. (s%r%sink_merge_type == 2 .or. vel_squared < binding_criteria)
+       endif
+
+       if (separation < r_merge .and. s%r%sink_merge_type == 1) then
           dvx = vel1(1, i) - vel2(1, i)
           dvy = vel1(2, i) - vel2(2, i)
           dvz = vel1(3, i) - vel2(3, i)
           vel_squared = dvx*dvx + dvy*dvy + dvz*dvz
 
           total_mass = mass1(i) + mass2(i)
-          binding_criteria = (factG * total_mass) / dx_loc * (1.0d0 - (separation/dx_loc)**2)
+          binding_criteria = (factG * total_mass) / dx_loc * (1.0d0 - (separation/r_merge)**2)
 
           if (vel_squared >= binding_criteria) then
              all_id1(i) = 0
              all_id2(i) = 0
           endif
-       else
+       else if (separation >= r_merge) then
           all_id1(i) = 0
           all_id2(i) = 0
        endif
@@ -660,7 +761,13 @@ contains
              p%jp(j,1:3) = jnew(1:3)
              p%tm(j)     = s%g%texp
              p%idm(j)    = id_keep
-             write(*, '(" Sink ",I0," merged into sink ",I0)') id_delete, id_keep
+             if(s%r%verbose_sink)then
+                write(*, '(" Sink ",I0," merged into sink ",I0," t=",ES12.5," m1=",ES10.3," m2=",ES10.3, &
+                     & " sep=",ES10.3," dv=",ES10.3," x=",3ES13.5)') id_delete, id_keep, s%g%texp, m1, m2, &
+                     & norm2(rel(1:3)), norm2(vel2(1:3, i) - vel1(1:3, i)), com_position(1:3)
+             else
+                write(*, '(" Sink ",I0," merged into sink ",I0)') id_delete, id_keep
+             endif
           endif
        endif
 #endif
