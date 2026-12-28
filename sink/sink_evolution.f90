@@ -995,7 +995,8 @@ contains
     if(v_rel_mag<=0.0d0 .or. cs_gas<=0.0d0)return
 
     ! Calculate the mach number of the sink relative to the local gas
-    mach = v_rel_mag/cs_gas
+    ! (cs_gas includes the accretion boost, which is removed here)
+    mach = v_rel_mag/(cs_gas*dble(s%r%acc_sink_boost)**(1d0/3d0))
 
     ! Calculate the relative velocity direction
     v_rel_direction(1:ndim) = v_rel(1:ndim) / v_rel_mag

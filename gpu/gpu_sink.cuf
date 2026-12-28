@@ -576,7 +576,8 @@ contains
        v_rel(3) = vel_gas(3) - sink_vp(ipart, 3)
        v_rel_mag = sqrt(v_rel(1)**2 + v_rel(2)**2 + v_rel(3)**2)
        if (v_rel_mag > 0.0_dp .and. cs_gas > 0.0_dp) then
-          mach = v_rel_mag / cs_gas
+          ! cs_gas includes the accretion boost, which is removed here
+          mach = v_rel_mag * sqrt(boost_fac) / cs_gas
           ! Both regimes are singular at mach=1, so the Mach number is clamped away from it
           if (mach < 1.0_dp) then
              ! Subsonic; series at small mach avoids cancellation
@@ -1181,7 +1182,8 @@ contains
        v_rel(3) = vel_gas(3) - sink_vp(ipart, 3)
        v_rel_mag = sqrt(v_rel(1)**2 + v_rel(2)**2 + v_rel(3)**2)
        if (v_rel_mag > 0.0_dp .and. cs_gas > 0.0_dp) then
-          mach = v_rel_mag / cs_gas
+          ! cs_gas includes the accretion boost, which is removed here
+          mach = v_rel_mag * sqrt(boost_fac) / cs_gas
           ! Both regimes are singular at mach=1, so the Mach number is clamped away from it
           if (mach < 1.0_dp) then
              ! Subsonic; series at small mach avoids cancellation
