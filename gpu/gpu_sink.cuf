@@ -6,7 +6,7 @@ module sink_device
   use gpu_utils
   use cudafor
   use feedback_device, only: get_cell_by_key
-  use gpu_runner, only: grid, uold, unew, bold, rho, &
+  use gpu_runner, only: grid, uold, unew, bold, &
        & sink_xp, sink_vp, sink_mp, sink_tp, sink_jp, sink_idp, sink_tm, sink_idm
   implicit none
 
@@ -261,7 +261,7 @@ contains
     logical :: found
     real(kind=dp) :: xcen(3), xnei(3), x_rel(3), vv(3), v_rel(3), vp(3)
     real(kind=dp) :: w, d, e, ethermal, cs, mp, mtot
-    real(kind=dp) :: rho_gas, cs_gas, m_gas, rho_av_all, weighted_bondi, total_divergence
+    real(kind=dp) :: rho_gas, cs_gas, m_gas, weighted_bondi, total_divergence
     real(kind=dp) :: vel_gas(3)
     real(kind=dp) :: div_right, div_left, v_bondi, bondi_mass, rb, rb_max, r_rel
     real(kind=dp) :: rho_inf, dMBH, dMED
@@ -294,7 +294,7 @@ contains
     ! Accretion outputs, also read by friction and AGN feedback
     ! (zero when accretion is disabled, as on the CPU)
     rho_gas = 0.0_dp; vel_gas = 0.0_dp; cs_gas = 0.0_dp; m_gas = 0.0_dp
-    rho_av_all = 0.0_dp; weighted_bondi = 0.0_dp; total_divergence = 0.0_dp
+    weighted_bondi = 0.0_dp; total_divergence = 0.0_dp
     rho_inf = 0.0_dp; dMBH = 0.0_dp; dMED = 0.0_dp
 
     !===========================================
@@ -342,9 +342,6 @@ contains
        vel_gas(1:3) = vv(1:3) * w
        cs_gas       = cs * w
        m_gas        = d * w * vol_loc
-#ifdef GRAV
-       rho_av_all   = rho(icell, igrid) * w
-#endif
        ! Local mass divergence for Bleuler+14 flux accretion
        if (accretion_type == 2) then
           do idim = 1, 3
@@ -416,7 +413,6 @@ contains
     vel_gas(3)       = block_reduce_dp_sum(vel_gas(3))
     cs_gas           = block_reduce_dp_sum(cs_gas)
     m_gas            = block_reduce_dp_sum(m_gas)
-    rho_av_all       = block_reduce_dp_sum(rho_av_all)
     weighted_bondi   = block_reduce_dp_sum(weighted_bondi)
     total_divergence = block_reduce_dp_sum(total_divergence)
 
@@ -580,7 +576,8 @@ contains
        v_rel(3) = vel_gas(3) - sink_vp(ipart, 3)
        v_rel_mag = sqrt(v_rel(1)**2 + v_rel(2)**2 + v_rel(3)**2)
        if (v_rel_mag > 0.0_dp .and. cs_gas > 0.0_dp) then
-          mach = v_rel_mag / cs_gas
+          ! cs_gas includes the accretion boost, which is removed here
+          mach = v_rel_mag * sqrt(boost_fac) / cs_gas
           ! Both regimes are singular at mach=1, so the Mach number is clamped away from it
           if (mach < 1.0_dp) then
              ! Subsonic; series at small mach avoids cancellation
@@ -596,7 +593,7 @@ contains
              fI = 0.5_dp * log(mach_c**2 - 1.0_dp) + 4.0_dp
           endif
           ! Drag acceleration, limited so drag can at most cancel the relative velocity
-          drag_accel = fI * 4.0_dp * pi * factG**2 * sink_mp(ipart) * rho_av_all / v_rel_mag**2
+          drag_accel = fI * 4.0_dp * pi * factG**2 * sink_mp(ipart) * rho_gas / v_rel_mag**2
           dv_drag = min(drag_accel * dtnew, v_rel_mag)
           sink_vp(ipart, 1) = sink_vp(ipart, 1) + dv_drag * v_rel(1) / v_rel_mag
           sink_vp(ipart, 2) = sink_vp(ipart, 2) + dv_drag * v_rel(2) / v_rel_mag
@@ -778,7 +775,7 @@ contains
     real(kind=dp) :: xcen(3), xsink(3), xoff(3), xnei(3), x_rel(3), vv(3), v_rel(3), vp(3), p_jet(3)
     real(kind=dp) :: dx_cell, vol_cell, vol_pt, vol_nei, xnei_min, xnei_max
     real(kind=dp) :: d, e, ethermal, cs, mp, mtot, dm, dvol
-    real(kind=dp) :: rho_gas, cs_gas, m_gas, rho_av_all
+    real(kind=dp) :: rho_gas, cs_gas, m_gas
     real(kind=dp) :: vel_gas(3)
     real(kind=dp) :: v_bondi, bondi_mass, rb, rb_max, r_acc
     real(kind=dp) :: rho_inf, dMBH, dMED
@@ -838,7 +835,7 @@ contains
 
     ! Accretion outputs, also read by friction and AGN feedback
     ! (zero when accretion is disabled, as on the CPU)
-    rho_gas = 0.0_dp; vel_gas = 0.0_dp; cs_gas = 0.0_dp; m_gas = 0.0_dp; rho_av_all = 0.0_dp
+    rho_gas = 0.0_dp; vel_gas = 0.0_dp; cs_gas = 0.0_dp; m_gas = 0.0_dp
     rho_inf = 0.0_dp; dMBH = 0.0_dp; dMED = 0.0_dp
 
     !-------------------------------------------
@@ -939,9 +936,6 @@ contains
        vel_gas(1:3) = vv(1:3) / real(nSKnei, kind=dp)
        cs_gas       = cs / real(nSKnei, kind=dp)
        m_gas        = d * vol_pt
-#ifdef GRAV
-       rho_av_all   = rho(icelln, igridn) / real(nSKnei, kind=dp)
-#endif
     endif
 
     rho_gas    = block_reduce_dp_sum(rho_gas)
@@ -950,7 +944,6 @@ contains
     vel_gas(3) = block_reduce_dp_sum(vel_gas(3))
     cs_gas     = block_reduce_dp_sum(cs_gas)
     m_gas      = block_reduce_dp_sum(m_gas)
-    rho_av_all = block_reduce_dp_sum(rho_av_all)
 
     !-------------------------------------------
     ! Rate: compute and limit the accretion rate
@@ -1189,7 +1182,8 @@ contains
        v_rel(3) = vel_gas(3) - sink_vp(ipart, 3)
        v_rel_mag = sqrt(v_rel(1)**2 + v_rel(2)**2 + v_rel(3)**2)
        if (v_rel_mag > 0.0_dp .and. cs_gas > 0.0_dp) then
-          mach = v_rel_mag / cs_gas
+          ! cs_gas includes the accretion boost, which is removed here
+          mach = v_rel_mag * sqrt(boost_fac) / cs_gas
           ! Both regimes are singular at mach=1, so the Mach number is clamped away from it
           if (mach < 1.0_dp) then
              ! Subsonic; series at small mach avoids cancellation
@@ -1205,7 +1199,7 @@ contains
              fI = 0.5_dp * log(mach_c**2 - 1.0_dp) + 4.0_dp
           endif
           ! Drag acceleration, limited so drag can at most cancel the relative velocity
-          drag_accel = fI * 4.0_dp * pi * factG**2 * sink_mp(ipart) * rho_av_all / v_rel_mag**2
+          drag_accel = fI * 4.0_dp * pi * factG**2 * sink_mp(ipart) * rho_gas / v_rel_mag**2
           dv_drag = min(drag_accel * dtnew, v_rel_mag)
           sink_vp(ipart, 1) = sink_vp(ipart, 1) + dv_drag * v_rel(1) / v_rel_mag
           sink_vp(ipart, 2) = sink_vp(ipart, 2) + dv_drag * v_rel(2) / v_rel_mag

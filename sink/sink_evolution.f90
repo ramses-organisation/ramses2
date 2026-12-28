@@ -81,7 +81,7 @@ contains
     real(kind=8),dimension(1:ndim)::x_rel
     real(kind=8)::r_rel,dmacc_loc
     type(msg_large_realdp)::dummy_large_realdp
-    real(kind=8)::dMBH_overdt,dMED_overdt,cs_gas,rho_inf,rho_av_all
+    real(kind=8)::dMBH_overdt,dMED_overdt,rho_gas,cs_gas,rho_inf
     real(kind=8)::fbk_ener_agn,fbk_mom_agn
     real(kind=8),dimension(1:ndim)::vel_gas
     logical::output_file
@@ -194,7 +194,7 @@ contains
        ! read defined values even when accretion is disabled or the
        ! accretion region is off-grid
        dmacc_loc=0.0d0; dMBH_overdt=0.0d0; dMED_overdt=0.0d0
-       rho_inf=0.0d0; cs_gas=0.0d0; vel_gas=0.0d0; rho_av_all=0.0d0
+       rho_inf=0.0d0; rho_gas=0.0d0; cs_gas=0.0d0; vel_gas=0.0d0
        fbk_mom_agn=0.0d0; fbk_ener_agn=0.0d0
 
        !-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-
@@ -203,7 +203,7 @@ contains
        if(r%accretion_type>0)then
           call sink_accretion(s,p,ilevel,ipart,dx_loc,vol_loc,nBHnei,scale_l,scale_t,scale_d, &
                &              factG,lambda_sonic,dmacc_loc,dMBH_overdt,dMED_overdt, &
-               &              rho_inf,cs_gas,vel_gas,rho_av_all)
+               &              rho_inf,rho_gas,cs_gas,vel_gas)
           macc_loc = macc_loc + dmacc_loc
        endif
 
@@ -211,7 +211,7 @@ contains
        ! Dynamics
        !-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=
        if(r%drag_sink)then
-          call dynamical_friction(s,p,g%dtnew(ilevel),ipart,rho_av_all,cs_gas,vel_gas,factG)
+          call dynamical_friction(s,p,g%dtnew(ilevel),ipart,rho_gas,cs_gas,vel_gas,factG)
        endif
 
        !-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-
@@ -263,7 +263,7 @@ contains
   !##############################################################################
   subroutine sink_accretion(s,p,ilevel,ipart,dx_loc,vol_loc,nBHnei,scale_l,scale_t,scale_d, &
        &                    factG,lambda_sonic,macc_loc,dMBH_overdt,dMED_overdt, &
-       &                    rho_inf,cs_gas,vel_gas,rho_av_all)
+       &                    rho_inf,rho_gas,cs_gas,vel_gas)
     use constants
     use amr_parameters, only: ndim, twotondim
     use hydro_parameters, only: nvar, nener
@@ -278,7 +278,7 @@ contains
     real(kind=8)::scale_l,scale_t,scale_d,factG
     real(kind=8)::dx_loc,vol_loc
     real(kind=8)::macc_loc,lambda_sonic
-    real(kind=8)::dMBH_overdt,dMEd_overdt,rho_inf,cs_gas,rho_av_all
+    real(kind=8)::dMBH_overdt,dMEd_overdt,rho_inf,rho_gas,cs_gas
     real(kind=8),dimension(1:ndim)::vel_gas
     !==================================================================
     ! This is the RAMSES routine for sink (black hole) particle accretion.
@@ -300,7 +300,7 @@ contains
     real(kind=8),dimension(1:ndim)::p_acc,l_acc
     real(kind=8),dimension(1:nvar)::passive_acc
     integer::j,icelln,igridn,idim
-    real(kind=8)::d,e,ethermal,r2_sink,v_bondi,cs,rho_gas,velocity
+    real(kind=8)::d,e,ethermal,r2_sink,v_bondi,cs,velocity
     real(kind=8)::weight,r_rel
     real(kind=8)::d_acc,m_gas,bondi_mass
     real(kind=8)::weighted_bondi
@@ -344,7 +344,6 @@ contains
 
     ! Initialise sink information at zero
     rho_gas=0d0; vel_gas=0d0; cs_gas=0d0; m_gas=0d0; weighted_bondi=0d0; total_divergence=0d0
-    rho_av_all=0d0
 
     !-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-
     ! Collect local gas information
@@ -402,9 +401,6 @@ contains
        vel_gas(1:ndim)  = vel_gas(1:ndim) + vv(1:ndim) * weight
        cs_gas           = cs_gas          + cs         * weight
        m_gas            = m_gas           + d          * weight * vol_loc
-#ifdef GRAV
-       rho_av_all       = rho_av_all      + m%rho(icelln,igridn) * weight
-#endif
        if(r%accretion_type==2)then
           ! Compute local mass divergence for Bleuler+14 flux accretion
           div_cell = 0
@@ -966,7 +962,7 @@ contains
   !##############################################################################
   !##############################################################################
   !##############################################################################
-  subroutine dynamical_friction(s,p,dt,ipart,rho_av_all,cs_gas,vel_gas,factG)
+  subroutine dynamical_friction(s,p,dt,ipart,rho_gas,cs_gas,vel_gas,factG)
     use constants
     use amr_parameters, only: ndim, twotondim
     use hydro_parameters, only: nvar
@@ -977,7 +973,7 @@ contains
     type(ramses_t)::s
     type(part_t)::p
     integer::ipart
-    real(kind=8)::dt,rho_av_all,cs_gas,factG
+    real(kind=8)::dt,rho_gas,cs_gas,factG
     real(kind=8),dimension(1:ndim)::vel_gas
     !==================================================================
     ! This is the RAMSES routine for dynamical friction, with the goal
@@ -999,7 +995,8 @@ contains
     if(v_rel_mag<=0.0d0 .or. cs_gas<=0.0d0)return
 
     ! Calculate the mach number of the sink relative to the local gas
-    mach = v_rel_mag/cs_gas
+    ! (cs_gas includes the accretion boost, which is removed here)
+    mach = v_rel_mag/(cs_gas*dble(s%r%acc_sink_boost)**(1d0/3d0))
 
     ! Calculate the relative velocity direction
     v_rel_direction(1:ndim) = v_rel(1:ndim) / v_rel_mag
@@ -1022,7 +1019,7 @@ contains
 
     ! Drag acceleration: force F = 4 pi I (G M)^2 rho / v_rel^2 divided
     ! by the sink mass
-    drag_accel = I * 4.0d0*pi *factG**2 * p%mp(ipart) * rho_av_all / v_rel_mag**2
+    drag_accel = I * 4.0d0*pi *factG**2 * p%mp(ipart) * rho_gas / v_rel_mag**2
 
     ! Limit the kick so drag can at most cancel the relative velocity
     dv_drag = min(drag_accel * dt, v_rel_mag)

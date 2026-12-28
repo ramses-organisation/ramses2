@@ -127,7 +127,7 @@ contains
     integer::i,j,k,ind,ipart,idim,istep,istep_old,igrid,icell,igridn,icelln,ilev_cell
     real(kind=8),dimension(1:3)::xcen,xnei,xsink,x_rel,vv,v_rel,jet_direction,p_jet
     real(kind=8)::d,e,ethermal,cs,dm,dvol
-    real(kind=8)::rho_gas,cs_gas,m_gas,rho_av_all,rho_inf
+    real(kind=8)::rho_gas,cs_gas,m_gas,rho_inf
     real(kind=8),dimension(1:ndim)::vel_gas
     real(kind=8)::velocity,v_bondi,bondi_mass,r2_sink
     real(kind=8)::dMBH_overdt,dMED_overdt
@@ -310,7 +310,7 @@ contains
        !-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-
        ! Collect all sample points from hash table
        !-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=
-       rho_gas=0d0; vel_gas=0d0; cs_gas=0d0; m_gas=0d0; rho_av_all=0d0
+       rho_gas=0d0; vel_gas=0d0; cs_gas=0d0; m_gas=0d0
        do j=1,nSKnei
 
           ! Compute sample point coordinates
@@ -385,9 +385,6 @@ contains
           vel_gas(1:ndim) = vel_gas(1:ndim) + vv(1:ndim) / dble(nSKnei)
           cs_gas          = cs_gas          + cs         / dble(nSKnei)
           m_gas           = m_gas           + d          * vol_pt
-#ifdef GRAV
-          rho_av_all      = rho_av_all      + m%rho(icelln,igridn) / dble(nSKnei)
-#endif
        end do
 
        !-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-
@@ -629,7 +626,7 @@ contains
        ! Dynamics
        !-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=
        if(r%drag_sink)then
-          call dynamical_friction(s,p,dt_loc,ipart,rho_av_all,cs_gas,vel_gas,factG)
+          call dynamical_friction(s,p,dt_loc,ipart,rho_gas,cs_gas,vel_gas,factG)
        endif
 
        !-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-
