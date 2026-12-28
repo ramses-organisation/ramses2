@@ -56,7 +56,8 @@ subroutine build_grid_halo(mdl,m,capacity,periodic,first,last,debug)
   logical::periodic(3)
   logical,intent(in)::debug
 #ifndef WITHOUTMPI
-  integer::l,ncpu,nr,base,nwork,info
+  integer::l,ncpu,nr,base,nwork,info,nlevels
+  integer(kind=8)::max_keys
   integer(kind=8),allocatable::keys_out(:,:)
   integer,allocatable::work(:)
 
@@ -73,10 +74,19 @@ subroutine build_grid_halo(mdl,m,capacity,periodic,first,last,debug)
      return
   endif
   if(.not.allocated(h%request))allocate(h%request(2*ncpu))
-  nwork=max(1,int(min(int(capacity-nr,8),(3_8**ndim-1)*maxval(m%tail(first:last)-m%head(first:last)+1))))
+  nlevels=1
+  if(m%multigrid)then
+     ! Use a common bound on incoming requests, even on ranks with no octs.
+     max_keys=min(int(capacity,8),2_8*ndim*m%ngridmax)
+     if((ncpu-1)*max_keys<=huge(1)/max(ndim,twotondim))nlevels=last-first+1
+     nwork=int(min(int(capacity-nr,8),2*ndim*sum(int(max(0,m%tail(first:last)-m%head(first:last)+1),8))))
+  else
+     nwork=int(min(int(capacity-nr,8),(3_8**ndim-1)*maxval(m%tail(first:last)-m%head(first:last)+1)))
+  endif
+  nwork=max(1,nwork)
   allocate(keys_out(ndim,nwork),work(nwork))
-  do l=first,last
-     call build_halo_level(mdl,m,l,periodic,ncpu,capacity,nr,keys_out,work)
+  do l=first,last,nlevels
+     call build_halo_levels(mdl,m,l,l+nlevels-1,periodic,ncpu,capacity,nr,keys_out,work)
   end do
   deallocate(keys_out,work)
   ! Most keys held by any rank, for the memory report.
@@ -198,129 +208,155 @@ contains
   end subroutine add_key
 end subroutine collect_halo_keys
 
-subroutine build_halo_level(mdl,m,l,periodic,ncpu,cap,nr,keys_out,work)
+subroutine build_halo_levels(mdl,m,first,last,periodic,ncpu,cap,nr,keys_out,work)
   implicit none
   type(mdl_t)::mdl
   type(mesh_t)::m
-  integer::l,ncpu,cap,nr,ns
+  integer::first,last,ncpu,cap,nr,ns
   logical::periodic(3)
   integer(kind=8)::keys_out(:,:),key(0:ndim)
   integer(kind=8),allocatable::keys_in(:,:)
-  integer,allocatable::idx(:)
+  integer,allocatable::idx(:),outgoing(:,:,:),incoming(:,:,:)
   integer::work(:)
   integer::nreq(ncpu),nin(ncpu),qoff(0:ncpu),ioff(0:ncpu),next(ncpu)
-  integer::outgoing(m%halo%order,ncpu),incoming(m%halo%order,ncpu)
-  integer::i,j,k,r,nout,nkeys,np,info,base,order
-  logical::truncated,local(m%halo%order)
+  integer::i,j,k,l,r,nout,nkeys,np,info,base,order,norder,ncount,nvalid(first:last)
+  logical::truncated,local(m%halo%order,first:last),complete(m%halo%order,first:last)
 
-  associate(a=>m%halo%level(l))
   base=m%ngridmax+m%ncachemax
+  norder=m%halo%order
+  allocate(outgoing(norder,first:last,ncpu),incoming(norder,first:last,ncpu))
   nout=0
-  nreq=0
-  truncated=.false.
-  key(0)=l
-  do order=1,m%halo%order
-     if(.not.truncated)then
-        call collect_halo_keys(m,l,periodic,order,base+nr,cap-nr,work,nout,nreq,truncated)
-     endif
-     outgoing(order,:)=nreq
-     local(order)=.not.truncated
-  end do
-  allocate(a%slot(nout))
-  ! Group Cartesian keys by owner in the same order as gpu_halo_build.
-  qoff(0)=0
-  do r=1,ncpu
-     qoff(r)=qoff(r-1)+nreq(r)
-  end do
-  next=qoff(0:ncpu-1)
-  do i=1,nout
-     r=work(i)
-     next(r)=next(r)+1
-     key(1:ndim)=m%grid(base+nr+i)%ckey
-     keys_out(:,next(r))=key(1:ndim)
-     a%slot(i)=next(r)
-     call hash_free(m%halo_dict,key)
+  do l=first,last
+     associate(a=>m%halo%level(l))
+     a%first=nr+nout+1
+     nreq=0
+     truncated=.false.
+     do order=1,norder
+        if(.not.truncated)then
+           call collect_halo_keys(m,l,periodic,order,base+nr,cap-nr,work,nout,nreq,truncated)
+        endif
+        outgoing(order,l,:)=nreq
+        local(order,l)=.not.truncated
+     end do
+     a%known=nr+nout
+     allocate(a%slot(a%known-a%first+1))
+     end associate
   end do
 
-  ! All ranks must agree before transferring keys, including empty ranks.
-  order=m%halo%order
-  call MPI_ALLTOALL(outgoing,order,MPI_INTEGER,incoming,order,MPI_INTEGER,MPI_COMM_WORLD,info)
-  nin=incoming(order,:)
-  ! Multiple ranks may need the same oct. Size exports from the requests,
-  ! independently of the fixed number of keys stored on the receiving side.
-  if(sum(int(nin,8))>huge(1)/max(ndim,twotondim))call mdl_abort(mdl)
-  nkeys=sum(nin)
-  allocate(keys_in(ndim,max(1,nkeys)),idx(max(1,nkeys)))
+  ! Within each peer the levels are consecutive, so the keys need no level tag.
+  ncount=size(local)
+  call MPI_ALLTOALL(outgoing,ncount,MPI_INTEGER,incoming,ncount,MPI_INTEGER,MPI_COMM_WORLD,info)
+  if(sum(int(incoming(norder,:,:),8))>huge(1)/max(ndim,twotondim))call mdl_abort(mdl)
+  nreq=sum(outgoing(norder,:,:),dim=1)
+  nin=sum(incoming(norder,:,:),dim=1)
+  qoff(0)=0
   ioff(0)=0
   do r=1,ncpu
+     qoff(r)=qoff(r-1)+nreq(r)
      ioff(r)=ioff(r-1)+nin(r)
   end do
+  next=qoff(0:ncpu-1)
+  k=0
+  do l=first,last
+     key(0)=l
+     associate(a=>m%halo%level(l))
+     do i=1,size(a%slot)
+        k=k+1
+        r=work(k)
+        next(r)=next(r)+1
+        key(1:ndim)=m%grid(base+nr+k)%ckey
+        keys_out(:,next(r))=key(1:ndim)
+        a%slot(i)=next(r)
+        call hash_free(m%halo_dict,key)
+     end do
+     end associate
+  end do
+
+  ! Multiple ranks may need the same oct. Size exports from the requests.
+  nkeys=ioff(ncpu)
+  allocate(keys_in(ndim,max(1,nkeys)),idx(max(1,nkeys)))
   call MPI_ALLTOALLV(keys_out,ndim*nreq,ndim*qoff(0:ncpu-1),MPI_INTEGER8, &
        keys_in,ndim*nin,ndim*ioff(0:ncpu-1),MPI_INTEGER8,MPI_COMM_WORLD,info)
-  do i=1,nkeys
-     key(1:ndim)=keys_in(:,i)
-     idx(i)=hash_getp(m%grid_dict,key)
+  nvalid=0
+  do r=1,ncpu
+     k=ioff(r-1)
+     do l=first,last
+        key(0)=l
+        do i=k+1,k+incoming(norder,l,r)
+           key(1:ndim)=keys_in(:,i)
+           idx(i)=hash_getp(m%grid_dict,key)
+           if(idx(i)>0)nvalid(l)=nvalid(l)+1
+        end do
+        k=k+incoming(norder,l,r)
+     end do
   end do
   ! After grouping, the owner array is free to receive the replies.
   call MPI_ALLTOALLV(idx,nin,ioff,MPI_INTEGER,work,nreq,qoff,MPI_INTEGER,MPI_COMM_WORLD,info)
   deallocate(keys_in)
-  np=count(nreq+nin>0)
-  allocate(a%peer(np),a%recv(0:np),a%send(0:np),a%index(count(idx(1:nkeys)>0)))
-  allocate(a%recv_count(order,np),a%send_count(order,np))
-  call MPI_ALLREDUCE(local,a%complete,order,MPI_LOGICAL,MPI_LAND,MPI_COMM_WORLD,info)
+  call MPI_ALLREDUCE(local,complete,ncount,MPI_LOGICAL,MPI_LAND,MPI_COMM_WORLD,info)
 
-  ! Compact in stencil order. The reply positions now hold the slots
-  ! in message order. Absent keys have no payload.
-  a%first=nr+1
-  a%known=nr+nout
-  k=a%known
-  do i=1,nout
-     j=a%slot(i)
-     key(1:ndim)=keys_out(:,j)
-     if(work(j)>0)then
-        nr=nr+1
-        m%grid(base+nr)%ckey=key(1:ndim)
-        work(j)=base+nr
-        call hash_setp(m%halo_dict,key,base+nr)
-     else if(work(j)==0)then
-        m%grid(base+k)%ckey=key(1:ndim)
-        call hash_setp(m%halo_dict,key,-1)
-        k=k-1
-     else
-        call mdl_abort(mdl)
-     endif
-  end do
+  do l=first,last
+     associate(a=>m%halo%level(l))
+     a%complete(1:norder)=complete(:,l)
+     nreq=outgoing(norder,l,:)
+     nin=incoming(norder,l,:)
+     np=count(nreq+nin>0)
+     allocate(a%peer(np),a%recv(0:np),a%send(0:np),a%index(nvalid(l)))
+     allocate(a%recv_count(norder,np),a%send_count(norder,np))
 
-  a%recv(0)=0
-  a%send(0)=0
-  k=0
-  ns=0
-  np=0
-  do r=1,ncpu
-     if(nreq(r)+nin(r)==0)cycle
-     np=np+1
-     a%peer(np)=r
-     do order=1,m%halo%order
-        a%recv_count(order,np)=count(work(qoff(r-1)+1:qoff(r-1)+outgoing(order,r))>0)
-        a%send_count(order,np)=count(idx(ioff(r-1)+1:ioff(r-1)+incoming(order,r))>0)
+     ! Compact in stencil order. Absent keys have no payload.
+     key(0)=l
+     k=a%known
+     do i=1,size(a%slot)
+        j=a%slot(i)
+        key(1:ndim)=keys_out(:,j)
+        if(work(j)>0)then
+           nr=nr+1
+           m%grid(base+nr)%ckey=key(1:ndim)
+           work(j)=base+nr
+           call hash_setp(m%halo_dict,key,base+nr)
+        else if(work(j)==0)then
+           m%grid(base+k)%ckey=key(1:ndim)
+           call hash_setp(m%halo_dict,key,-1)
+           k=k-1
+        else
+           call mdl_abort(mdl)
+        endif
      end do
-     do i=qoff(r-1)+1,qoff(r)
-        if(work(i)==0)cycle
-        k=k+1
-        a%slot(k)=work(i)
+
+     a%recv(0)=0
+     a%send(0)=0
+     k=0
+     ns=0
+     np=0
+     do r=1,ncpu
+        if(nreq(r)+nin(r)==0)cycle
+        np=np+1
+        a%peer(np)=r
+        do order=1,norder
+           a%recv_count(order,np)=count(work(qoff(r-1)+1:qoff(r-1)+outgoing(order,l,r))>0)
+           a%send_count(order,np)=count(idx(ioff(r-1)+1:ioff(r-1)+incoming(order,l,r))>0)
+        end do
+        do i=qoff(r-1)+1,qoff(r-1)+nreq(r)
+           if(work(i)==0)cycle
+           k=k+1
+           a%slot(k)=work(i)
+        end do
+        do i=ioff(r-1)+1,ioff(r-1)+nin(r)
+           if(idx(i)==0)cycle
+           ns=ns+1
+           a%index(ns)=idx(i)
+        end do
+        qoff(r-1)=qoff(r-1)+nreq(r)
+        ioff(r-1)=ioff(r-1)+nin(r)
+        a%recv(np)=k
+        a%send(np)=ns
      end do
-     do i=ioff(r-1)+1,ioff(r)
-        if(idx(i)==0)cycle
-        ns=ns+1
-        a%index(ns)=idx(i)
-     end do
-     a%recv(np)=k
-     a%send(np)=ns
+     a%last=nr
+     nr=a%known
+     end associate
   end do
-  a%last=nr
-  nr=a%known
-  end associate
-end subroutine build_halo_level
+end subroutine build_halo_levels
 #endif
 
 ! Use the same message for an oct fetched on demand or through the halo.
