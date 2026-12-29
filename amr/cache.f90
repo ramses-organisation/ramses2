@@ -57,7 +57,6 @@ subroutine build_grid_halo(mdl,m,capacity,periodic,first,last,debug)
   logical,intent(in)::debug
 #ifndef WITHOUTMPI
   integer::l,ncpu,nr,base,nwork,info,nlevels
-  integer(kind=8)::max_keys
   integer(kind=8),allocatable::keys_out(:,:)
   integer,allocatable::work(:)
 
@@ -76,9 +75,7 @@ subroutine build_grid_halo(mdl,m,capacity,periodic,first,last,debug)
   if(.not.allocated(h%request))allocate(h%request(2*ncpu))
   nlevels=1
   if(m%multigrid)then
-     ! Use a common bound on incoming requests, even on ranks with no octs.
-     max_keys=min(int(capacity,8),2_8*ndim*m%ngridmax)
-     if((ncpu-1)*max_keys<=huge(1)/max(ndim,twotondim))nlevels=last-first+1
+     nlevels=last-first+1
      nwork=int(min(int(capacity-nr,8),2*ndim*sum(int(max(0,m%tail(first:last)-m%head(first:last)+1),8))))
   else
      nwork=int(min(int(capacity-nr,8),(3_8**ndim-1)*maxval(m%tail(first:last)-m%head(first:last)+1)))
