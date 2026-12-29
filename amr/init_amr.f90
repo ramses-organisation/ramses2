@@ -189,7 +189,7 @@ subroutine init_amr(r,g,m,type)
      allocate(m%emissivity(1:twotondim,1:nrtgrp,1:m%ngridmax+m%ncachemax))
 #endif
 #ifdef DO_CR
-     allocate(m%cruold(1:twotondim,1:ncruvar,1:m%ngridmax+m%ncachemax))
+     allocate(m%cruold(1:twotondim,1:ncruvar,1:merge(size(m%uold,3),ngrid,r%cr)))
      allocate(m%crunew(1:twotondim,1:ncruvar,1:m%ngridmax+m%ncachemax))
 #endif
 #ifdef TURB

@@ -79,7 +79,7 @@ subroutine cr_upload_fine(s,ilevel)
   integer(kind=8),dimension(0:ndim)::hash_key
   integer,dimension(1:6,1:4)::hh
   real(kind=8)::average
-  type(msg_realdp)::dummy_realdp
+  type(msg_cr_realdp)::dummy_realdp
 
   hh(1,1:4)=(/1,3,5,7/)
   hh(2,1:4)=(/2,4,6,8/)
@@ -170,7 +170,7 @@ subroutine pack_flush_upload_cr(mesh,igrid,msg_size,msg_array)
   use amr_parameters, only: twotondim
   use cr_parameters, only: ncruvar
   use amr_commons, only: mesh_t
-  use cache_commons, only: msg_realdp
+  use cache_commons, only: msg_cr_realdp
   type(mesh_t)::mesh
   integer::igrid
   integer::msg_size
@@ -178,8 +178,11 @@ subroutine pack_flush_upload_cr(mesh,igrid,msg_size,msg_array)
 
 #ifdef DO_CR
   integer::ind,ivar
-  type(msg_realdp)::msg
+  type(msg_cr_realdp)::msg
 
+  msg%int4=0
+  msg%realdp_hydro=0.0d0
+  msg%realdp_mhd=0.0d0
   do ivar=1,ncruvar
      do ind=1,twotondim
         msg%realdp_cr(ind,ivar)=mesh%cruold(ind,ivar,igrid)
@@ -198,7 +201,7 @@ subroutine unpack_flush_upload_cr(mesh,igrid,msg_size,msg_array,hash_key)
   use amr_parameters, only: ndim, twotondim
   use cr_parameters, only: ncruvar
   use amr_commons, only: mesh_t
-  use cache_commons, only: msg_realdp
+  use cache_commons, only: msg_cr_realdp
   type(mesh_t)::mesh
   integer::igrid
   integer::msg_size
@@ -206,7 +209,7 @@ subroutine unpack_flush_upload_cr(mesh,igrid,msg_size,msg_array,hash_key)
   integer(kind=8),dimension(0:ndim)::hash_key
 
   integer::ind,ivar
-  type(msg_realdp)::msg
+  type(msg_cr_realdp)::msg
 
   mesh%grid(igrid)%lev=hash_key(0)
   mesh%grid(igrid)%ckey(1:ndim)=hash_key(1:ndim)
@@ -236,7 +239,7 @@ subroutine pack_fetch_cr(mesh,igrid,msg_size,msg_array)
   use hydro_parameters, only: nvar
   use cr_parameters, only: ncruvar
   use amr_commons, only: mesh_t
-  use cache_commons, only: msg_realdp
+  use cache_commons, only: msg_cr_realdp
   type(mesh_t)::mesh
   integer::igrid
   integer::msg_size
@@ -244,7 +247,7 @@ subroutine pack_fetch_cr(mesh,igrid,msg_size,msg_array)
 
 #ifdef HYDRO
   integer::ind,ivar
-  type(msg_realdp)::msg
+  type(msg_cr_realdp)::msg
 
   do ind=1,twotondim
      if(mesh%grid(igrid)%refined(ind))then
@@ -256,10 +259,13 @@ subroutine pack_fetch_cr(mesh,igrid,msg_size,msg_array)
 
   do ivar=1,nvar
      do ind=1,twotondim
-        msg%realdp(ind,ivar)=mesh%uold(ind,ivar,igrid)
+        msg%realdp_hydro(ind,ivar)=mesh%uold(ind,ivar,igrid)
      end do
   end do
 
+#ifdef MHD
+  msg%realdp_mhd=mesh%bold(:,:,igrid)
+#endif
 #ifdef DO_CR
   do ivar=1,ncruvar
      do ind=1,twotondim
@@ -282,7 +288,7 @@ subroutine unpack_fetch_cr(mesh,igrid,msg_size,msg_array,hash_key)
   use hydro_parameters, only: nvar
   use cr_parameters, only: ncruvar
   use amr_commons, only: mesh_t
-  use cache_commons, only: msg_realdp
+  use cache_commons, only: msg_cr_realdp
   type(mesh_t)::mesh
   integer::igrid
   integer::msg_size
@@ -291,7 +297,7 @@ subroutine unpack_fetch_cr(mesh,igrid,msg_size,msg_array,hash_key)
 
 #ifdef HYDRO
   integer::ind,ivar
-  type(msg_realdp)::msg
+  type(msg_cr_realdp)::msg
 
   mesh%grid(igrid)%lev=hash_key(0)
   mesh%grid(igrid)%ckey(1:ndim)=hash_key(1:ndim)
@@ -307,10 +313,13 @@ subroutine unpack_fetch_cr(mesh,igrid,msg_size,msg_array,hash_key)
 
   do ivar=1,nvar
      do ind=1,twotondim
-        mesh%uold(ind,ivar,igrid)=msg%realdp(ind,ivar)
+        mesh%uold(ind,ivar,igrid)=msg%realdp_hydro(ind,ivar)
      end do
   end do
 
+#ifdef MHD
+  mesh%bold(:,:,igrid)=msg%realdp_mhd
+#endif
 #ifdef DO_CR
   do ivar=1,ncruvar
      do ind=1,twotondim

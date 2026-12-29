@@ -2,7 +2,7 @@ The namelist block `&CR_PARAMS` is used to specify parameters controlling the co
 
 | Variable name | Fortran type | Default value  | Description      |
 |:------------------- |:-------|:----- |:------------------------- |
-| `cr_advect`         | `logical`   | `.false.`  | Turn on and off cosmic ray advection. It is off by default and should be turned on when cosmic ray sources are present in the simulation. |
+| `cr_advect`         | `logical`   | `.false.`  | Turn on and off cosmic ray advection. It is off by default and should be turned on when cosmic ray sources are present in the simulation. With the periodic MHD halo enabled, CR transport uses the same neighbours. Each reserved slot requires another `ndim` values per cell per CR group when `cr=.true.`. |
 | `cr_streaming_diffusion` | `logical` | `.false.` | Turn on and off cosmic ray streaming diffusion. When enabled, CRs stream along magnetic field lines at a velocity related to the Alfvén speed. |
 | `cr_streaming_heating`   | `logical` | `.false.` | Turn on and off the heating of the thermal gas by cosmic ray streaming. This represents the energy transfer from CRs to the gas via streaming instability damping. |
 | `cr_cooling`        | `logical`   | `.false.`  | Turn on and off cosmic ray energy losses (cooling). |

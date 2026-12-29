@@ -36,16 +36,16 @@ end subroutine r_cr_godunov_fine
 !###########################################################
 !###########################################################
 subroutine cr_godunov_fine(s,ilevel)
-  use amr_parameters, only: nsubgrid
+  use amr_parameters, only: ndim, nsubgrid
   use ramses_commons, only: ramses_t
   use cache_commons
   use cache
-  use marshal, only: pack_fetch_refine,unpack_fetch_refine
+  use cr_upload_module, only: pack_fetch_cr, unpack_fetch_cr
   use boundaries, only: init_bound_refine
   implicit none
   type(ramses_t)::s
   integer::ilevel
-  type(msg_large_realdp)::dummy_large_realdp
+  type(msg_cr_realdp)::dummy_cr
   !--------------------------------------------------------------------------
   ! This routine is a wrapper to the second order Godunov solver.
   ! Small grids (2x2x2) are gathered from level ilevel and sent to the
@@ -58,10 +58,11 @@ subroutine cr_godunov_fine(s,ilevel)
 
   associate(r=>s%r,g=>s%g,m=>s%m,mdl=>s%mdl)
 
-  call open_cache(mdl, m, pack_size=storage_size(dummy_large_realdp)/32, &
-       pack=pack_fetch_refine, unpack=unpack_fetch_refine, &
+  call open_cache(mdl, m, pack_size=storage_size(dummy_cr)/32, &
+       pack=pack_fetch_cr, unpack=unpack_fetch_cr, &
        init=init_flush_cr_godunov, flush=pack_flush_cr_godunov, &
-       combine=unpack_flush_cr_godunov, bound=init_bound_refine)
+       combine=unpack_flush_cr_godunov, bound=init_bound_refine, &
+       halo_level=ilevel, halo_order=ndim)
 
   ! Loop over active grids by blocks of nsubgrid**ndim octs
   do igrid=m%head(ilevel),m%tail(ilevel),nsubgrid**ndim
@@ -359,10 +360,10 @@ subroutine cr_godfine1(s,ind_grid,ilevel,h)
   real(kind=8),dimension(1:twotondim,1:6)::b2
   real(kind=8),dimension(1:twondim,1:twotondim,1:6)::b3
   logical,dimension(1:twondim)::refined
+  logical::periodic
   integer,dimension(1:3,1:6),save::shift=reshape(&
        & (/-1,0,0,1,0,0,0,-1,0,0,1,0,0,0,-1,0,0,1/),(/3,6/))
   integer::igridn,ind
-  integer,dimension(1:twondim)::igrid_son_nbor
   integer(kind=8),dimension(0:ndim)::hash_son_nbor
 #endif
   integer,dimension(1:ndim)::ckey_corner,ckey
@@ -376,7 +377,7 @@ subroutine cr_godfine1(s,ind_grid,ilevel,h)
 #endif
   real(kind=8),dimension(0:twondim  ,1:nvar)::u1    ! Hydro vars
   real(kind=8),dimension(1:twotondim,1:nvar)::u2
-  logical::okx,oky,okz,oknbor
+  logical::okx,oky,okz,oknbor,correct_flux
 
   i2min=0; i2max=0; j2min=0; j2max=0; k2min=0; k2max=0
   i3min=1; i3max=1; j3min=1; j3max=1; k3min=1; k3max=1
@@ -384,6 +385,10 @@ subroutine cr_godfine1(s,ind_grid,ilevel,h)
 
   associate(r=>s%r,g=>s%g,m=>s%m,mdl=>s%mdl,iecr=>s%r%iecr)
 
+  correct_flux=r%cr_nsubcycle.eq.1
+#ifdef MHD
+  periodic=r%nbound==0.and.all(r%periodic(1:ndim))
+#endif
   oneontwotondim = 1.d0/dble(twotondim)
 
   ! Mesh spacing in that level
@@ -548,11 +553,6 @@ subroutine cr_godfine1(s,ind_grid,ilevel,h)
               do inbor=0,twondim
                  igrid_nbor(inbor)=0
               end do
-#ifdef MHD
-              do inbor=1,twondim
-                 igrid_son_nbor(inbor)=0
-              end do
-#endif
               ! Get neighboring grid index with read-only cache
               call get_grid(s,hash_nbor,ichild,flush_cache=.false.,fetch_cache=.true.,lock=.true.)
 
@@ -561,17 +561,15 @@ subroutine cr_godfine1(s,ind_grid,ilevel,h)
               !----------------------------------------------------
               if(ichild==0)then
 
-                 ! Get parent father cell with read-write cache
-                 call get_parent_cell(s,hash_nbor,igrid,icell,flush_cache=.true.,fetch_cache=.true.,lock=.true.)
+                 call get_parent_cell(s,hash_nbor,igrid,icell,flush_cache=correct_flux,fetch_cache=.true.,lock=.true.)
                  if(igrid==0)then
                     write(*,*)'CR-GODUNOV: parent_cell should exist'
                     write(*,*)'PE ',g%myid,hash_nbor
                     call mdl_abort(mdl)
                  endif
 
-                 ! Get 2ndim neighboring father cells with read-write cache
                  ! Note that possible cache grids are locked inside the routine
-                 call get_twondim_nbor_parent_cell(s,hash_nbor,igrid_nbor,ind_nbor,flush_cache=.true.,fetch_cache=.true.)
+                 call get_twondim_nbor_parent_cell(s,hash_nbor,igrid_nbor,ind_nbor,flush_cache=correct_flux,fetch_cache=.true.)
                  oknbor=.true.
                  do inbor=0,twondim
                     oknbor=oknbor.and.(igrid_nbor(inbor)>0)
@@ -603,7 +601,9 @@ subroutine cr_godfine1(s,ind_grid,ilevel,h)
                  end do
                  ! Get neighboring children grids
                  hash_son_nbor(0)=ilevel
+                 refined=.false.
                  do inbor=1,twondim
+                    if(periodic.and..not.m%grid(igrid_nbor(inbor))%refined(ind_nbor(inbor)))cycle
                     hash_son_nbor(1:ndim)=hash_nbor(1:ndim)+shift(1:ndim,inbor)
                     ! Periodic boundary conditions
                     do idim=1,ndim
@@ -612,8 +612,8 @@ subroutine cr_godfine1(s,ind_grid,ilevel,h)
                           if(hash_son_nbor(idim)>=m%box_ckey_max(idim,ilevel))hash_son_nbor(idim)=m%box_ckey_min(idim,ilevel)
                        endif
                     enddo
-                    call get_grid(s,hash_son_nbor,igridn,flush_cache=.false.,fetch_cache=.true.,lock=.true.)
-                    igrid_son_nbor(inbor)=igridn
+                    ! No lock is needed as we copy the face values before the next lookup.
+                    call get_grid(s,hash_son_nbor,igridn,flush_cache=.false.,fetch_cache=.true.)
                     refined(inbor)=(igridn>0)
                     if(refined(inbor))then
                        do ind=1,twotondim
@@ -735,7 +735,7 @@ subroutine cr_godfine1(s,ind_grid,ilevel,h)
   ! Reset flux along direction at refined interfaces
   !-------------------------------------------------
   ncrvar=ncruvar+ncrgrp ! Number of CR vars, i.e. energy densities plus fluxes
-  if(r%cr_nsubcycle.eq.1) then
+  if(correct_flux)then
   do idim=1,ndim
      i0=0; j0=0; k0=0
      if(idim==1)i0=1
@@ -825,7 +825,7 @@ subroutine cr_godfine1(s,ind_grid,ilevel,h)
   !--------------------------------------
   ! Conservative update at level ilevel-1
   !--------------------------------------
-  if(r%cr_nsubcycle.eq.1) then
+  if(correct_flux)then
   ! Loop over dimensions
   do idim=1,ndim
      i0=0; j0=0; k0=0
@@ -959,7 +959,7 @@ subroutine cr_godfine1(s,ind_grid,ilevel,h)
      ! End loop over boundary octs
   end do
   ! End loop over dimensions
-  endif ! if(r%cr_nsubcycle.eq.1)
+  endif
 
   endif
 
@@ -1038,7 +1038,7 @@ subroutine pack_flush_cr_godunov(mesh,igrid,msg_size,msg_array)
   use hydro_parameters, only: nvar
   use cr_parameters, only: ncruvar
   use amr_commons, only: mesh_t
-  use cache_commons, only: msg_large_realdp
+  use cache_commons, only: msg_cr_realdp
   type(mesh_t)::mesh
   integer::igrid
   integer::msg_size
@@ -1046,8 +1046,10 @@ subroutine pack_flush_cr_godunov(mesh,igrid,msg_size,msg_array)
 
 #ifdef HYDRO
   integer::ind,ivar
-  type(msg_large_realdp)::msg
+  type(msg_cr_realdp)::msg
 
+  msg%int4=0
+  msg%realdp_mhd=0.0d0
   do ivar=1,nvar
      do ind=1,twotondim
         msg%realdp_hydro(ind,ivar)=mesh%unew(ind,ivar,igrid)
@@ -1076,7 +1078,7 @@ subroutine unpack_flush_cr_godunov(mesh,igrid,msg_size,msg_array,hash_key)
   use hydro_parameters, only: nvar
   use cr_parameters, only: ncruvar
   use amr_commons, only: mesh_t
-  use cache_commons, only: msg_large_realdp
+  use cache_commons, only: msg_cr_realdp
   type(mesh_t)::mesh
   integer::igrid
   integer::msg_size
@@ -1085,7 +1087,7 @@ subroutine unpack_flush_cr_godunov(mesh,igrid,msg_size,msg_array,hash_key)
 
 #ifdef HYDRO
   integer::ind,ivar
-  type(msg_large_realdp)::msg
+  type(msg_cr_realdp)::msg
 
   mesh%grid(igrid)%lev=hash_key(0)
   mesh%grid(igrid)%ckey(1:ndim)=hash_key(1:ndim)
