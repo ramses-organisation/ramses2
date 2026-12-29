@@ -47,9 +47,9 @@ SUBROUTINE cmp_cr_flux_tensors(r, kcr, iGrp, cr_c)
   do j = ju1, ju2
   do i = iu1, iu2
      nedge = 0              ! Check if we're at a corner and if so, cycle
-     if(i.lt.1 .or. i.gt.2) nedge=nedge+1
-     if(ndim.gt.1 .and. (j.lt.1 .or. j.gt.2)) nedge=nedge+1
-     if(ndim.gt.2 .and. (k.lt.1 .or. k.gt.2)) nedge=nedge+1
+     if(i.lt.1 .or. i.ge.kcr%if2) nedge=nedge+1
+     if(ndim.gt.1 .and. (j.lt.1 .or. j.ge.kcr%jf2)) nedge=nedge+1
+     if(ndim.gt.2 .and. (k.lt.1 .or. k.ge.kcr%kf2)) nedge=nedge+1
      if(nedge.ge.2) cycle
 
      Ecr = kcr%uloc(i,j,k,iEcr+iGrp-1)                          ! CR density in cell
