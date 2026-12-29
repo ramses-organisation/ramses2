@@ -98,6 +98,7 @@ module amr_commons
      ! Poisson solver parameters
      logical :: gravity_test=.false.  ! Use file rho_ana.f90 to test the Poisson solvers
      real(kind=8)::epsilon=1.0D-4     ! Convergence criterion for Poisson solvers
+     real(kind=8)::cg_epsilon=0.0D0   ! Fine CG tolerance (default: epsilon)
      integer :: nvcycle = -1          ! Desired number of V-cycles
      integer :: mg_safe_mode_reset = 0 ! Number of solves a level stays in safe mode (0 = never reset)
      integer :: ngridmax_mg=0      ! Maximum number of multigrid octs (0: ngridmax/7)

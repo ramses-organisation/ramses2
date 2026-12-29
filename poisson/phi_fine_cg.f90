@@ -77,7 +77,7 @@ subroutine m_phi_fine_cg(pst,ilevel,icount)
      call r_cmp_r2_cg(pst,ilevel,1,r2,storage_size(r2)/32)
      err=sqrt(r2/rhs_norm2)
      if(r%verbose.and.iter>0) print '(A,I0,A,1pE10.3)','   ==> Step ',iter,' Error=',err
-     if(err<r%epsilon .or. iter>=MAXITER) exit
+     if(err<r%cg_epsilon .or. iter>=MAXITER) exit
 
      iter=iter+1
 

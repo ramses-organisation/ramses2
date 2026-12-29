@@ -359,6 +359,7 @@ subroutine m_read_params(pst)
   ! Poisson solver parameters
   logical :: gravity_test=.false. ! Use file rho_ana.f90 to test the Poisson solers.
   real(kind=8)::epsilon=1.0D-4    ! Convergence criterion
+  real(kind=8)::cg_epsilon=0.0D0  ! Fine CG tolerance (default: epsilon)
   integer :: nvcycle = -1         ! Desired number of V-cycles
   integer :: mg_safe_mode_reset = 0 ! Number of solves a level stays in safe mode (0 = never reset)
   integer :: ngridmax_mg=0      ! Maximum number of multigrid octs (0: ngridmax/7)
@@ -643,7 +644,7 @@ subroutine m_read_params(pst)
        & ,npartmax,nparttot,nexpand,boxlen
   ! Poisson solver parameters
   namelist/poisson_params/epsilon,nvcycle,mg_safe_mode_reset,ngridmax_mg,nhalomax_mg,gravity_type,gravity_params &
-       & ,cg_levelmin,cic_levelmax,fast_solver,gravity_test &
+       & ,cg_levelmin,cg_epsilon,cic_levelmax,fast_solver,gravity_test &
        & ,part_mass_deposition_scheme,part_dep_algo,part_force_interpolation_scheme &
        & ,star_mass_deposition_scheme,star_dep_algo,star_force_interpolation_scheme &
        & ,sink_mass_deposition_scheme,sink_dep_algo,sink_force_interpolation_scheme &
@@ -1826,6 +1827,7 @@ subroutine m_read_params(pst)
 
   s%r%gravity_test=gravity_test
   s%r%epsilon=epsilon
+  s%r%cg_epsilon=merge(cg_epsilon,epsilon,cg_epsilon>0.0d0)
   s%r%nvcycle=nvcycle
   s%r%mg_safe_mode_reset=mg_safe_mode_reset
   s%r%ngridmax_mg=ngridmax_mg

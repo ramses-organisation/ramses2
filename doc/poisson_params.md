@@ -12,6 +12,7 @@ Two different Poisson solvers are available in RAMSES: conjugate gradient (CG) a
 | `gravity_test`      | `logical`  | .false.  | Add an external density field set in file `rho_ana.f90` to test the Poisson solvers. |
 | `gravity_params`    | `real array` | 0.0   | Runtime parameters used in the analytical expression of the external acceleration set in `grav_ana.f90` or the analytical density set in `rho_ana.f90`. |
 | `epsilon`           | `real`  | 1e-4  | Stopping criterion for the iterative Poisson solver: residual 2-norm should be lower than `epsilon` times the right hand side 2-norm. |
+| `cg_epsilon`        | `real`  | 0     | A positive value overrides `epsilon` for fine-level CG only. If omitted or non-positive, CG uses `epsilon`. Multigrid always uses `epsilon`. |
 | `nvcycle`           | `integer` | -1  | Desired number of Multigrid V-cycles (if set to `-1`, iterative solver cycles until residual satisfies `epsilon`). |
 | `mg_safe_mode_reset` | `integer` | 0  | Number of solves a level stays in Multigrid safe mode once it has switched to it, counting the solve that triggered the switch (`0` = never reset, `1` = only that solve). The state is saved in the restart files. |
 | `ngridmax_mg`       | `integer` | 0  | Maximum number of octs per MPI rank for the multigrid solver. 0 means `ngridmax`/7. |
