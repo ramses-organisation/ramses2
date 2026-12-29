@@ -114,6 +114,13 @@ subroutine init_amr(r,g,m,type)
   integer::grid_size,halo_size
   integer(kind=8),dimension(1:nhilbert)::hk
   integer(kind=8),dimension(1:ndim)::ix
+#ifdef DO_RT
+  logical::rt_halo
+
+  ! Stellar sources can switch on radiation transport later.
+  rt_halo=type=='amr'.and.r%rt.and.(r%rt_advect.or.(r%star.and.r%rt_star)).and. &
+       r%nbound==0.and.all(r%periodic(1:ndim))
+#endif
 
   ! Store size in mesh object
   if(type=='amr')then
@@ -134,12 +141,15 @@ subroutine init_amr(r,g,m,type)
 #ifdef GRAV
      if(r%poisson.and.r%gravity_type<=0)halo_size=merge(r%nhalomax_mg,r%nhalomax,m%multigrid)
 #endif
-#if defined(HYDRO) && !defined(MHD) && !defined(TRCFLX)
+#if defined(HYDRO) && !defined(TRCFLX)
      if(type=='amr'.and.r%hydro.and..not.r%static_gas.and.r%nhalomax>0.and. &
           r%nbound==0.and.all(r%periodic(1:ndim)))then
         m%halo%order=ndim
         halo_size=r%nhalomax
      endif
+#endif
+#ifdef DO_RT
+     if(rt_halo)halo_size=r%nhalomax
 #endif
      if(halo_size>0)call init_empty_hash(m%halo_dict,halo_size,'simple',nchain=halo_size-1)
   endif
@@ -170,16 +180,16 @@ subroutine init_amr(r,g,m,type)
 #endif
 #endif
 #ifdef MHD
-     allocate(m%bold(1:twotondim,1:6,1:m%ngridmax+m%ncachemax))
+     allocate(m%bold(1:twotondim,1:6,1:size(m%uold,3)))
      allocate(m%bnew(1:twotondim,1:6,1:m%ngridmax+m%ncachemax))
 #endif
 #ifdef DO_RT
-     allocate(m%rtuold(1:twotondim,1:nrtvar,1:m%ngridmax+m%ncachemax))
+     allocate(m%rtuold(1:twotondim,1:nrtvar,1:merge(grid_size,m%ngridmax+m%ncachemax,rt_halo)))
      allocate(m%rtunew(1:twotondim,1:nrtvar,1:m%ngridmax+m%ncachemax))
      allocate(m%emissivity(1:twotondim,1:nrtgrp,1:m%ngridmax+m%ncachemax))
 #endif
 #ifdef DO_CR
-     allocate(m%cruold(1:twotondim,1:ncruvar,1:m%ngridmax+m%ncachemax))
+     allocate(m%cruold(1:twotondim,1:ncruvar,1:merge(size(m%uold,3),ngrid,r%cr)))
      allocate(m%crunew(1:twotondim,1:ncruvar,1:m%ngridmax+m%ncachemax))
 #endif
 #ifdef TURB

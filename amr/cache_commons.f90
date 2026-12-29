@@ -131,6 +131,12 @@ module cache_commons
      real(kind=8),dimension(1:twotondim,1:2*ndim+1)::realdp_mflux
 #endif
   end type msg_large_realdp
+  type msg_cr_realdp
+     integer(kind=4),dimension(1:twotondim)::int4
+     real(kind=8),dimension(1:twotondim,1:nvar)::realdp_hydro
+     real(kind=8),dimension(1:twotondim,1:6)::realdp_mhd
+     real(kind=8),dimension(1:twotondim,1:ncruvar)::realdp_cr
+  end type msg_cr_realdp
   type msg_rt_realdp
      integer(kind=4),dimension(1:twotondim)::int4
      real(kind=8),dimension(1:twotondim,1:nrtvar)::realdp_rt

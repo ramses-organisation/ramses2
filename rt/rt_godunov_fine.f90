@@ -61,7 +61,8 @@ subroutine rt_godunov_fine(s,ilevel)
   call open_cache(mdl, m, pack_size=storage_size(dummy_rt)/32, &
        pack=pack_fetch_rt, unpack=unpack_fetch_rt, &
        init=init_flush_rt_godunov, flush=pack_flush_rt_godunov, &
-       combine=unpack_flush_rt_godunov, bound=init_bound_refine)
+       combine=unpack_flush_rt_godunov, bound=init_bound_refine, &
+       halo_level=ilevel, halo_order=merge(1,0,r%nbound==0.and.all(r%periodic(1:ndim))))
 
   ! Loop over active grids by blocks of nsubgrid**ndim octs
   do igrid=m%head(ilevel),m%tail(ilevel),nsubgrid**ndim
@@ -294,7 +295,7 @@ subroutine rt_godfine1(s,ind_grid,ilevel,h)
   real(kind=8)::dx,oneontwotondim,rt_c_diff,face_flux
   real(kind=8),dimension(0:twondim  ,1:nrtvar)::u1
   real(kind=8),dimension(1:twotondim,1:nrtvar)::u2
-  logical::okx,oky,okz,oknbor
+  logical::okx,oky,okz,oknbor,correct_flux
 
   i2min=0; i2max=0; j2min=0; j2max=0; k2min=0; k2max=0
   i3min=1; i3max=1; j3min=1; j3max=1; k3min=1; k3max=1
@@ -302,6 +303,7 @@ subroutine rt_godfine1(s,ind_grid,ilevel,h)
 
   associate(r=>s%r,g=>s%g,m=>s%m,mdl=>s%mdl)
 
+  correct_flux=r%rt_nsubcycle.eq.1
   oneontwotondim = 1.d0/dble(twotondim)
 
   ! Mesh spacing in that level
@@ -458,17 +460,15 @@ subroutine rt_godfine1(s,ind_grid,ilevel,h)
               !----------------------------------------------------
               if(ichild==0)then
 
-                 ! Get parent father cell with read-write cache
-                 call get_parent_cell(s,hash_nbor,igrid,icell,flush_cache=.true.,fetch_cache=.true.,lock=.true.)
+                 call get_parent_cell(s,hash_nbor,igrid,icell,flush_cache=correct_flux,fetch_cache=.true.,lock=.true.)
                  if(igrid==0)then
                     write(*,*)'RT-GODUNOV: parent_cell should exist'
                     write(*,*)'PE ',g%myid,hash_nbor
                     call mdl_abort(mdl)
                  endif
 
-                 ! Get 2ndim neighboring father cells with read-write cache
                  ! Note that possible cache grids are locked inside the routine
-                 call get_twondim_nbor_parent_cell(s,hash_nbor,igrid_nbor,icell_nbor,flush_cache=.true.,fetch_cache=.true.)
+                 call get_twondim_nbor_parent_cell(s,hash_nbor,igrid_nbor,icell_nbor,flush_cache=correct_flux,fetch_cache=.true.)
                  oknbor=.true.
                  do inbor=0,twondim
                     oknbor=oknbor.and.(igrid_nbor(inbor)>0)
@@ -577,7 +577,7 @@ subroutine rt_godfine1(s,ind_grid,ilevel,h)
   !-------------------------------------------------
   ! Reset flux along direction at refined interfaces
   !-------------------------------------------------
-  if(r%rt_nsubcycle.eq.1) then
+  if(correct_flux)then
   do idim=1,ndim
      i0=0; j0=0; k0=0
      if(idim==1)i0=1
@@ -658,7 +658,7 @@ subroutine rt_godfine1(s,ind_grid,ilevel,h)
   !--------------------------------------
   ! Conservative update at level ilevel-1
   !--------------------------------------
-  if(r%rt_nsubcycle.eq.1) then
+  if(correct_flux)then
   ! Loop over dimensions
   do idim=1,ndim
      i0=0; j0=0; k0=0
@@ -797,7 +797,7 @@ subroutine rt_godfine1(s,ind_grid,ilevel,h)
      ! End loop over boundary octs
   end do
   ! End loop over dimensions
-  endif ! if(r%rt_nsubcycle.eq.1)
+  endif
 
   endif
 
