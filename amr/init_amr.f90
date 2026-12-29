@@ -134,7 +134,7 @@ subroutine init_amr(r,g,m,type)
 #ifdef GRAV
      if(r%poisson.and.r%gravity_type<=0)halo_size=merge(r%nhalomax_mg,r%nhalomax,m%multigrid)
 #endif
-#if defined(HYDRO) && !defined(MHD) && !defined(TRCFLX)
+#if defined(HYDRO) && !defined(TRCFLX)
      if(type=='amr'.and.r%hydro.and..not.r%static_gas.and.r%nhalomax>0.and. &
           r%nbound==0.and.all(r%periodic(1:ndim)))then
         m%halo%order=ndim
@@ -170,7 +170,7 @@ subroutine init_amr(r,g,m,type)
 #endif
 #endif
 #ifdef MHD
-     allocate(m%bold(1:twotondim,1:6,1:m%ngridmax+m%ncachemax))
+     allocate(m%bold(1:twotondim,1:6,1:size(m%uold,3)))
      allocate(m%bnew(1:twotondim,1:6,1:m%ngridmax+m%ncachemax))
 #endif
 #ifdef DO_RT
