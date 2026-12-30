@@ -170,7 +170,7 @@ subroutine init_amr(r,g,m,type)
   if(type=='amr')then
 #ifdef HYDRO
      ngrid=m%ngridmax+m%ncachemax
-     allocate(m%uold(1:twotondim,1:nvar,1:merge(grid_size,ngrid,m%halo%order==ndim)))
+     allocate(m%uold(1:twotondim,1:nvar,1:grid_size))
      allocate(m%unew(1:twotondim,1:nvar,1:m%ngridmax+m%ncachemax))
      m%uold(:,:,1:ngrid)=0d0
      m%unew=0d0
@@ -180,16 +180,16 @@ subroutine init_amr(r,g,m,type)
 #endif
 #endif
 #ifdef MHD
-     allocate(m%bold(1:twotondim,1:6,1:size(m%uold,3)))
+     allocate(m%bold(1:twotondim,1:6,1:grid_size))
      allocate(m%bnew(1:twotondim,1:6,1:m%ngridmax+m%ncachemax))
 #endif
 #ifdef DO_RT
-     allocate(m%rtuold(1:twotondim,1:nrtvar,1:merge(grid_size,m%ngridmax+m%ncachemax,rt_halo)))
+     allocate(m%rtuold(1:twotondim,1:nrtvar,1:grid_size))
      allocate(m%rtunew(1:twotondim,1:nrtvar,1:m%ngridmax+m%ncachemax))
      allocate(m%emissivity(1:twotondim,1:nrtgrp,1:m%ngridmax+m%ncachemax))
 #endif
 #ifdef DO_CR
-     allocate(m%cruold(1:twotondim,1:ncruvar,1:merge(size(m%uold,3),ngrid,r%cr)))
+     allocate(m%cruold(1:twotondim,1:ncruvar,1:grid_size))
      allocate(m%crunew(1:twotondim,1:ncruvar,1:m%ngridmax+m%ncachemax))
 #endif
 #ifdef TURB
