@@ -287,7 +287,7 @@ subroutine godfine1(s,ind_grid,ilevel,h)
   real(kind=8),dimension(1:twotondim,1:6)::b2
   real(kind=8),dimension(1:twondim,1:twotondim,1:6)::b3
   logical,dimension(1:twondim)::refined
-  logical::periodic
+  logical::fully_periodic
   integer,dimension(1:3,1:6),save::shift=reshape(&
        & (/-1,0,0,1,0,0,0,-1,0,0,1,0,0,0,-1,0,0,1/),(/3,6/))
   integer::igridn,ind
@@ -352,7 +352,7 @@ subroutine godfine1(s,ind_grid,ilevel,h)
   ind_oct=ind_grid
 
 #ifdef MHD
-  periodic=r%nbound==0.and.all(r%periodic(1:ndim))
+  fully_periodic=r%nbound==0.and.all(r%periodic(1:ndim))
 #endif
   ! Loop over 3x3x3 neighboring father cells using 27 passes
   do ipass = 1, threetondim
@@ -551,7 +551,8 @@ subroutine godfine1(s,ind_grid,ilevel,h)
                  hash_son_nbor(0)=ilevel
                  refined=.false.
                  do inbor=1,twondim
-                    if(periodic.and..not.m%grid(igrid_nbor(inbor))%refined(ind_nbor(inbor)))cycle
+                    ! At physical boundaries, get_grid may need to create a boundary oct.
+                    if(fully_periodic.and..not.m%grid(igrid_nbor(inbor))%refined(ind_nbor(inbor)))cycle
                     hash_son_nbor(1:ndim)=hash_nbor(1:ndim)+shift(1:ndim,inbor)
                     ! Periodic boundary conditions
                     do idim=1,ndim
