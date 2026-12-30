@@ -1092,11 +1092,12 @@ subroutine pcs_part(s,p,ilevel,rtype)
   real(kind=8)::dx_loc,vol_loc,xll,xl,xr,xrr
   real(kind=8),dimension(1:ndim)::x,wll,wl,wr,wrr
   real(kind=8),dimension(1:fourtondim)::vol
-  integer,dimension(1:ndim,1:fourtondim)::ckey
+  integer,dimension(1:ndim,1:4)::ckey
   integer(kind=8),dimension(0:ndim)::hash_nbor
   integer::i,ipart,icell,igrid,ind,idim
+  integer::irow,ix,iy,iz,jy,jz,ny,nz,jcell
   type(msg_twin_realdp)::dummy_twin_realdp
-  logical::part,star,sink,core
+  logical::part,star,sink,core,fully_periodic
 
   associate(r=>s%r,g=>s%g,m=>s%m,mdl=>s%mdl)
 
@@ -1132,6 +1133,8 @@ subroutine pcs_part(s,p,ilevel,rtype)
   hash_nbor(0)=ilevel+1
   call open_cache(mdl, m, pack_size=storage_size(dummy_twin_realdp)/32, &
        init=init_flush_rho, flush=pack_flush_rho, combine=unpack_flush_rho)
+
+  fully_periodic=all(r%periodic(1:ndim))
 
   ! Loop over particles in Hilbert order
   do i=p%headp(ilevel),p%tailp(r%nlevelmax)
@@ -1171,32 +1174,64 @@ subroutine pcs_part(s,p,ilevel,rtype)
      ! Compute cloud volumes
      vol = pcs_weight(wll,wl,wr,wrr)
 
-     ! Compute cells Cartesian key
-     ckey = pcs_index(cll,cl,cr,crr)
+     ckey(:,1)=cll
+     ckey(:,2)=cl
+     ckey(:,3)=cr
+     ckey(:,4)=crr
 
 #ifdef GRAV
-     ! Update mass density
-     do ind=1,fourtondim
-        hash_nbor(1:ndim)=ckey(1:ndim,ind)
-        ! Get parent cell using write-only cache
-        call get_parent_cell(s,hash_nbor,igrid,icell,flush_cache=.true.,fetch_cache=.false.)
-        if(igrid>0)then
-           m%rho(icell,igrid)=m%rho(icell,igrid)+p%mp(ipart)*vol(ind)/vol_loc
-           if(r%m_refine(ilevel)>=0)then
-              if(star.or.sink.or.core)then
-                 m%nref(icell,igrid)=m%nref(icell,igrid)+p%mp(ipart)*vol(ind)/r%mass_sph
-              endif
-              if(part)then
-                 if(r%mass_cut_refine>0)then
-                    if(p%mp(ipart)<r%mass_cut_refine)then
-                       m%nref(icell,igrid)=m%nref(icell,igrid)+vol(ind)
-                    endif
-                 else
-                    m%nref(icell,igrid)=m%nref(icell,igrid)+vol(ind)
-                 endif
-              endif
-           endif
+     ! Deposit all siblings before another lookup can reuse the cache slot.
+     ny=0
+     nz=0
+     do irow=1,fourtondim,4
+#if NDIM>1
+        iy=1+mod((irow-1)/4,4)
+        hash_nbor(2)=ckey(2,iy)
+        if(fully_periodic)then
+           if(iy>1.and.mod(ckey(2,iy),2)==1)cycle
+           ny=0
+           if(iy<4.and.mod(ckey(2,iy),2)==0)ny=1
         endif
+#endif
+#if NDIM>2
+        iz=1+(irow-1)/16
+        hash_nbor(3)=ckey(3,iz)
+        if(fully_periodic)then
+           if(iz>1.and.mod(ckey(3,iz),2)==1)cycle
+           nz=0
+           if(iz<4.and.mod(ckey(3,iz),2)==0)nz=1
+        endif
+#endif
+        do ix=1,4
+           if(ix>1.and.mod(ckey(1,ix),2)==1)then
+              icell=icell+1
+           else
+              hash_nbor(1)=ckey(1,ix)
+              call get_parent_cell(s,hash_nbor,igrid,icell,flush_cache=.true.,fetch_cache=.false.)
+           endif
+           if(igrid<=0)cycle
+           do jz=0,nz
+              do jy=0,ny
+                 ind=irow+ix-1+4*jy+16*jz
+                 jcell=icell+2*jy+4*jz
+                 m%rho(jcell,igrid)=m%rho(jcell,igrid)+p%mp(ipart)*vol(ind)/vol_loc
+                 if(r%m_refine(ilevel)>=0)then
+                    if(star.or.sink.or.core)then
+                       m%nref(jcell,igrid)=m%nref(jcell,igrid)+p%mp(ipart)*vol(ind)/r%mass_sph
+                    endif
+                    if(part)then
+                       if(r%mass_cut_refine>0)then
+                          if(p%mp(ipart)<r%mass_cut_refine)then
+                             m%nref(jcell,igrid)=m%nref(jcell,igrid)+vol(ind)
+                          endif
+                       else
+                          m%nref(jcell,igrid)=m%nref(jcell,igrid)+vol(ind)
+                       endif
+                    endif
+                 endif
+              end do
+           end do
+        end do
      end do
 #endif
 
