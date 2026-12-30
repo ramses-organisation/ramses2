@@ -82,6 +82,24 @@ module metal_interface
       integer(c_int), value :: ngridmax
     end subroutine mtl_transfer_grid_struct_host
 
+    ! Copy host f and phi to device (H->D). They are read from file at restart.
+    subroutine mtl_set_grav_device(f, phi, num_octs) &
+        bind(C, name="mtl_set_grav_device")
+      import c_ptr, c_int
+      type(c_ptr), value    :: f
+      type(c_ptr), value    :: phi
+      integer(c_int), value :: num_octs
+    end subroutine mtl_set_grav_device
+
+    ! Copy Metal f and phi back to host (D->H), called before I/O.
+    subroutine mtl_transfer_grav_host(f, phi, num_octs) &
+        bind(C, name="mtl_transfer_grav_host")
+      import c_ptr, c_int
+      type(c_ptr), value    :: f
+      type(c_ptr), value    :: phi
+      integer(c_int), value :: num_octs
+    end subroutine mtl_transfer_grav_host
+
     ! Dispatch set_unew_kernel: unew(:,:,oct) = uold(:,:,oct) for octs at ilevel.
     subroutine mtl_set_unew(head_idx, num_octs) bind(C, name="mtl_set_unew")
       import c_int

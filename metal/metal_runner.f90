@@ -120,6 +120,14 @@ recursive subroutine r_set_grid_device(pst)
              c_loc(pst%s%m%flag1(1,1)), &
              int(pst%s%m%ngridmax, c_int))
      end if
+#ifdef GRAV
+     if (pst%s%r%poisson) then
+        call mtl_set_grav_device( &
+             c_loc(pst%s%m%f(1,1,1)), &
+             c_loc(pst%s%m%phi(1,1)), &
+             int(pst%s%m%ifree-1, c_int))
+     end if
+#endif
 
      ! Build nbor on device via insert_hash + build_nbor kernels
      call metal_set_nbor(pst%s, pst%s%r%levelmin)
@@ -170,6 +178,14 @@ recursive subroutine r_transfer_grid_host(pst)
              c_loc(pst%s%m%grid(1)), &
              int(pst%s%m%ngridmax, c_int))
      end if
+#ifdef GRAV
+     if (pst%s%r%poisson) then
+        call mtl_transfer_grav_host( &
+             c_loc(pst%s%m%f(1,1,1)), &
+             c_loc(pst%s%m%phi(1,1)), &
+             int(pst%s%m%ifree-1, c_int))
+     end if
+#endif
      if (pst%s%r%part) then
         call metal_download_part(pst%s)
      end if

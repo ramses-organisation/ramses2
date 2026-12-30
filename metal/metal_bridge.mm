@@ -2819,6 +2819,22 @@ extern "C" void mtl_upload_rho(void *rho_host, int head_idx, int num_octs)
     memcpy((char *)s_rho.contents + off, rho_host, nb);
 }
 
+/* mtl_set_grav_device — copy host f and phi to device (H->D), octs 1..num_octs. */
+extern "C" void mtl_set_grav_device(void *f_ptr, void *phi_ptr, int num_octs)
+{
+    size_t phi_bytes = (size_t)num_octs * 8 * sizeof(float);
+    memcpy(s_f_grav.contents, f_ptr,   3 * phi_bytes);
+    memcpy(s_phi.contents,    phi_ptr, phi_bytes);
+}
+
+/* mtl_transfer_grav_host — copy f and phi back to host (D->H), octs 1..num_octs. */
+extern "C" void mtl_transfer_grav_host(void *f_ptr, void *phi_ptr, int num_octs)
+{
+    size_t phi_bytes = (size_t)num_octs * 8 * sizeof(float);
+    memcpy(f_ptr,   s_f_grav.contents, 3 * phi_bytes);
+    memcpy(phi_ptr, s_phi.contents,    phi_bytes);
+}
+
 /* -----------------------------------------------------------------------
  * mtl_run_scan — inclusive prefix scan on s_prefix_sum[head_idx-1 .. head_idx+num_octs-2].
  * Returns the inclusive total (last element after scan).

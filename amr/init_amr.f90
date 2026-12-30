@@ -195,6 +195,19 @@ subroutine init_amr(r,g,m,type)
      allocate(m%f(1:twotondim,1:3,1:grid_size))
      allocate(m%phi_old(1:twotondim,1:m%ngridmax+m%ncachemax))
 #endif
+#ifdef _CUDA
+     ! These arrays are copied in full to the device, including unused and cache octs
+     m%grid(:)%lev=0
+     m%flag1=0
+#ifdef HYDRO
+     m%uold=0d0
+#endif
+#ifdef GRAV
+     m%f=0d0
+     m%phi=0d0
+     m%phi_old=0d0
+#endif
+#endif
   endif
 
   ! Allocate MG solver specific arrays
