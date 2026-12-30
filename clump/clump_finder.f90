@@ -770,7 +770,7 @@ subroutine collect_patch(s)
   !-------------------------------------------------
   ! Flag peaks with global peak id using flag1 array
   !-------------------------------------------------
-  do igrid=1,m%ngridmax
+  do igrid=1,m%noct_used
      m%flag1(1:twotondim,igrid)=0
      m%flag2(1:twotondim,igrid)=0
   end do

@@ -14,7 +14,7 @@ subroutine m_init_refine_basegrid(pst)
   use color_module, only: c_bold, c_green, c_mark, c_reset
   use flag_utils, only: m_flag_fine
 #ifdef GRAV
-  use rho_fine_module, only: m_rho_fine
+  use rho_fine_module, only: m_rho_fine, r_reset_rho
 #endif
   use input_hydro_grafic_module, only: r_input_refmap_grafic
   implicit none
@@ -37,6 +37,11 @@ subroutine m_init_refine_basegrid(pst)
   call r_noct_min(pst,r%levelmin,1,m%noct_min(r%levelmin),1)
   call r_noct_max(pst,r%levelmin,1,m%noct_max(r%levelmin),1)
   call r_noct_used_max(pst,r%levelmin,1,m%noct_used_max,1)
+
+  ! Reset nref, since rho_fine is not called here for zoom-in simulations
+#ifdef GRAV
+  if(r%filetype=='grafic_zoom')call r_reset_rho(pst,r%levelmin,1)
+#endif
 
   ! Initialize hydro variables on the base grid
   if(r%hydro)call m_init_flow_fine(pst,r%levelmin)
@@ -338,6 +343,11 @@ subroutine init_refine_basegrid(s,ilevel)
         m%grid(igrid)%ckey(1:ndim)=int(ix(1:ndim),kind=4)
         m%grid(igrid)%hkey(1:nhilbert)=hk(1:nhilbert)
         m%grid(igrid)%refined(1:twotondim)=.false.
+#ifdef GRAV
+        ! No force and no potential before the first Poisson solve
+        m%f(:,:,igrid)=0d0
+        m%phi(:,igrid)=0d0
+#endif
         ! Insert new grid in hash table
         hash_key(0)=ilevel
         hash_key(1:ndim)=ix(1:ndim)

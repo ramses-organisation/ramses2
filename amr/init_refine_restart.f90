@@ -499,12 +499,15 @@ subroutine init_refine_restart(s,ilevel,ncpu_file,levelmin_file,nlevelmax_file,n
 #endif
 #endif
         endif
-        if(r%poisson)then
 #ifdef GRAV
+        if(r%poisson)then
            m%phi(:,igrid)=phi(:)
            m%f(:,:,igrid)=f(:,:)
-#endif
+        else
+           m%phi(:,igrid)=0d0
+           m%f(:,:,igrid)=0d0
         endif
+#endif
         if(r%rt)then
 #ifdef DO_RT
            m%rtuold(:,:,igrid)=rtuold(:,:)

@@ -134,7 +134,7 @@ subroutine init_amr(r,g,m,type)
      m%multigrid=.true.
   endif
 
-  ! Allocate main oct array
+  ! Compute halo size and array sizes
   halo_size=0
 #ifndef WITHOUTMPI
   if(ndim>1.and.g%ncpu>1.and..not.r%clump_only)then
@@ -155,28 +155,21 @@ subroutine init_amr(r,g,m,type)
   endif
 #endif
   grid_size=m%ngridmax+m%ncachemax+halo_size
+
+  ! Allocate main oct array
   allocate(m%grid(1:grid_size))
-  do igrid=1,m%ngridmax+m%ncachemax
-     m%grid(igrid)%lev=0
-  end do
 
   ! Allocate grid arrays
   allocate(m%flag1(1:twotondim,1:grid_size))
   allocate(m%flag2(1:twotondim,1:m%ngridmax+m%ncachemax))
-  m%flag1=0
-  m%flag2=0
 
   ! Allocate AMR specific arrays
   if(type=='amr')then
 #ifdef HYDRO
-     ngrid=m%ngridmax+m%ncachemax
      allocate(m%uold(1:twotondim,1:nvar,1:grid_size))
      allocate(m%unew(1:twotondim,1:nvar,1:m%ngridmax+m%ncachemax))
-     m%uold(:,:,1:ngrid)=0d0
-     m%unew=0d0
 #ifdef TRCFLX
      allocate(m%mflux(1:twotondim,1:2*ndim+1,1:m%ngridmax+m%ncachemax))
-     m%mflux=0d0
 #endif
 #endif
 #ifdef MHD
@@ -201,12 +194,6 @@ subroutine init_amr(r,g,m,type)
      allocate(m%nref(1:twotondim,1:m%ngridmax+m%ncachemax))
      allocate(m%f(1:twotondim,1:3,1:grid_size))
      allocate(m%phi_old(1:twotondim,1:m%ngridmax+m%ncachemax))
-     ! Halo slots are filled by the exchange before the first read.
-     m%f(:,:,1:m%ngridmax+m%ncachemax)=0d0
-     m%rho=0d0
-     m%phi(:,1:m%ngridmax+m%ncachemax)=0d0
-     m%nref=0d0
-     m%phi_old=0d0
 #endif
   endif
 

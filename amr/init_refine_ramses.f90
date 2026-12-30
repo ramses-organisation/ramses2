@@ -429,6 +429,11 @@ subroutine init_refine_ramses(s,ilevel,ncpu_file,levelmin_file,nlevelmax_file,no
         m%grid(igrid)%lev=ilevel
         m%grid(igrid)%ckey=ckey
         m%grid(igrid)%refined=refined
+#ifdef GRAV
+        ! No force and no potential before the first Poisson solve
+        m%f(:,:,igrid)=0d0
+        m%phi(:,igrid)=0d0
+#endif
         if(r%hydro)then
 #ifdef HYDRO
            do ind=1,twotondim

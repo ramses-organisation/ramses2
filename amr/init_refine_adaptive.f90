@@ -12,7 +12,7 @@ subroutine m_init_refine_adaptive(pst)
   use rt_upload_module, only: m_rt_upload_fine
   use cr_upload_module, only: m_cr_upload_fine
 #ifdef GRAV
-  use rho_fine_module, only: m_rho_fine
+  use rho_fine_module, only: m_rho_fine, r_reset_rho
 #endif
   use init_part_module, only: r_deallocate_gas
   use input_part_zoom_module, only: m_input_part_zoom
@@ -45,6 +45,15 @@ subroutine m_init_refine_adaptive(pst)
 
      ! Refine all level cells from levelmin
      call m_refine_fine(pst,pst%s%r%levelmin)
+
+     ! Reset nref, since rho_fine is not called here for zoom-in simulations
+#ifdef GRAV
+     if(pst%s%r%filetype=='grafic_zoom')then
+        do ilevel=pst%s%r%levelmin+1,pst%s%r%nlevelmax
+           call r_reset_rho(pst,ilevel,1)
+        end do
+     endif
+#endif
 
      ! Initialize hydro variables on the fine grids
      if(pst%s%r%hydro)then

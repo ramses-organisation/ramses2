@@ -62,15 +62,6 @@ subroutine godunov_fine(s,ilevel)
 
   associate(r=>s%r,g=>s%g,m=>s%m,mdl=>s%mdl)
 
-#ifdef HYDRO
-#ifdef TRCFLX
-  ! Set the tracer mass fluxes to zero
-  do igrid=m%head(ilevel),m%tail(ilevel)
-     m%mflux(:,:,igrid)=0.0d0
-  end do
-#endif
-#endif
-
   call open_cache(mdl, m, pack_size=storage_size(dummy_godunov)/32, &
        pack=pack_fetch_godunov, unpack=unpack_fetch_godunov, &
        init=init_flush_godunov, flush=pack_godunov_flux, &
@@ -141,6 +132,13 @@ subroutine set_unew(r,g,m,ilevel)
      m%unew(:,:,i) = m%uold(:,:,i)
   end do
   !$OMP END PARALLEL DO
+
+#ifdef TRCFLX
+  ! Set the tracer mass fluxes to zero, also for a static gas
+  do i = m%head(ilevel),m%tail(ilevel)
+     m%mflux(:,:,i) = 0.0d0
+  end do
+#endif
 
 #ifdef MHD
   ! Set bnew to bold for myid cells
