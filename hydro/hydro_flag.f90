@@ -20,14 +20,10 @@ subroutine hydro_flag(s,ilevel)
   ! some user-defined physical criteria at the level ilevel.
   ! -------------------------------------------------------------------
 #ifdef HYDRO
-  integer,dimension(1:3,1:8),save::iii=reshape(&
-       & (/0,0,0,1,0,0,0,1,0,1,1,0,0,0,1,1,0,1,0,1,1,1,1,1/),(/3,8/))
-  integer,dimension(1:3,1:6),save::shift=reshape(&
-       & (/-1,0,0,1,0,0,0,-1,0,0,1,0,0,0,-1,0,0,1/),(/3,6/))
-  integer::igrid,ind,idim,ivar,i_nbor
-  integer::igridd,igridg,indd,indg,igridp,icellp
+  integer::igrid,ind,idim,ivar,i_nbor,side,iface,other
+  integer::igridd,igridg,indd,indg
   integer,dimension(1:twondim)::igridn,icelln
-  integer(kind=8),dimension(0:ndim)::hash_key,hash_nbor
+  integer(kind=8),dimension(0:ndim)::hash_nbor
   real(kind=8)::mgas
   real(kind=8),dimension(1:nvar)::uug,uum,uud
 #ifdef MHD
@@ -67,7 +63,7 @@ subroutine hydro_flag(s,ilevel)
        & r%err_grad_xHI==-1.0.and.&
        & r%err_grad_xHII==-1.0)return
 
-  hash_key(0)=ilevel+1
+  hash_nbor(0)=ilevel
 
   call open_cache(mdl, m, pack_size=storage_size(dummy_realdp)/32, &
        pack=pack_fetch_hydro, unpack=unpack_fetch_hydro, bound=init_bound_refine)
@@ -75,48 +71,46 @@ subroutine hydro_flag(s,ilevel)
   ! Loop over grids
   do igrid=m%head(ilevel),m%tail(ilevel)
 
-     ! Loop over cells
-     do ind=1,twotondim
-
-        ! Compute cell hash key
-        hash_key(1:ndim)=2*m%grid(igrid)%ckey(1:ndim)+iii(1:ndim,ind)
-
-        ! Initialize refinement to false
-        ok=.false.
-
-        ! If a neighbor cell does not exist,
-        ! replace it by its father cell
-        do i_nbor=1,twondim
-           hash_nbor(0)=hash_key(0)
-           ! Periodic boundary conditions
-           do idim=1,ndim
-              hash_nbor(idim)=hash_key(idim)+shift(idim,i_nbor)
-              if(r%periodic(idim))then
-                 if(hash_nbor(idim)< m%box_ckey_min(idim,ilevel+1))hash_nbor(idim)=m%box_ckey_max(idim,ilevel+1)-1
-                 if(hash_nbor(idim)>=m%box_ckey_max(idim,ilevel+1))hash_nbor(idim)=m%box_ckey_min(idim,ilevel+1)
-              endif
-           enddo
-           call get_parent_cell(s,hash_nbor,igridp,icellp,flush_cache=.false.,fetch_cache=.true.,lock=.true.)
-           if(igridp>0)then
-              igridn(i_nbor)=igridp
-              icelln(i_nbor)=icellp
-           else
-              hash_nbor(0)=hash_nbor(0)-1
-              hash_nbor(1:ndim)=hash_nbor(1:ndim)/2
-              call get_parent_cell(s,hash_nbor,igridp,icellp,flush_cache=.false.,fetch_cache=.true.,lock=.true.)
-              igridn(i_nbor)=igridp
-              icelln(i_nbor)=icellp
+     ! Acquire the neighbouring octs once, in order of first use.
+     do side=1,2
+        do idim=1,ndim
+           i_nbor=2*(idim-1)+side
+           hash_nbor(1:ndim)=m%grid(igrid)%ckey(1:ndim)
+           hash_nbor(idim)=hash_nbor(idim)+2*side-3
+           if(r%periodic(idim))then
+              if(hash_nbor(idim)< m%box_ckey_min(idim,ilevel))hash_nbor(idim)=m%box_ckey_max(idim,ilevel)-1
+              if(hash_nbor(idim)>=m%box_ckey_max(idim,ilevel))hash_nbor(idim)=m%box_ckey_min(idim,ilevel)
+           endif
+           call get_grid(s,hash_nbor,igridn(i_nbor),flush_cache=.false.,fetch_cache=.true.,lock=.true.)
+           icelln(i_nbor)=0
+           if(igridn(i_nbor)==0)then
+              call get_parent_cell(s,hash_nbor,igridn(i_nbor),icelln(i_nbor),flush_cache=.false.,fetch_cache=.true.,lock=.true.)
            endif
         end do
+     end do
 
-        ! Loop over dimensions
+     ! Loop over cells
+     do ind=1,twotondim
+        ok=.false.
         do idim=1,ndim
+           ! Crossing either face flips the cell bit along this axis.
+           other=1+ieor(ind-1,2**(idim-1))
+           indg=other
+           indd=other
+           if(btest(ind-1,idim-1))then
+              iface=2*idim
+              igridg=igrid
+              igridd=igridn(iface)
+              if(icelln(iface)>0)indd=icelln(iface)
+           else
+              iface=2*idim-1
+              igridg=igridn(iface)
+              igridd=igrid
+              if(icelln(iface)>0)indg=icelln(iface)
+           endif
+
            ! Gather hydro variables
            do ivar=1,nvar
-              indg=icelln(2*idim-1)
-              indd=icelln(2*idim  )
-              igridg=igridn(2*idim-1)
-              igridd=igridn(2*idim  )
               uug(ivar)=m%uold(indg,ivar,igridg)
               uum(ivar)=m%uold(ind,ivar,igrid)
               uud(ivar)=m%uold(indd,ivar,igridd)
@@ -124,10 +118,6 @@ subroutine hydro_flag(s,ilevel)
 #ifdef MHD
            ! Gather MHD variables
            do ivar=1,6
-              indg=icelln(2*idim-1)
-              indd=icelln(2*idim  )
-              igridg=igridn(2*idim-1)
-              igridd=igridn(2*idim  )
               bbg(ivar)=m%bold(indg,ivar,igridg)
               bbm(ivar)=m%bold(ind,ivar,igrid)
               bbd(ivar)=m%bold(indd,ivar,igridd)
@@ -138,16 +128,15 @@ subroutine hydro_flag(s,ilevel)
 #endif
         end do
 
-        do i_nbor=1,twondim
-           call unlock_cache(m,igridn(i_nbor))
-        end do
-
         ! Count only newly flagged cells
         if(m%flag1(ind,igrid)==0.and.ok)g%nflag=g%nflag+1
         if(ok)m%flag1(ind,igrid)=1
 
      end do
      ! End loop over cells
+     do i_nbor=1,twondim
+        call unlock_cache(m,igridn(i_nbor))
+     end do
   end do
   ! End loop over grids
 

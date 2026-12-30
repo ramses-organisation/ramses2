@@ -722,9 +722,13 @@ subroutine pcs_kick_drift_part(s,p,ilevel,action_part)
      ff(1:ndim)=0.0
      if(allocated(p%phip))p%phip(ipart)=0.0
      do ind=1,fourtondim
-        hash_nbor(1:ndim)=ckey(1:ndim,ind)
-        ! Get parent cell at level ilevel using read-only cache
-        call get_parent_cell(s,hash_nbor,igrid,icell,flush_cache=.false.,fetch_cache=.true.)
+        ! In each row of four PCS cells, the right sibling shares the previous oct.
+        if(mod(ind-1,4)>0.and.mod(ckey(1,ind),2)==1)then
+           icell=icell+1
+        else
+           hash_nbor(1:ndim)=ckey(1:ndim,ind)
+           call get_parent_cell(s,hash_nbor,igrid,icell,flush_cache=.false.,fetch_cache=.true.)
+        endif
 #ifdef GRAV
         if(igrid>0)then
            ff(1:ndim)=ff(1:ndim)+m%f(icell,1:ndim,igrid)*vol(ind)
