@@ -1097,7 +1097,7 @@ subroutine pcs_part(s,p,ilevel,rtype)
   integer::i,ipart,icell,igrid,ind,idim
   integer::irow,ix,iy,iz,jy,jz,ny,nz,jcell
   type(msg_twin_realdp)::dummy_twin_realdp
-  logical::part,star,sink,core,fully_periodic
+  logical::part,star,sink,core
 
   associate(r=>s%r,g=>s%g,m=>s%m,mdl=>s%mdl)
 
@@ -1133,8 +1133,6 @@ subroutine pcs_part(s,p,ilevel,rtype)
   hash_nbor(0)=ilevel+1
   call open_cache(mdl, m, pack_size=storage_size(dummy_twin_realdp)/32, &
        init=init_flush_rho, flush=pack_flush_rho, combine=unpack_flush_rho)
-
-  fully_periodic=all(r%periodic(1:ndim))
 
   ! Loop over particles in Hilbert order
   do i=p%headp(ilevel),p%tailp(r%nlevelmax)
@@ -1187,20 +1185,16 @@ subroutine pcs_part(s,p,ilevel,rtype)
 #if NDIM>1
         iy=1+mod((irow-1)/4,4)
         hash_nbor(2)=ckey(2,iy)
-        if(fully_periodic)then
-           if(iy>1.and.mod(ckey(2,iy),2)==1)cycle
-           ny=0
-           if(iy<4.and.mod(ckey(2,iy),2)==0)ny=1
-        endif
+        if(iy>1.and.mod(ckey(2,iy),2)==1)cycle
+        ny=0
+        if(iy<4.and.mod(ckey(2,iy),2)==0)ny=1
 #endif
 #if NDIM>2
         iz=1+(irow-1)/16
         hash_nbor(3)=ckey(3,iz)
-        if(fully_periodic)then
-           if(iz>1.and.mod(ckey(3,iz),2)==1)cycle
-           nz=0
-           if(iz<4.and.mod(ckey(3,iz),2)==0)nz=1
-        endif
+        if(iz>1.and.mod(ckey(3,iz),2)==1)cycle
+        nz=0
+        if(iz<4.and.mod(ckey(3,iz),2)==0)nz=1
 #endif
         do ix=1,4
            if(ix>1.and.mod(ckey(1,ix),2)==1)then
