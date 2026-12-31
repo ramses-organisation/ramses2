@@ -1000,8 +1000,8 @@ subroutine m_read_params(pst)
         ngridmax=int(min(ngridtot/int(s%g%ncpu,kind=8),int(huge(1_4),kind=8)),kind=4)
      endif
   end if
-  ! The oct hash table (amr/hash.f90) uses 32-bit sizes: its size, the smallest
-  ! power of two >= 2*(ngridmax+ncachemax), must stay below 2^31
+  ! The oct hash tables use 32-bit sizes: 2*(ngridmax+ncachemax), rounded up
+  ! to a power of two on the host, must stay below 2^31
   if(int(ngridmax,kind=8)+int(MAX(ncachemax,10000),kind=8) > 2_8**29)then
      write(*,*)'Error in the namelist:'
      write(*,*)'ngridmax+ncachemax must not exceed 2^29 = 536870912 per MPI rank'

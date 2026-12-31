@@ -250,7 +250,13 @@ subroutine init_amr(r,g,m,type)
 
   ! Allocate hash table for AMR data
   if(r%verbose.and.g%myid==1)write(*,*)'Initialize empty hash'
+#ifdef _CUDA
+  ! Save host memory in GPU runs, where this hash is little used after startup.
+  ! The chaining space can hold all octs, cache octs and null octs.
+  call init_empty_hash(m%grid_dict,m%ngridmax+m%ncachemax,'simple',nchain=m%ngridmax+2*m%ncachemax-1)
+#else
   call init_empty_hash(m%grid_dict,2*(m%ngridmax+m%ncachemax),'simple')
+#endif
 
   ! Set initial cpu boundaries
   ! Set maximum Cartesian key per level
