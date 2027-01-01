@@ -2785,7 +2785,8 @@ contains
     if (num_octs > 0) then
        call nvtxStartRange("GPU cooling", color=0)!green
 #if NDIM==3 && NENER==0 && !defined(MHD)
-       if (sim%r%isothermal .and. sim%r%eos_type == 1 .and. .not. sim%r%cooling) then
+       if (sim%r%isothermal .and. sim%r%eos_type == 1 .and. .not. sim%r%cooling .and. &
+            & .not. (sim%r%entropy .and. sim%r%dual_energy >= 0)) then
           call isothermal_kernel<<<num_blocks, dim3(threadsX_per_block,threadsY_per_block,1)>>>( &
                & uold, grid, head_idx, num_octs, smallr, sim%r%eos_T2/scale_T2/(gamma-1.0d0))
        else
@@ -2796,7 +2797,8 @@ contains
                & nH_eos, sim%r%eos_index, scale_T2, scale_nH,                                 &
                & sim%r%cooling .and. .not. sim%r%isothermal,                                  &
                & sim%r%metal, sim%r%imetal, sim%r%z_ave,                                      &
-               & sim%r%self_shielding, sim%cool%X, sim%r%T2max)
+               & sim%r%self_shielding, sim%cool%X, sim%r%T2max,                               &
+               & sim%r%entropy, real(sim%r%dual_energy, kind=8), sim%r%ientropy)
 #if NDIM==3 && NENER==0 && !defined(MHD)
        endif
 #endif

@@ -290,7 +290,7 @@ contains
   attributes(global) subroutine cooling_kernel(uold, bold, grid, head_idx, num_octs, &
        & gamma, smallr, smallc2, dt, eos_type, eos_T2, eos_nH, eos_index, &
        & scale_T2, scale_nH, cooling, metal, imetal, z_ave, self_shielding, &
-       & X_frac, T2max)
+       & X_frac, T2max, entropy, dual_energy, ientropy)
     type(oct), device :: grid(*)
     real(kind=dp), device :: uold(1:twotondim,1:nvar,*)
     real(kind=dp), device :: bold(1:twotondim,1:6,*)
@@ -303,6 +303,9 @@ contains
     logical, value :: cooling, metal, self_shielding
     integer(kind=4), value :: imetal
     real(kind=8), value :: z_ave, X_frac, T2max
+    logical, value :: entropy
+    real(kind=8), value :: dual_energy
+    integer(kind=4), value :: ientropy
 
     integer :: cell_idx, oct_idx, block_idx, idim, irad
     real(kind=8) :: density, energy, kinetic, poverrho, temperature, nH, rho, emag, erad
@@ -401,6 +404,11 @@ contains
     ! original floor behaviour: energy = T2min/scale_T2/(gamma-1) + kinetic + (emag + erad)/density.
     energy = (T2_therm + delta_T2 + T2min) / scale_T2 / (gamma - 1.0d0) + kinetic + (emag + erad)/density
     uold(cell_idx, 5, oct_idx) = real(density * energy, kind=dp)
+
+    ! Update entropy if dual energy scheme is activated
+    if (entropy .and. dual_energy >= 0.0d0) then
+       uold(cell_idx, ientropy, oct_idx) = real((T2_therm + delta_T2 + T2min) / scale_T2 * density**(2.0d0 - gamma), kind=dp)
+    end if
 
   end subroutine cooling_kernel
   ! =========================================================================
