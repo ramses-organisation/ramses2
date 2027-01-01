@@ -27,10 +27,8 @@ subroutine m_load_balance(pst,ilevel)
 
   if(g%ncpu==1)return
   if(ilevel==r%nlevelmax)return
-#ifdef _CUDA
-  ! On GPU, every oct stays on the rank of its levelmin ancestor
-  return
-#endif
+  ! Every oct stays on the rank of its levelmin ancestor
+  if(.not.r%load_balance)return
 
   if(r%verbose)write(*,111)ilevel
 111 format(' Load balancing for all levels greater than ',I2)
@@ -845,7 +843,6 @@ end subroutine r_balance_part
 #ifndef WITHOUTMPI
 subroutine balance_part(s,p,ilevel)
   use amr_parameters, only: nhilbert, ndim, i8b, dp
-  use pm_parameters, only: part_memory
   use pm_commons, only: part_t
   use ramses_commons, only: ramses_t
   use domain_m, only: domain_t
@@ -904,7 +901,7 @@ subroutine balance_part(s,p,ilevel)
   !-----------------------------------------------
   ! Determine particle domains if needed
   !-----------------------------------------------
-  if(part_memory)then
+  if(r%load_balance)then
 !     call balance_hilbert_key_bisection(s,p,ilevel,domain_part)
      call balance_hilbert_key_sort(s,p,ilevel,domain_part)
   endif
@@ -1938,10 +1935,12 @@ subroutine balance_part(s,p,ilevel)
   end do
 
   call MPI_ALLREDUCE(p%npart,p%npart_max,1,MPI_INTEGER,MPI_MAX,MPI_COMM_WORLD,info)
-  call MPI_ALLREDUCE(p%npart,npart_min,1,MPI_INTEGER,MPI_MIN,MPI_COMM_WORLD,info)
-  call MPI_ALLREDUCE(int(p%npart,kind=8),npart_sum,1,MPI_INTEGER8,MPI_SUM,MPI_COMM_WORLD,info)
-  if(g%myid==1)write(*,'(" Particle type ",I0,": npart min=",I0," max=",I0," mean=",I0)') &
-       & p%type,npart_min,p%npart_max,npart_sum/g%ncpu
+  if(r%load_balance)then
+     call MPI_ALLREDUCE(p%npart,npart_min,1,MPI_INTEGER,MPI_MIN,MPI_COMM_WORLD,info)
+     call MPI_ALLREDUCE(int(p%npart,kind=8),npart_sum,1,MPI_INTEGER8,MPI_SUM,MPI_COMM_WORLD,info)
+     if(g%myid==1)write(*,'(" Particle type ",I0,": npart min=",I0," max=",I0," mean=",I0)') &
+          & p%type,npart_min,p%npart_max,npart_sum/g%ncpu
+  endif
 
   end associate
 

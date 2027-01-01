@@ -237,9 +237,6 @@ subroutine init_refine_ramses(s,ilevel,ncpu_file,levelmin_file,nlevelmax_file,no
   use hash
   use hilbert
   use init_refine_basegrid_module, only: check_subgrid
-#ifdef _CUDA
-  use gpu_mpi, only: gpu_halo_check
-#endif
   implicit none
   type(ramses_t)::s
   integer::ilevel,ncpu_file
@@ -250,10 +247,7 @@ subroutine init_refine_ramses(s,ilevel,ncpu_file,levelmin_file,nlevelmax_file,no
 
   ! Local variables
   integer::icpu
-#ifdef _CUDA
   integer::nout
-  character(LEN=64)::what
-#endif
   integer(kind=8)::iskip_amr=0_8,iskip_hydro=0_8
   integer::i,ind,istart,iend
   integer::igrid,igrid_start,ileft,iright
@@ -332,10 +326,8 @@ subroutine init_refine_ramses(s,ilevel,ncpu_file,levelmin_file,nlevelmax_file,no
   do icpu=1,g%ncpu
      ntarget_cum(icpu)=int(dble(icpu)*dble(noct_cum(ncpu_file)/nblock)/dble(g%ncpu),kind=8)*nblock
   end do
-#ifdef _CUDA
-  ! On several ranks, each rank reads its own file
-  if(g%ncpu>1)ntarget_cum=noct_cum
-#endif
+  ! Without load balancing, each rank reads its own file
+  if(g%ncpu>1.and..not.r%load_balance)ntarget_cum=noct_cum
 
   if(g%myid>1)then
      nleft=ntarget_cum(g%myid-1)
@@ -477,19 +469,20 @@ subroutine init_refine_ramses(s,ilevel,ncpu_file,levelmin_file,nlevelmax_file,no
         close(11)
      endif
   end do
-#ifdef _CUDA
-  if(g%ncpu>1)then
+  if(g%ncpu>1.and..not.r%load_balance)then
      ! Stop if octs of the file lie outside the domain, and keep its bounds
      nout=0
      do igrid=m%head(ilevel),m%tail(ilevel)
         if(gt_keys(m%domain(ilevel)%b(1:nhilbert,g%myid-1),m%grid(igrid)%hkey).or. &
              & ge_keys(m%grid(igrid)%hkey,m%domain(ilevel)%b(1:nhilbert,g%myid)))nout=nout+1
      end do
-     write(what,'(a,i0)')'octs of its file outside its domain at level ',ilevel
-     call gpu_halo_check(s,nout,trim(what))
+     if(nout>0)then
+        write(*,*)'Error: load_balance=.false. needs files written with load_balance=.false.'
+        write(*,*)'Rank ',g%myid,' has ',nout,' octs outside its domain at level ',ilevel
+        call mdl_abort(mdl)
+     endif
      bound_key_target(1:nhilbert,g%myid)=m%domain(ilevel)%b(1:nhilbert,g%myid)
   endif
-#endif
   m%ifree=m%noct_used+1
 
   ! Check that the level is made of complete blocks

@@ -2795,9 +2795,9 @@ contains
                & uold, bold, grid, head_idx, num_octs,                                        &
                & gamma, smallr, smallc2, dtcool, sim%r%eos_type, sim%r%eos_T2,                &
                & nH_eos, sim%r%eos_index, scale_T2, scale_nH,                                 &
-               & sim%r%cooling, sim%r%metal, sim%r%imetal, sim%r%z_ave,                       &
-               & sim%r%self_shielding, sim%cool%X, sim%r%T2max,                               &
-               & sim%r%entropy, real(sim%r%dual_energy, kind=8), sim%r%ientropy)
+               & sim%r%cooling .and. .not. sim%r%isothermal,                                  &
+               & sim%r%metal, sim%r%imetal, sim%r%z_ave,                                      &
+               & sim%r%self_shielding, sim%cool%X, sim%r%T2max)
 #if NDIM==3 && NENER==0 && !defined(MHD)
        endif
 #endif
@@ -2917,12 +2917,13 @@ contains
       ! Pull new star particles from free memory and set properties
       ! Also modifies parent cell gas properties (mass conserving)
       call nvtxStartRange("Create New Star Particles", color=3)!blue
-      call star_formation_kernel<<<num_blocks, num_threads>>>(grid, uold, f, flag2, swap_local, swap_global, &
+      call star_formation_kernel<<<num_blocks, num_threads>>>(grid, uold, bold, f, flag2, swap_local, swap_global, &
            & star_xp, star_vp, star_mp, star_tp, star_zp, star_levelp, star_idp, &
            & head_part, npart_new, ilevel, &
            & dx, vol, mstar, d_skip, int(sim%r%nstarmax,8), &
            & sim%g%dtnew(ilevel), sim%g%texp, sim%g%aexp, &
-           & sim%r%metal, sim%r%imetal, sim%r%z_ave, sim%r%ientropy, sim%r%dual_energy)
+           & sim%r%metal, sim%r%imetal, sim%r%z_ave, &
+           & gamma, sim%r%entropy, sim%r%ientropy, sim%r%dual_energy)
       call GPU_Error_Check(__FILE__, __LINE__)
       call nvtxEndRange()
       call gpu_check_nan(sim, ilevel, 'star formation')

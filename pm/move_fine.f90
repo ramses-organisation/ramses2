@@ -18,7 +18,10 @@ contains
 !################################################################
 subroutine m_kick_drift_part(pst,ilevel,action_part)
   use amr_parameters, only: ndim, twotondim
+  use pm_parameters, only: action_kick_drift
   use ramses_commons, only: pst_t
+  use mdl_module, only: mdl_threads
+  use load_balance_module, only: r_balance_part
   implicit none
   type(pst_t)::pst
   integer::ilevel
@@ -28,6 +31,7 @@ subroutine m_kick_drift_part(pst,ilevel,action_part)
   !--------------------------------------------------------------
   integer,dimension(1:2)::input_array
   integer::dummy(2)
+  logical::synchronized
 
   if(pst%s%m%noct_tot(ilevel)==0)return
   if(pst%s%r%verbose)write(*,'("   Entering kick_drift_part for level",i2," and action=",i2)')ilevel,action_part
@@ -35,6 +39,15 @@ subroutine m_kick_drift_part(pst,ilevel,action_part)
   input_array(1)=ilevel
   input_array(2)=action_part
   call r_kick_drift_part(pst,input_array,2,dummy,0)
+
+  ! Send particles to the rank that owns their new position.
+  ! If the level is synchronized with the coarser level,
+  ! the coarser level will do it.
+  if(action_part==action_kick_drift.and.mdl_threads(pst%s%mdl)>1.and..not.pst%s%r%load_balance)then
+     synchronized=.false.
+     if(ilevel>pst%s%r%levelmin)synchronized=(pst%s%g%isubcycle(ilevel)==pst%s%r%nsubcycle(ilevel-1))
+     if(.not.synchronized)call r_balance_part(pst,ilevel,1,dummy(1),0)
+  endif
 
 end subroutine m_kick_drift_part
 !################################################################
