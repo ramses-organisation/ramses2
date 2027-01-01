@@ -245,9 +245,6 @@ subroutine init_refine_restart(s,ilevel,ncpu_file,levelmin_file,nlevelmax_file,n
   use hash
   use hilbert
   use init_refine_basegrid_module, only: check_subgrid
-#ifdef _CUDA
-  use gpu_mpi, only: gpu_halo_check
-#endif
   implicit none
   type(ramses_t)::s
   integer::ilevel,ncpu_file
@@ -258,10 +255,7 @@ subroutine init_refine_restart(s,ilevel,ncpu_file,levelmin_file,nlevelmax_file,n
 
   ! Local variables
   integer::icpu
-#ifdef _CUDA
   integer::nout
-  character(LEN=64)::what
-#endif
   integer::nbyte=storage_size(1.0_dp)/8
   integer(kind=8)::iskip_amr,iskip_hydro,iskip_grav,iskip_rt,iskip_cr
   integer::i,ind,istart,iend
@@ -289,7 +283,7 @@ subroutine init_refine_restart(s,ilevel,ncpu_file,levelmin_file,nlevelmax_file,n
 #ifdef MHD
   real(dp),dimension(1:twotondim,1:6)::bold
 #endif
-  real(dp),dimension(1:twotondim,1:3)::f
+  real(dp),dimension(1:twotondim,1:ndim)::f
   real(dp),dimension(1:twotondim)::phi
 
   associate(r=>s%r,g=>s%g,m=>s%m,mdl=>s%mdl)
@@ -343,10 +337,8 @@ subroutine init_refine_restart(s,ilevel,ncpu_file,levelmin_file,nlevelmax_file,n
   do icpu=1,g%ncpu
      ntarget_cum(icpu)=int(dble(icpu)*dble(noct_cum(ncpu_file)/nblock)/dble(g%ncpu),kind=8)*nblock
   end do
-#ifdef _CUDA
-  ! On several ranks, each rank reads its own file
-  if(g%ncpu>1)ntarget_cum=noct_cum
-#endif
+  ! Without load balancing, each rank reads its own file
+  if(g%ncpu>1.and..not.r%load_balance)ntarget_cum=noct_cum
 
   if(g%myid>1)then
      nleft=ntarget_cum(g%myid-1)
@@ -502,7 +494,8 @@ subroutine init_refine_restart(s,ilevel,ncpu_file,levelmin_file,nlevelmax_file,n
 #ifdef GRAV
         if(r%poisson)then
            m%phi(:,igrid)=phi(:)
-           m%f(:,:,igrid)=f(:,:)
+           m%f(:,:,igrid)=0d0
+           m%f(:,1:ndim,igrid)=f(:,1:ndim)
         else
            m%phi(:,igrid)=0d0
            m%f(:,:,igrid)=0d0
@@ -549,19 +542,20 @@ subroutine init_refine_restart(s,ilevel,ncpu_file,levelmin_file,nlevelmax_file,n
         close(13)
      endif
   end do
-#ifdef _CUDA
-  if(g%ncpu>1)then
+  if(g%ncpu>1.and..not.r%load_balance)then
      ! Stop if octs of the file lie outside the domain, and keep its bounds
      nout=0
      do igrid=m%head(ilevel),m%tail(ilevel)
         if(gt_keys(m%domain(ilevel)%b(1:nhilbert,g%myid-1),m%grid(igrid)%hkey).or. &
              & ge_keys(m%grid(igrid)%hkey,m%domain(ilevel)%b(1:nhilbert,g%myid)))nout=nout+1
      end do
-     write(what,'(a,i0)')'octs of its file outside its domain at level ',ilevel
-     call gpu_halo_check(s,nout,trim(what))
+     if(nout>0)then
+        write(*,*)'Error: load_balance=.false. needs files written with load_balance=.false.'
+        write(*,*)'Rank ',g%myid,' has ',nout,' octs outside its domain at level ',ilevel
+        call mdl_abort(mdl)
+     endif
      bound_key_target(1:nhilbert,g%myid)=m%domain(ilevel)%b(1:nhilbert,g%myid)
   endif
-#endif
   m%ifree=m%noct_used+1
 
   ! Check that the level is made of complete blocks

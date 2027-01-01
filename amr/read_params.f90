@@ -71,6 +71,11 @@ subroutine m_read_params(pst)
   integer::nstepmax=1000000   ! Maximum number of time steps
   integer::ncontrol=1         ! Write control variables
   integer::nremap=10          ! Particle load balancing frequency (0: never)
+#ifdef _CUDA
+  logical::load_balance=.false. ! On GPU, every oct stays on the rank of its levelmin ancestor
+#else
+  logical::load_balance=.true. ! Load balance each level (false: octs follow their levelmin ancestor)
+#endif
   real(kind=8)::da_over_a_max=0.1d0 ! Maximum relative change of aexp per time step
   logical::mpi_device_buffers=.true. ! GPU halo exchanges pass device buffers to MPI
 
@@ -627,7 +632,7 @@ subroutine m_read_params(pst)
   !--------------------------------------------------
   ! Global run parameter
   namelist/run_params/cosmo,pic,poisson,hydro,rt,cr &
-       & ,verbose,debug,nrestart,ncontrol,nstepmax,nsubcycle,nremap,da_over_a_max &
+       & ,verbose,debug,nrestart,ncontrol,nstepmax,nsubcycle,nremap,load_balance,da_over_a_max &
        & ,static_mesh,static_gas,geom,overload &
        & ,clump_only,mpi_device_buffers
   ! Output parameters
@@ -1559,6 +1564,16 @@ subroutine m_read_params(pst)
 #endif
   endif
 
+  ! Check load balancing on several ranks
+  if(s%g%ncpu>1)then
+#ifdef _CUDA
+     if(load_balance)then
+        write(*,*)'Error: on several ranks, the GPU requires load_balance=.false.'
+        nml_ok=.false.
+     endif
+#endif
+  endif
+
 #ifdef _CUDA
   ! The GPU sink evolution does not provide the high frequency sink dump
   if(sink.and.sink_delta_tout>0)then
@@ -1775,6 +1790,7 @@ subroutine m_read_params(pst)
   s%r%nstepmax=nstepmax
   s%r%nsubcycle=nsubcycle
   s%r%nremap=nremap
+  s%r%load_balance=load_balance
   s%r%da_over_a_max=da_over_a_max
   s%r%mpi_device_buffers=mpi_device_buffers
   s%r%static_mesh=static_mesh

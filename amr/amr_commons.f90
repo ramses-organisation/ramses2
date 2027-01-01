@@ -39,6 +39,7 @@ module amr_commons
      integer::nstepmax=1000000   ! Maximum number of time steps
      integer,dimension(1:MAXLEVEL)::nsubcycle=2 ! Subcycling at each level
      integer::nremap=10          ! Load balancing frequency (0: never)
+     logical::load_balance=.true. ! Load balance each level (false: octs follow their levelmin ancestor)
      real(kind=8)::da_over_a_max=0.1d0 ! Maximum relative change of aexp per time step
      logical::mpi_device_buffers=.true. ! GPU halo exchanges pass device buffers to MPI
      logical::static_mesh=.false.! Static mesh refinement mode activated

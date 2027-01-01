@@ -10,6 +10,8 @@ recursive subroutine m_amr_step(pst,ilevel,icount,done)
   use flag_utils, only: m_flag_fine
   use update_time_module, only: m_update_time
   use refine_utils, only: m_refine_fine
+  use load_balance_module, only: r_balance_part
+  use mdl_module, only: mdl_threads, mdl_wtime
   use upload_module, only: m_upload_fine
   use rho_fine_module, only: m_rho_fine
 #ifdef GRAV
@@ -57,7 +59,7 @@ recursive subroutine m_amr_step(pst,ilevel,icount,done)
 
   type(pst_t) :: pst
   integer :: ilevel,icount
-  integer :: ilev
+  integer :: ilev,dummy
   logical :: done,ok_fbk
   !-------------------------------------------------------------------!
   ! This routine is the adaptive-mesh/adaptive-time-step main driver. !
@@ -74,6 +76,7 @@ recursive subroutine m_amr_step(pst,ilevel,icount,done)
   type(out_accretion_t) :: output_acc
   type(core_step_state_t) :: core_state
   real(kind=8) :: mass_fbk
+  double precision :: ttstart,ttend
   real(kind=8) :: tcurr=0
   real(kind=8), save :: tprev=0.
   real(kind=8), external :: wallclock
@@ -91,12 +94,25 @@ recursive subroutine m_amr_step(pst,ilevel,icount,done)
 
   !------------------------------
   ! Make new refinements and load
-  ! balance grids and particles.
+  ! balance grids across cpus
   !------------------------------
   if(ilevel==r%levelmin.or.icount>1)then
      if(.not.r%static_mesh.and.r%nlevelmax>r%levelmin)then
         call m_timer('refine','start')
         call m_refine_fine(pst,ilevel)
+     endif
+  endif
+
+  !------------------------------
+  ! Balance particles across cpus
+  !------------------------------
+  if(mdl_threads(mdl)>1.AND.r%load_balance.AND.ilevel==r%levelmin.AND.r%nremap>0)then
+     if(r%pic.AND.mod(g%nstep_coarse,r%nremap)==0.AND.g%nstep_coarse>0)then
+        write(*,*)'Load balancing particle distribution'
+        ttstart = mdl_wtime(mdl)
+        call r_balance_part(pst,ilevel,1,dummy,0)
+        ttend = mdl_wtime(mdl)
+        print '(A,F0.7)',' Time elapsed load balancing: ',ttend-ttstart
      endif
   endif
 

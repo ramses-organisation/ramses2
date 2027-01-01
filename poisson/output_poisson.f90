@@ -119,9 +119,9 @@ subroutine backup_poisson(r,g,m,mdl,filename)
   real(dp),allocatable,dimension(:,:,:),target::dbuf
   type(pio_t)::f
 
-  ! Buffer octs to write in large chunks (f always has 3 components)
-  nchunk=max(1,nbuf_io/((storage_size(1.0_dp)/8)*twotondim*4))
-  allocate(dbuf(1:twotondim,1:4,1:nchunk))
+  ! Buffer octs to write in large chunks
+  nchunk=max(1,nbuf_io/((storage_size(1.0_dp)/8)*twotondim*(ndim+1)))
+  allocate(dbuf(1:twotondim,1:ndim+1,1:nchunk))
 
   ilun=10+mdl_core(mdl)
   call title(g%myid,nchar)
@@ -149,9 +149,9 @@ subroutine backup_poisson(r,g,m,mdl,filename)
      do igrid=m%head(ilevel),m%tail(ilevel)
         i=i+1
         dbuf(:,1,i)=m%phi(:,igrid)
-        dbuf(:,2:4,i)=m%f(:,:,igrid)
+        dbuf(:,2:ndim+1,i)=m%f(:,1:ndim,igrid)
         if(i==nchunk.or.igrid==m%tail(ilevel))then
-           nbyte=int((storage_size(1.0_dp)/8)*twotondim*4,kind=8)*i
+           nbyte=int((storage_size(1.0_dp)/8)*twotondim*(ndim+1),kind=8)*i
            call pio_write(f,c_loc(dbuf),nbyte,offset)
            offset=offset+nbyte
            i=0

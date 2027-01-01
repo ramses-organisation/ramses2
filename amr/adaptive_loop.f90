@@ -36,7 +36,7 @@ subroutine adaptive_loop(pst)
 
   ! Local variables
   integer::ilevel, dummy
-  double precision::tt1,tt2
+  double precision::tt1,tt2,ttstart,ttend
   real(kind=4)::core_mem
 #ifdef _METAL
   real(kind=8), external :: wallclock
@@ -91,6 +91,15 @@ subroutine adaptive_loop(pst)
      g%first_coarse_restart = .true. ! Indicate the initial course step post restart
   endif
 
+  ! Balance particles across cpus (files are read in any order)
+  if(r%pic.and.mdl_threads(mdl)>1)then
+     write(*,*)'Load balancing particle distribution'
+     ttstart = mdl_wtime(mdl)
+     call r_balance_part(pst,r%levelmin,1,dummy,0)
+     ttend = mdl_wtime(mdl)
+     print '(A,F0.7)',' Time elapsed load balancing: ',ttend-ttstart
+  endif
+
   ! Includes uniform meshes and restarts, even when refine_fine is never called.
   call m_build_grid_halo(pst,r%levelmin)
 
@@ -121,13 +130,6 @@ subroutine adaptive_loop(pst)
 
   ! Just in case we only do clump finding
   if(r%clump_only)then
-     if(mdl_threads(mdl)>1)then
-        write(*,*)'Load balancing particle distribution'
-        tt1 = mdl_wtime(mdl)
-        call r_balance_part(pst,r%levelmin,1,dummy,0)
-        tt2 = mdl_wtime(mdl)
-        print '(A,F0.7)',' Time elapsed load balancing: ',tt2-tt1
-     endif
      call m_refine_fine(pst,r%levelmin)
      call m_clump_finder(pst,.true.,.false.)
      return

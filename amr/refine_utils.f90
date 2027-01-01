@@ -31,12 +31,14 @@ subroutine m_build_grid_halo(pst,ilevel)
   call r_grid_halo(pst,(/first,last/),2)
   end associate
 end subroutine m_build_grid_halo
-
+!#########################################################################
+!#########################################################################
+!#########################################################################
+!#########################################################################
 subroutine m_refine_fine(pst,ilevel)
   use ramses_commons, only: pst_t
   use init_refine_basegrid_module, only:r_noct_stats,r_noct_used_max,out_noct_stats_t
-  use load_balance_module, only: m_load_balance, r_balance_part
-  use mdl_module
+  use load_balance_module, only: m_load_balance
   implicit none
   type(pst_t)::pst
   integer::ilevel
@@ -44,9 +46,8 @@ subroutine m_refine_fine(pst,ilevel)
   ! This routine is the master procedure to refine the AMR grid
   ! from level ilevel to nlevelmax.
   !--------------------------------------------------------------------
-  integer::ilev,dummy
+  integer::ilev
   type(out_noct_stats_t)::noct_stats
-  double precision::ttend,ttstart
   type(out_refine_fine_t)::out_refine_fine
 
   associate(s=>pst%s)
@@ -94,18 +95,8 @@ subroutine m_refine_fine(pst,ilevel)
   ! Get maximum used memory (only in master)
   call r_noct_used_max(pst,ilevel,1,s%m%noct_used_max,1)
 
+  ! Build MPI halo
   call m_build_grid_halo(pst,ilevel+1)
-
-  ! Balance particles across cpus every nremap coarse steps (never if nremap<=0)
-  if(mdl_threads(s%mdl)>1.AND.ilevel==s%r%levelmin.AND.s%r%nremap>0)then
-     if(s%r%pic.AND.mod(s%g%nstep_coarse,s%r%nremap)==0.AND.s%g%nstep_coarse>0)then
-        write(*,*)'Load balancing particle distribution'
-        ttstart = mdl_wtime(s%mdl)
-        call r_balance_part(pst,ilevel,1,dummy,0)
-        ttend = mdl_wtime(s%mdl)
-        print '(A,F0.7)',' Time elapsed load balancing: ',ttend-ttstart
-     endif
-  endif
 
   end associate
 

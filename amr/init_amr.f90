@@ -539,14 +539,12 @@ subroutine init_params(mdl,r,g)
      if(file_exist)then
         call input_params(mdl,r,g,file_params,nfile_file,ncpu_file,levelmin_file,nlevelmax_file)
         if(g%myid==1)write(*,'(" Restart file has ",I8," files")')ncpu_file
-#ifdef _CUDA
-        ! On several ranks, each rank reads the file of the same rank
-        if(g%ncpu>1.and.(ncpu_file/=g%ncpu.or.levelmin_file/=r%levelmin))then
-           if(g%myid==1)write(*,*)'Error: on several ranks, the GPU restarts from a backup written with the same ncpu,'// &
+        ! Without load balancing, each rank reads the file of the same rank
+        if(g%ncpu>1.and..not.r%load_balance.and.(ncpu_file/=g%ncpu.or.levelmin_file/=r%levelmin))then
+           if(g%myid==1)write(*,*)'Error: load_balance=.false. restarts from a backup written with the same ncpu,'// &
                 & ' levelmin and NSUBGRID'
            stop
         endif
-#endif
      else
         if(g%myid==1)write(*,'(" Could not restart from file ",(A))')'backup_'//TRIM(nchar)
         stop
@@ -559,14 +557,12 @@ subroutine init_params(mdl,r,g)
         if(file_exist)then
            call input_params(mdl,r,g,file_params,nfile_file,ncpu_file,levelmin_file,nlevelmax_file)
            if(g%myid==1)write(*,'(" Output folder has ",I0," files")')nfile_file
-#ifdef _CUDA
-           ! On several ranks, each rank reads the file of the same rank
-           if(g%ncpu>1.and.(nfile_file/=g%ncpu.or.ncpu_file/=g%ncpu.or.levelmin_file/=r%levelmin))then
-              if(g%myid==1)write(*,*)'Error: on several ranks, the GPU starts from an output written with the same ncpu,'// &
+           ! Without load balancing, each rank reads the file of the same rank
+           if(g%ncpu>1.and..not.r%load_balance.and.(nfile_file/=g%ncpu.or.ncpu_file/=g%ncpu.or.levelmin_file/=r%levelmin))then
+              if(g%myid==1)write(*,*)'Error: load_balance=.false. starts from an output written with the same ncpu,'// &
                    & ' levelmin and NSUBGRID, and nfile=ncpu'
               stop
            endif
-#endif
         else
            if(g%myid==1)write(*,'(" Could not read folder ",(A))')r%initfile(r%levelmin)
            stop
