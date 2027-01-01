@@ -1602,9 +1602,14 @@ subroutine m_read_params(pst)
      nml_ok=.false.
   endif
   if(s%g%ncpu>1)then
-     if(.not.hydro.or.pic.or.poisson.or.rt.or.cr.or.star.or.sink.or.trac.or.dust.or.merger_tree &
+     if(.not.hydro.or.poisson.or.rt.or.cr.or.star.or.sink.or.trac.or.dust.or.merger_tree &
           & .or.clump_finder.or.clump_only.or.movie.or.lightcone.or.s%r%core)then
-        write(*,*)'Error: on several ranks, the GPU supports hydro and ideal MHD only'
+        write(*,*)'Error: on several ranks, the GPU supports hydro, ideal MHD and'
+        write(*,*)'dark matter particles without gravity (poisson=.false.) only'
+        nml_ok=.false.
+     endif
+     if(pic.and..not.mpi_device_buffers)then
+        write(*,*)'Error: on several ranks, GPU particles require mpi_device_buffers=.true.'
         nml_ok=.false.
      endif
      if((entropy.and.dual_energy>=0).or.sgs_turb.or.nener>0.or.neq_chem)then

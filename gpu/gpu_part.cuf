@@ -38,6 +38,14 @@ module part_device
   ! Persistent device copies of the per-level time steps
   real(kind=8), device, dimension(1:MAXLEVEL) :: dtnew_part_d, dtold_part_d
 
+#ifndef WITHOUTMPI
+  ! Lists and message buffers of the particle migration, kept between calls.
+  ! Messages hold one record per particle: its real columns, and its level and id.
+  integer(kind=4), device, allocatable :: bal_list(:,:), bal_send(:), bal_hole(:), bal_fill(:)
+  real(kind=dp), device, allocatable :: bal_rsend(:), bal_rrecv(:)
+  integer(i8b), device, allocatable :: bal_isend(:,:), bal_irecv(:,:)
+#endif
+
 contains
 
   include 'gpu_hash.cuf'
@@ -1453,6 +1461,427 @@ subroutine gpu_sort_part(sim, ilevel)
   call nvtxEndRange()
 
 end subroutine gpu_sort_part
+
+#ifndef WITHOUTMPI
+!> Rank that owns each particle, from the key of its parent oct and the cuts of
+!> the level (same rule as domain_t%get_rank). leave is one if it is not myid.
+attributes(global) subroutine owner_part_kernel(hkey_part_d, cuts, ncpu, myid, &
+     & owner, leave, head_idx, num_parts)
+  integer(kind=8), device :: hkey_part_d(*)
+  integer(kind=8), device :: cuts(0:*)
+  integer(kind=4), intent(in), value :: ncpu, myid
+  integer(kind=4), device :: owner(*)
+  integer(kind=4), device :: leave(*)
+  integer(kind=4), intent(in), value :: head_idx
+  integer(kind=4), intent(in), value :: num_parts
+
+  integer :: idx, lo, hi, mid
+
+  idx = (blockIdx%x - 1) * blockDim%x + threadIdx%x - 1
+  if (idx >= num_parts) return
+  idx = head_idx + idx
+
+  lo = 1
+  hi = ncpu
+  do while (lo < hi)
+     mid = lo + (hi - lo) / 2
+     if (hkey_part_d(idx) < cuts(mid)) then
+        hi = mid
+     else
+        lo = mid + 1
+     endif
+  end do
+
+  owner(idx) = lo
+  leave(idx) = 0
+  if (lo /= myid) leave(idx) = 1
+end subroutine owner_part_kernel
+
+!> Index and owner of each leaving particle, in the order of the array
+!> (prefix_sum_d holds the scan of the leave flags).
+attributes(global) subroutine list_leave_part_kernel(owner, prefix_sum_d, list, &
+     & head_idx, num_parts)
+  integer(kind=4), device :: owner(*)
+  integer(kind=4), device :: prefix_sum_d(*)
+  integer(kind=4), device :: list(1:2,*)
+  integer(kind=4), intent(in), value :: head_idx
+  integer(kind=4), intent(in), value :: num_parts
+
+  integer :: idx, previous_sum
+
+  idx = (blockIdx%x - 1) * blockDim%x + threadIdx%x - 1
+  if (idx >= num_parts) return
+  idx = head_idx + idx
+
+  previous_sum = 0
+  if (idx > head_idx) previous_sum = prefix_sum_d(idx-1)
+  if (prefix_sum_d(idx) > previous_sum) then
+     list(1,prefix_sum_d(idx)) = idx
+     list(2,prefix_sum_d(idx)) = owner(idx)
+  endif
+end subroutine list_leave_part_kernel
+
+!> Copy one real column of the listed particles into the send records.
+attributes(global) subroutine pack_part_real_kernel(col, list, n, buf, nvar_buf, ivar)
+  real(kind=dp), device :: col(*)
+  integer(kind=4), device :: list(*)
+  integer(kind=4), intent(in), value :: n, nvar_buf, ivar
+  real(kind=dp), device :: buf(1:nvar_buf,*)
+  integer :: k
+
+  k = (blockIdx%x - 1) * blockDim%x + threadIdx%x
+  if (k > n) return
+  buf(ivar,k) = col(list(k))
+end subroutine pack_part_real_kernel
+
+!> Move one real column of the particles in fill into the slots in hole.
+attributes(global) subroutine move_part_real_kernel(col, hole, fill, n)
+  real(kind=dp), device :: col(*)
+  integer(kind=4), device :: hole(*), fill(*)
+  integer(kind=4), intent(in), value :: n
+  integer :: k
+
+  k = (blockIdx%x - 1) * blockDim%x + threadIdx%x
+  if (k > n) return
+  col(hole(k)) = col(fill(k))
+end subroutine move_part_real_kernel
+
+!> Copy one real column of the received records after slot nstay.
+attributes(global) subroutine unpack_part_real_kernel(col, nstay, n, buf, nvar_buf, ivar)
+  real(kind=dp), device :: col(*)
+  integer(kind=4), intent(in), value :: nstay, n, nvar_buf, ivar
+  real(kind=dp), device :: buf(1:nvar_buf,*)
+  integer :: k
+
+  k = (blockIdx%x - 1) * blockDim%x + threadIdx%x
+  if (k > n) return
+  col(nstay+k) = buf(ivar,k)
+end subroutine unpack_part_real_kernel
+
+!> As the three kernels above, for the level and the id.
+attributes(global) subroutine pack_part_int_kernel(levelp_d, idp_d, list, n, buf)
+  integer(kind=4), device :: levelp_d(*)
+  integer(i8b), device :: idp_d(*)
+  integer(kind=4), device :: list(*)
+  integer(kind=4), intent(in), value :: n
+  integer(i8b), device :: buf(1:2,*)
+  integer :: k
+
+  k = (blockIdx%x - 1) * blockDim%x + threadIdx%x
+  if (k > n) return
+  buf(1,k) = levelp_d(list(k))
+  buf(2,k) = idp_d(list(k))
+end subroutine pack_part_int_kernel
+
+attributes(global) subroutine move_part_int_kernel(levelp_d, idp_d, hole, fill, n)
+  integer(kind=4), device :: levelp_d(*)
+  integer(i8b), device :: idp_d(*)
+  integer(kind=4), device :: hole(*), fill(*)
+  integer(kind=4), intent(in), value :: n
+  integer :: k
+
+  k = (blockIdx%x - 1) * blockDim%x + threadIdx%x
+  if (k > n) return
+  levelp_d(hole(k)) = levelp_d(fill(k))
+  idp_d(hole(k)) = idp_d(fill(k))
+end subroutine move_part_int_kernel
+
+attributes(global) subroutine unpack_part_int_kernel(levelp_d, idp_d, nstay, n, buf)
+  integer(kind=4), device :: levelp_d(*)
+  integer(i8b), device :: idp_d(*)
+  integer(kind=4), intent(in), value :: nstay, n
+  integer(i8b), device :: buf(1:2,*)
+  integer :: k
+
+  k = (blockIdx%x - 1) * blockDim%x + threadIdx%x
+  if (k > n) return
+  levelp_d(nstay+k) = int(buf(1,k), kind=4)
+  idp_d(nstay+k) = buf(2,k)
+end subroutine unpack_part_int_kernel
+
+!> Make the migration lists and buffers large enough for n particles with
+!> nvar_buf real columns.
+subroutine ensure_balance_capacity(n, nvar_buf)
+  integer(kind=4), intent(in) :: n, nvar_buf
+
+  if (allocated(bal_send)) then
+     if (size(bal_send) >= n .and. size(bal_rsend) >= n*nvar_buf) return
+     deallocate(bal_list, bal_send, bal_hole, bal_fill, bal_rsend, bal_rrecv, bal_isend, bal_irecv)
+  endif
+  allocate(bal_list(1:2,1:n), bal_send(1:n), bal_hole(1:n), bal_fill(1:n))
+  allocate(bal_rsend(1:n*nvar_buf), bal_rrecv(1:n*nvar_buf))
+  allocate(bal_isend(1:2,1:n), bal_irecv(1:2,1:n))
+end subroutine ensure_balance_capacity
+
+!> GPU balance_part for load_balance=.false.: send the particles of level ilevel
+!> and finer to the rank that owns their position. The messages use device
+!> buffers (CUDA-aware MPI). On output, all these particles are in level ilevel.
+!> Used by all particle types: the optional columns are those of some types only.
+subroutine gpu_balance(sim, p, ilevel, npmax, xp_d, vp_d, mp_d, levelp_d, idp_d, tp_d, zp_d)
+  use nvtx
+  use mpi
+  use ramses_commons, only: ramses_t
+  use pm_commons, only: part_t
+  use mdl_module, only: mdl_abort
+  implicit none
+  type(ramses_t) :: sim
+  type(part_t) :: p
+  integer, intent(in) :: ilevel, npmax
+  real(kind=dp), device :: xp_d(1:npmax,1:ndim)
+  real(kind=dp), device :: vp_d(1:npmax,1:ndim)
+  real(kind=dp), device :: mp_d(1:npmax)
+  integer(kind=4), device :: levelp_d(1:npmax)
+  integer(i8b), device :: idp_d(1:npmax)
+  real(kind=dp), device, optional :: tp_d(1:npmax)
+  real(kind=dp), device, optional :: zp_d(1:npmax)
+
+  integer, parameter :: num_threads = 128, tag_real = 711, tag_int = 712
+#if defined(NPRE) && NPRE == 4
+  integer, parameter :: mpi_real_dp = MPI_REAL
+#else
+  integer, parameter :: mpi_real_dp = MPI_DOUBLE_PRECISION
+#endif
+#ifndef LONGINT
+  integer, parameter :: mpi_int_i8b = MPI_INTEGER
+#else
+  integer, parameter :: mpi_int_i8b = MPI_INTEGER8
+#endif
+  integer(kind=8) :: cuts(0:sim%g%ncpu)
+  integer(kind=8), device, allocatable :: cuts_d(:)
+  integer(kind=4), device :: nsend_dev
+  integer, dimension(1:sim%g%ncpu) :: send_cnt, recv_cnt, next
+  integer, dimension(0:sim%g%ncpu) :: send_oft, recv_oft
+  integer, dimension(1:4*sim%g%ncpu) :: req
+  integer, allocatable :: list(:,:), send(:), hole(:), fill(:)
+  integer(kind=8) :: leading
+  integer(kind=4) :: head_idx, num_parts
+  integer :: ncpu, myid, ilev, icpu, i, k, idim, istat, info
+  integer :: nsend, nrecv, nstay, nmove, nreq, nvar_buf, imp, itp, izp, num_blocks
+  real(kind=8) :: dx_inv
+
+  call nvtxStartRange("gpu_balance", color=4) ! purple
+
+  ncpu = sim%g%ncpu
+  myid = sim%g%myid
+  leading = npmax
+  allocate(cuts_d(0:ncpu))
+
+  ! Position of each real column in the messages, after xp and vp
+  imp = 2*ndim+1
+  nvar_buf = imp
+  if (present(tp_d)) then
+     nvar_buf = nvar_buf + 1
+     itp = nvar_buf
+  endif
+  if (present(zp_d)) then
+     nvar_buf = nvar_buf + 1
+     izp = nvar_buf
+  endif
+
+  ! 1. Find the rank that owns each particle, level by level.
+  ! idp_swap holds the keys, isp_swap the owners, prefix_sum the leave flags.
+  do ilev = ilevel, sim%r%nlevelmax
+     head_idx = p%headp(ilev)
+     num_parts = p%tailp(ilev) - head_idx + 1
+     if (num_parts <= 0) cycle
+     num_blocks = (num_parts + num_threads - 1) / num_threads
+     dx_inv = 2d0**(ilev-1) / sim%r%boxlen ! one over the size of the parent oct
+     cuts = sim%m%domain(ilev)%b(1,0:ncpu)
+     cuts_d = cuts
+     call compute_hkey_part_kernel<<<num_blocks, num_threads>>>(xp_d, idp_swap, &
+          & box_ckey_min, box_ckey_max, d_skip, dx_inv, head_idx, num_parts, &
+          & leading, ilev-1, 0d0)
+     call GPU_Error_Check(__FILE__, __LINE__)
+     call owner_part_kernel<<<num_blocks, num_threads>>>(idp_swap, cuts_d, ncpu, myid, &
+          & isp_swap, prefix_sum, head_idx, num_parts)
+     call GPU_Error_Check(__FILE__, __LINE__)
+  end do
+
+  ! 2. List the leaving particles, and group them by owner on the host
+  head_idx = p%headp(ilevel)
+  num_parts = p%npart - head_idx + 1
+  nsend = 0
+  if (num_parts > 0) then
+     num_blocks = (num_parts + num_threads - 1) / num_threads
+     call gpu_scan(prefix_sum, head_idx, num_parts, nsend_dev)
+     nsend = nsend_dev
+  endif
+  allocate(list(1:2,1:nsend), send(1:nsend), hole(1:nsend), fill(1:nsend))
+  if (nsend > 0) then
+     call ensure_balance_capacity(nsend, nvar_buf)
+     call list_leave_part_kernel<<<num_blocks, num_threads>>>(isp_swap, prefix_sum, bal_list, &
+          & head_idx, num_parts)
+     call GPU_Error_Check(__FILE__, __LINE__)
+     list = bal_list(1:2,1:nsend)
+  endif
+  send_cnt = 0
+  do k = 1, nsend
+     send_cnt(list(2,k)) = send_cnt(list(2,k)) + 1
+  end do
+  send_oft(0) = 0
+  do icpu = 1, ncpu
+     send_oft(icpu) = send_oft(icpu-1) + send_cnt(icpu)
+  end do
+  next = send_oft(0:ncpu-1)
+  do k = 1, nsend
+     icpu = list(2,k)
+     next(icpu) = next(icpu) + 1
+     send(next(icpu)) = list(1,k)
+  end do
+
+  ! 3. Exchange the counts
+  call MPI_ALLTOALL(send_cnt, 1, MPI_INTEGER, recv_cnt, 1, MPI_INTEGER, MPI_COMM_WORLD, info)
+  recv_oft(0) = 0
+  do icpu = 1, ncpu
+     recv_oft(icpu) = recv_oft(icpu-1) + recv_cnt(icpu)
+  end do
+  nrecv = recv_oft(ncpu)
+  nstay = p%npart - nsend
+
+  ! Stop if this rank would hold more particles than its arrays can store
+  if (nstay + nrecv > npmax) then
+     write(*,'(A,I0,A,I0,A,I0,A,I0)') &
+          & 'Error: rank ', myid, ' particle type ', p%type, &
+          & ' would hold ', nstay + nrecv, ' particles in arrays sized ', npmax
+     write(*,*)'Increase npartmax or nstarmax (a maximum per rank)'
+     call mdl_abort(sim%mdl)
+  endif
+
+  ! 4. Pack the leaving particles and exchange them
+  if (max(nsend,nrecv) > 0) call ensure_balance_capacity(max(nsend,nrecv), nvar_buf)
+  if (nsend > 0) then
+     bal_send(1:nsend) = send
+     num_blocks = (nsend + num_threads - 1) / num_threads
+     do idim = 1, ndim
+        call pack_part_real_kernel<<<num_blocks, num_threads>>>(xp_d(1,idim), bal_send, nsend, &
+             & bal_rsend, nvar_buf, idim)
+        call pack_part_real_kernel<<<num_blocks, num_threads>>>(vp_d(1,idim), bal_send, nsend, &
+             & bal_rsend, nvar_buf, ndim+idim)
+     end do
+     call pack_part_real_kernel<<<num_blocks, num_threads>>>(mp_d, bal_send, nsend, &
+          & bal_rsend, nvar_buf, imp)
+     if (present(tp_d)) call pack_part_real_kernel<<<num_blocks, num_threads>>>(tp_d, bal_send, nsend, &
+          & bal_rsend, nvar_buf, itp)
+     if (present(zp_d)) call pack_part_real_kernel<<<num_blocks, num_threads>>>(zp_d, bal_send, nsend, &
+          & bal_rsend, nvar_buf, izp)
+     call pack_part_int_kernel<<<num_blocks, num_threads>>>(levelp_d, idp_d, bal_send, nsend, bal_isend)
+     call GPU_Error_Check(__FILE__, __LINE__)
+  endif
+  ! The send buffers must be complete before MPI reads them
+  istat = cudaDeviceSynchronize()
+
+  nreq = 0
+  do icpu = 1, ncpu
+     if (recv_cnt(icpu) == 0) cycle
+     k = recv_oft(icpu-1) + 1
+     call MPI_IRECV(bal_rrecv(nvar_buf*(k-1)+1), nvar_buf*recv_cnt(icpu), mpi_real_dp, icpu-1, tag_real, &
+          & MPI_COMM_WORLD, req(nreq+1), info)
+     call MPI_IRECV(bal_irecv(1,k), 2*recv_cnt(icpu), mpi_int_i8b, icpu-1, tag_int, &
+          & MPI_COMM_WORLD, req(nreq+2), info)
+     nreq = nreq + 2
+  end do
+  do icpu = 1, ncpu
+     if (send_cnt(icpu) == 0) cycle
+     k = send_oft(icpu-1) + 1
+     call MPI_ISEND(bal_rsend(nvar_buf*(k-1)+1), nvar_buf*send_cnt(icpu), mpi_real_dp, icpu-1, tag_real, &
+          & MPI_COMM_WORLD, req(nreq+1), info)
+     call MPI_ISEND(bal_isend(1,k), 2*send_cnt(icpu), mpi_int_i8b, icpu-1, tag_int, &
+          & MPI_COMM_WORLD, req(nreq+2), info)
+     nreq = nreq + 2
+  end do
+  call MPI_WAITALL(nreq, req, MPI_STATUSES_IGNORE, info)
+
+  ! 5. Fill the slots left free up to nstay with the particles staying beyond it.
+  ! The list is in the order of the array: first the holes, then the leaving
+  ! particles beyond nstay, which are skipped.
+  nmove = 0
+  do k = 1, nsend
+     if (list(1,k) > nstay) exit
+     nmove = nmove + 1
+     hole(nmove) = list(1,k)
+  end do
+  k = nmove + 1
+  nmove = 0
+  do i = nstay + 1, p%npart
+     if (k <= nsend) then
+        if (list(1,k) == i) then
+           k = k + 1
+           cycle
+        endif
+     endif
+     nmove = nmove + 1
+     fill(nmove) = i
+  end do
+  if (nmove > 0) then
+     bal_hole(1:nmove) = hole(1:nmove)
+     bal_fill(1:nmove) = fill(1:nmove)
+     num_blocks = (nmove + num_threads - 1) / num_threads
+     do idim = 1, ndim
+        call move_part_real_kernel<<<num_blocks, num_threads>>>(xp_d(1,idim), bal_hole, bal_fill, nmove)
+        call move_part_real_kernel<<<num_blocks, num_threads>>>(vp_d(1,idim), bal_hole, bal_fill, nmove)
+     end do
+     call move_part_real_kernel<<<num_blocks, num_threads>>>(mp_d, bal_hole, bal_fill, nmove)
+     if (present(tp_d)) call move_part_real_kernel<<<num_blocks, num_threads>>>(tp_d, bal_hole, bal_fill, nmove)
+     if (present(zp_d)) call move_part_real_kernel<<<num_blocks, num_threads>>>(zp_d, bal_hole, bal_fill, nmove)
+     call move_part_int_kernel<<<num_blocks, num_threads>>>(levelp_d, idp_d, bal_hole, bal_fill, nmove)
+     call GPU_Error_Check(__FILE__, __LINE__)
+  endif
+
+  ! Append the received particles
+  if (nrecv > 0) then
+     num_blocks = (nrecv + num_threads - 1) / num_threads
+     do idim = 1, ndim
+        call unpack_part_real_kernel<<<num_blocks, num_threads>>>(xp_d(1,idim), nstay, nrecv, &
+             & bal_rrecv, nvar_buf, idim)
+        call unpack_part_real_kernel<<<num_blocks, num_threads>>>(vp_d(1,idim), nstay, nrecv, &
+             & bal_rrecv, nvar_buf, ndim+idim)
+     end do
+     call unpack_part_real_kernel<<<num_blocks, num_threads>>>(mp_d, nstay, nrecv, &
+          & bal_rrecv, nvar_buf, imp)
+     if (present(tp_d)) call unpack_part_real_kernel<<<num_blocks, num_threads>>>(tp_d, nstay, nrecv, &
+          & bal_rrecv, nvar_buf, itp)
+     if (present(zp_d)) call unpack_part_real_kernel<<<num_blocks, num_threads>>>(zp_d, nstay, nrecv, &
+          & bal_rrecv, nvar_buf, izp)
+     call unpack_part_int_kernel<<<num_blocks, num_threads>>>(levelp_d, idp_d, nstay, nrecv, bal_irecv)
+     call GPU_Error_Check(__FILE__, __LINE__)
+  endif
+
+  ! 6. Put all particles in level ilevel
+  p%npart = nstay + nrecv
+  p%tailp(ilevel) = p%npart
+  do ilev = ilevel + 1, sim%r%nlevelmax
+     p%headp(ilev) = p%npart + 1
+     p%tailp(ilev) = p%npart
+  end do
+  call MPI_ALLREDUCE(p%npart, p%npart_max, 1, MPI_INTEGER, MPI_MAX, MPI_COMM_WORLD, info)
+
+  deallocate(cuts_d, list, send, hole, fill)
+  call nvtxEndRange()
+
+end subroutine gpu_balance
+
+subroutine gpu_balance_part(sim, ilevel)
+  use ramses_commons, only: ramses_t
+  implicit none
+  type(ramses_t) :: sim
+  integer, intent(in) :: ilevel
+
+  call gpu_balance(sim, sim%p, ilevel, sim%r%npartmax, xp, vp, mp, levelp, idp)
+
+end subroutine gpu_balance_part
+
+! Not used yet: stars are refused on several ranks in read_params
+subroutine gpu_balance_star(sim, ilevel)
+  use ramses_commons, only: ramses_t
+  implicit none
+  type(ramses_t) :: sim
+  integer, intent(in) :: ilevel
+
+  call gpu_balance(sim, sim%star, ilevel, sim%r%nstarmax, star_xp, star_vp, star_mp, &
+       & star_levelp, star_idp, tp_d=star_tp, zp_d=star_zp)
+
+end subroutine gpu_balance_star
+#endif
 
 subroutine gpu_sort_star(sim, ilevel)
   use nvtx

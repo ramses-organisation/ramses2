@@ -796,6 +796,9 @@ recursive subroutine r_balance_part(pst,ilevel,input_size,output_array,output_si
   use mdl_module
   use ramses_commons, only: pst_t
   use mdl_parameters
+#if defined(_CUDA) && !defined(WITHOUTMPI)
+  use part_device, only: gpu_balance_part, gpu_balance_star
+#endif
   implicit none
   type(pst_t)::pst
   integer,VALUE::input_size
@@ -811,6 +814,14 @@ recursive subroutine r_balance_part(pst,ilevel,input_size,output_array,output_si
      call mdl_get_reply(pst%s%mdl,rID,output_size)
   else
 #ifndef WITHOUTMPI
+#ifdef _CUDA
+     ! At startup, particles are still on the host and use the CPU version
+     if(pst%s%m%data_on_device)then
+        if(pst%s%r%part)call gpu_balance_part(pst%s,ilevel)
+        if(pst%s%r%star)call gpu_balance_star(pst%s,ilevel)
+        return
+     endif
+#endif
      if(pst%s%r%part)then
         call balance_part(pst%s,pst%s%p   ,ilevel)
      endif

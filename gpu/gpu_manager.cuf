@@ -747,7 +747,7 @@ subroutine gpu_allocate_part(sim)
   allocate(mp(1:sim%r%npartmax))
   allocate(levelp(1:sim%r%npartmax))
   allocate(sortp(1:sim%r%npartmax))
-  if (sim%r%nlevelmax > sim%r%levelmin) allocate(idp(1:sim%r%npartmax))
+  if (sim%r%nlevelmax > sim%r%levelmin .or. sim%g%ncpu > 1) allocate(idp(1:sim%r%npartmax))
   if (sim%r%clump_finder) then
      allocate(pid(1:sim%r%npartmax))
      allocate(hid(1:sim%r%npartmax))
