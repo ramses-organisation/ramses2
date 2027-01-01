@@ -1,6 +1,6 @@
 module sink_mechanical_module
   use sink_evolution_module, only: out_accretion_t, bondi_alpha, dynamical_friction, &
-       & dump_sink_data_fine, dump_sink_data_fine_AGN
+       & check_sink_dump, dump_sink_data_fine, dump_sink_data_fine_AGN
 #ifdef _CUDA
   use sink_device, only: gpu_sink_mechanical
 #endif
@@ -118,13 +118,13 @@ contains
     integer,dimension(1:nSKnei)::igrid_nbor,icell_nbor,level_nbor
     real(kind=8),dimension(1:nSKnei)::d_nbor,e_nbor,vol_nbor,w_nbor,mu_nbor
     real(kind=8),dimension(1:3,1:nSKnei)::v_nbor
-    real(kind=8)::scale_nH,scale_T2,scale_l,scale_d,scale_t,scale_v,factG,unit_yr
-    real(kind=8)::dx_loc,vol_loc,dx_cell,vol_cell,vol_pt,current_time
+    real(kind=8)::scale_nH,scale_T2,scale_l,scale_d,scale_t,scale_v,factG
+    real(kind=8)::dx_loc,vol_loc,dx_cell,vol_cell,vol_pt
     real(kind=8)::lambda_sonic,r_acc
     real(kind=8)::x,y,z
     integer,dimension(1:ndim)::ckey,ckey_nbor
     integer(kind=8),dimension(0:ndim)::hash_cell,hash_nbor
-    integer::i,j,k,ind,ipart,idim,istep,istep_old,igrid,icell,igridn,icelln,ilev_cell
+    integer::i,j,k,ind,ipart,idim,igrid,icell,igridn,icelln,ilev_cell
     real(kind=8),dimension(1:3)::xcen,xnei,xsink,x_rel,vv,v_rel,jet_direction,p_jet
     real(kind=8)::d,e,ethermal,cs,dm,dvol
     real(kind=8)::rho_gas,cs_gas,m_gas,rho_inf
@@ -207,19 +207,7 @@ contains
     ! Dump the sinks of this level if a multiple of sink_delta_tout falls
     ! within the time step of this level, as for supernova events, so that
     ! each sink is dumped once whatever its level
-    output_file = .false.
-    if(r%sink_delta_tout>0)then
-       unit_yr = 3600*24*365.25
-       ! proper time in Myr (careful in cosmology it is negative)
-       current_time = g%texp * scale_t / g%aexp**2 / unit_yr / 1e6
-       istep = floor(current_time / r%sink_delta_tout)
-       current_time = texp_old * scale_t / g%aexp**2 / unit_yr / 1e6
-       istep_old = floor(current_time / r%sink_delta_tout)
-       if(istep > istep_old)then
-          p%step_counter = istep
-          output_file = .true.
-       endif
-    endif
+    call check_sink_dump(s,p,texp_old,scale_t,output_file)
 
     ! Open cache for array uold (fetch) and unew (flush)
     call open_cache(mdl, m, pack_size=storage_size(dummy_large_realdp)/32, &

@@ -1692,20 +1692,24 @@ contains
   end subroutine gpu_sink_evolution
 
   ! =========================================================================
-  ! Copy the sinks and their dump quantities from device to host
+  ! Copy the sinks of a level and their dump quantities from device to host
   ! =========================================================================
-  subroutine gpu_copy_sink_log(sim, log_host)
+  subroutine gpu_copy_sink_log(sim, ilevel, log_host)
     use ramses_commons, only: ramses_t
     implicit none
     type(ramses_t) :: sim
+    integer, intent(in) :: ilevel
     real(kind=dp), intent(out) :: log_host(1:sim%r%nsinkmax, 1:6)
+    integer :: head, tail
 
-    sim%sink%xp  = sink_xp
-    sim%sink%vp  = sink_vp
-    sim%sink%jp  = sink_jp
-    sim%sink%mp  = sink_mp
-    sim%sink%idp = sink_idp
-    log_host     = sink_log
+    head = sim%sink%headp(ilevel)
+    tail = sim%sink%tailp(ilevel)
+    sim%sink%xp(head:tail, :) = sink_xp(head:tail, :)
+    sim%sink%vp(head:tail, :) = sink_vp(head:tail, :)
+    sim%sink%jp(head:tail, :) = sink_jp(head:tail, :)
+    sim%sink%mp(head:tail)    = sink_mp(head:tail)
+    sim%sink%idp(head:tail)   = sink_idp(head:tail)
+    log_host(head:tail, :)    = sink_log(head:tail, :)
     call GPU_Error_Check(__FILE__, __LINE__)
   end subroutine gpu_copy_sink_log
 

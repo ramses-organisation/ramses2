@@ -1301,7 +1301,7 @@ contains
     call check_sink_dump(s,p,texp_old,scale_t,output_file)
     if(.not.output_file .or. p%headp(ilevel)>p%tailp(ilevel))return
 
-    call gpu_copy_sink_log(s,sink_log)
+    call gpu_copy_sink_log(s,ilevel,sink_log)
 
     do ipart = p%headp(ilevel), p%tailp(ilevel)
        if(p%mp(ipart)<=0.0d0 .or. p%idp(ipart)>=100000)cycle
