@@ -1,7 +1,7 @@
 !> Star formation CUDA kernels.
 module star_device
   use amr_parameters, only: ndim, twotondim, dp, i8b
-  use hydro_parameters, only: nvar
+  use hydro_parameters, only: nvar, nener
   use oct_commons, only: oct
   use gpu_utils
   use cudafor
@@ -38,10 +38,10 @@ attributes(global) subroutine count_site_kernel(grid, uold, bold, flag1, prefix_
   logical, intent(in), value :: sgs_turb
   integer(kind=4), intent(in), value :: iturb
 
-  integer :: oct_idx, cell_idx, nstar, idim, irank, tmp, offset
+  integer :: oct_idx, cell_idx, nstar, idim, irad, irank, tmp, offset
   integer(kind=8) :: hkey, counter
   real(kind=dp) :: d, mask, p, cs2, sigma2, t_ff, sfr_ff, t_dyn
-  real(kind=8) :: alpha_vir, Mach2, b_turb, sigs, scrit, ekin, emag
+  real(kind=8) :: alpha_vir, Mach2, b_turb, sigs, scrit, ekin, emag, erad
   real(kind=8) :: mcell, mgas, PoissMean
   type(curandStatePhilox4_32_10) :: localstate
   logical :: ok, valid
@@ -83,7 +83,11 @@ attributes(global) subroutine count_site_kernel(grid, uold, bold, flag1, prefix_
         emag = emag + 0.125d0*(bold(cell_idx,idim,oct_idx)+bold(cell_idx,idim+3,oct_idx))**2
      end do
 #endif
-     p = (gamma - 1_dp) * (uold(cell_idx, 5, oct_idx) - ekin - emag)
+     erad = 0.0d0
+     do irad = 1, nener
+        erad = erad + uold(cell_idx, 5+irad, oct_idx)
+     end do
+     p = (gamma - 1_dp) * (uold(cell_idx, 5, oct_idx) - ekin - emag - erad)
      cs2 = max(gamma * p / d, smallc2)
      sigma2 = 0d0
      if (sgs_turb) then
@@ -248,13 +252,14 @@ end subroutine compute_star_swap_table
 
 !> Create star particles and update gas variables.
 ! =========================================================================
-attributes(global) subroutine star_formation_kernel(grid, uold, f, flag1, swap_local, swap_global, &
+attributes(global) subroutine star_formation_kernel(grid, uold, bold, f, flag1, swap_local, swap_global, &
      & star_xp, star_vp, star_mp, star_tp, star_zp, star_levelp, star_idp, &
      & head_idx, num_star, ilevel, dx, vol, mstar, d_skip, leading, &
-     & dt, texp, aexp, metal, imetal, z_ave, ientropy, dual_energy)
+     & dt, texp, aexp, metal, imetal, z_ave, gamma, entropy, ientropy, dual_energy)
   use curand_device
   type(oct), device :: grid(*)
   real(kind=dp), device :: uold(1:twotondim,1:nvar,*)
+  real(kind=dp), device :: bold(1:twotondim,1:6,*)
   real(kind=dp), device :: f(1:twotondim,1:ndim,*)
   integer(kind=4), device :: flag1(1:twotondim,*)
   integer(kind=4), device :: swap_local(*)
@@ -270,13 +275,14 @@ attributes(global) subroutine star_formation_kernel(grid, uold, f, flag1, swap_l
   integer(kind=4), intent(in), value :: ilevel
   real(kind=8), intent(in), value :: dx, vol, mstar
   real(kind=8), intent(in), value :: dt, texp, aexp, z_ave
-  logical, intent(in), value :: metal
+  logical, intent(in), value :: metal, entropy
   integer(kind=4), intent(in), value :: ientropy, imetal
+  real(kind=dp), intent(in), value :: gamma
   real(kind=8), intent(in), value :: dual_energy
 
   integer :: star_idx, cell_idx, oct_idx, idim, ivar, nstar
   integer(kind=8) :: hkey, counter
-  real(kind=dp) :: d_old, d_new, d_star, xrand
+  real(kind=dp) :: d_old, d_new, d_star, xrand, ekin, e_nt
   type(curandStatePhilox4_32_10) :: localstate
 
   star_idx = (blockIdx%x - 1) * blockDim%x + threadIdx%x - 1
@@ -334,17 +340,36 @@ attributes(global) subroutine star_formation_kernel(grid, uold, f, flag1, swap_l
   d_star = real(nstar, 8) * mstar / vol
   d_new = d_old - d_star
 
+  ! Magnetic and non-thermal energies stay in the cell
+  e_nt = 0.0_dp
+#ifdef MHD
+  do idim = 1, 3
+     e_nt = e_nt + 0.125_dp*(bold(cell_idx,idim,oct_idx)+bold(cell_idx,idim+3,oct_idx))**2
+  end do
+#endif
+  do ivar = 6, 5+nener
+     e_nt = e_nt + uold(cell_idx, ivar, oct_idx)
+  end do
+
   ! Update conservative variables
   uold(cell_idx, 1, oct_idx) = d_new
   uold(cell_idx, 2, oct_idx) = uold(cell_idx, 2, oct_idx) / d_old * d_new
   uold(cell_idx, 3, oct_idx) = uold(cell_idx, 3, oct_idx) / d_old * d_new
   uold(cell_idx, 4, oct_idx) = uold(cell_idx, 4, oct_idx) / d_old * d_new
-  uold(cell_idx, 5, oct_idx) = uold(cell_idx, 5, oct_idx) / d_old * d_new
+  uold(cell_idx, 5, oct_idx) = (uold(cell_idx, 5, oct_idx) - e_nt) / d_old * d_new + e_nt
 
   ! Update passive scalars
-  do ivar = 6, nvar
+  do ivar = 6+nener, nvar
      uold(cell_idx, ivar, oct_idx) = uold(cell_idx, ivar, oct_idx) / d_old * d_new
   enddo
+
+  ! Star formation is isothermal: if dual energy, adjust entropy
+  if (entropy .and. dual_energy >= 0) then
+     ekin = 0.5_dp * (uold(cell_idx, 2, oct_idx)**2 + uold(cell_idx, 3, oct_idx)**2 &
+          & + uold(cell_idx, 4, oct_idx)**2) / d_new
+     uold(cell_idx, ientropy, oct_idx) = (gamma - 1.0_dp) &
+          & * (uold(cell_idx, 5, oct_idx) - ekin - e_nt) / d_new**(gamma - 1.0_dp)
+  end if
 
 end subroutine star_formation_kernel
 ! =========================================================================
