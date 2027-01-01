@@ -261,7 +261,7 @@ contains
     logical :: found
     real(kind=dp) :: xcen(3), xnei(3), x_rel(3), vv(3), v_rel(3), vp(3)
     real(kind=dp) :: w, d, e, ethermal, cs, mp, mtot
-    real(kind=dp) :: rho_gas, cs_gas, m_gas, weighted_bondi, total_divergence
+    real(kind=dp) :: rho_gas, cs_gas, m_gas, weighted_bondi, weighted_rho_inf, total_divergence
     real(kind=dp) :: vel_gas(3)
     real(kind=dp) :: div_right, div_left, v_bondi, bondi_mass, rb, rb_max, r_rel
     real(kind=dp) :: rho_inf, dMBH, dMED
@@ -294,7 +294,7 @@ contains
     ! Accretion outputs, also read by friction and AGN feedback
     ! (zero when accretion is disabled, as on the CPU)
     rho_gas = 0.0_dp; vel_gas = 0.0_dp; cs_gas = 0.0_dp; m_gas = 0.0_dp
-    weighted_bondi = 0.0_dp; total_divergence = 0.0_dp
+    weighted_bondi = 0.0_dp; weighted_rho_inf = 0.0_dp; total_divergence = 0.0_dp
     rho_inf = 0.0_dp; dMBH = 0.0_dp; dMED = 0.0_dp
 
     !===========================================
@@ -404,6 +404,7 @@ contains
              rho_inf = d
           endif
           weighted_bondi = 4.0_dp * pi * rho_inf * rb * rb * v_bondi * lambda_sonic * w
+          weighted_rho_inf = rho_inf * w
        endif
     endif
 
@@ -414,6 +415,7 @@ contains
     cs_gas           = block_reduce_dp_sum(cs_gas)
     m_gas            = block_reduce_dp_sum(m_gas)
     weighted_bondi   = block_reduce_dp_sum(weighted_bondi)
+    weighted_rho_inf = block_reduce_dp_sum(weighted_rho_inf)
     total_divergence = block_reduce_dp_sum(total_divergence)
 
     !-------------------------------------------
@@ -421,7 +423,7 @@ contains
     !-------------------------------------------
     if (j == 0) then
        dMBH = 0.0_dp
-       rho_inf = 0.0_dp
+       rho_inf = weighted_rho_inf
        if (accretion_type == 1) then
           if (use_local_bondi_rate) then
              dMBH = weighted_bondi

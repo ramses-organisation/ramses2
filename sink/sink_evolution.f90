@@ -292,7 +292,7 @@ contains
     real(kind=8)::d,e,ethermal,r2_sink,v_bondi,cs,velocity
     real(kind=8)::weight,r_rel
     real(kind=8)::d_acc,m_gas,bondi_mass
-    real(kind=8)::weighted_bondi
+    real(kind=8)::weighted_bondi,weighted_rho_inf
     real(kind=8)::div_cell,total_divergence,div_right,div_left
 #if NENER>0
     integer::irad
@@ -332,7 +332,7 @@ contains
     end if
 
     ! Initialise sink information at zero
-    rho_gas=0d0; vel_gas=0d0; cs_gas=0d0; m_gas=0d0; weighted_bondi=0d0; total_divergence=0d0
+    rho_gas=0d0; vel_gas=0d0; cs_gas=0d0; m_gas=0d0; weighted_bondi=0d0; weighted_rho_inf=0d0; total_divergence=0d0
 
     !-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-
     ! Collect local gas information
@@ -466,8 +466,10 @@ contains
           end if
           dMBH_overdt = 4.0d0 * pi * rho_inf * r2_sink * v_bondi * lambda_sonic
           weighted_bondi = weighted_bondi + dMBH_overdt * weight
+          weighted_rho_inf = weighted_rho_inf + rho_inf * weight
        end if
     end do
+    rho_inf = weighted_rho_inf
 
     !-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-
     ! Compute overall accretion rate
