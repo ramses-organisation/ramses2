@@ -181,6 +181,7 @@ module gpu_runner
   integer(kind=4), device, allocatable, dimension(:)   :: sink_hid
   real(kind=dp),   device, allocatable, dimension(:)   :: sink_tm
   integer(i8b),    device, allocatable, dimension(:)   :: sink_idm
+  real(kind=dp),   device, allocatable, dimension(:,:) :: sink_log
 
   !> Arrays to hold the core particle variables on the device
   real(kind=dp),   device, allocatable, dimension(:,:) :: core_xp, core_vp

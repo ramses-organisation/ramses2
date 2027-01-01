@@ -7,7 +7,7 @@ module sink_device
   use cudafor
   use feedback_device, only: get_cell_by_key
   use gpu_runner, only: grid, uold, unew, bold, &
-       & sink_xp, sink_vp, sink_mp, sink_tp, sink_jp, sink_idp, sink_tm, sink_idm
+       & sink_xp, sink_vp, sink_mp, sink_tp, sink_jp, sink_idp, sink_tm, sink_idm, sink_log
   implicit none
 
   ! Krumholz et al. 2004 table of alpha = rho/rho_inf for x = r/r_Bondi in [0.01,2]
@@ -709,6 +709,23 @@ contains
        if (periodic_d(3)) then
           if (sink_xp(ipart, 3) <  0.0_dp) sink_xp(ipart, 3) = sink_xp(ipart, 3) + bs3
           if (sink_xp(ipart, 3) >= bs3   ) sink_xp(ipart, 3) = sink_xp(ipart, 3) - bs3
+       endif
+    endif
+
+    !===========================================
+    ! [E] Quantities for the high frequency dump
+    !===========================================
+    if (j == 0) then
+       sink_log(ipart, 1) = dMBH
+       sink_log(ipart, 2) = dMED
+       sink_log(ipart, 3) = rho_inf
+       sink_log(ipart, 4) = cs_gas
+       sink_log(ipart, 5:6) = 0.0_dp
+       if (agn) then
+          if (s_do_agn) then
+             sink_log(ipart, 5) = s_fbk_mom
+             sink_log(ipart, 6) = s_fbk_ener
+          endif
        endif
     endif
   end subroutine sink_evolution_kernel
@@ -1671,6 +1688,24 @@ contains
 
     end associate
   end subroutine gpu_sink_evolution
+
+  ! =========================================================================
+  ! Copy the sinks and their dump quantities from device to host
+  ! =========================================================================
+  subroutine gpu_copy_sink_log(sim, log_host)
+    use ramses_commons, only: ramses_t
+    implicit none
+    type(ramses_t) :: sim
+    real(kind=dp), intent(out) :: log_host(1:sim%r%nsinkmax, 1:6)
+
+    sim%sink%xp  = sink_xp
+    sim%sink%vp  = sink_vp
+    sim%sink%jp  = sink_jp
+    sim%sink%mp  = sink_mp
+    sim%sink%idp = sink_idp
+    log_host     = sink_log
+    call GPU_Error_Check(__FILE__, __LINE__)
+  end subroutine gpu_copy_sink_log
 
   ! =========================================================================
   ! Host Driver: 56-point sink accretion, friction, AGN feedback and periodic
