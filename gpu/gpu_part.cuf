@@ -4834,6 +4834,7 @@ attributes(global) subroutine kick_drift_part_kernel(xp_d, vp_d, fp_d, levelp_d,
 
   ff = 0.0_dp
 
+#ifdef GRAV
   skip(1) = skip1
   skip(2) = skip2
   skip(3) = skip3
@@ -4866,6 +4867,7 @@ attributes(global) subroutine kick_drift_part_kernel(xp_d, vp_d, fp_d, levelp_d,
      endif
 
   endif
+#endif
 
   if (action_part == 2) then ! kick-drift
 
