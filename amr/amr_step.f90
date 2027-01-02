@@ -200,6 +200,7 @@ recursive subroutine m_amr_step(pst,ilevel,icount,done)
   ! Write movie frame to disk
   !--------------------------
   if(r%movie) then
+     call m_timer('movie','start')
      if(r%imov.le.r%imovout)then
         if((r%aendmov>0.and.g%aexp>=(r%aendmov-r%astartmov)*dble(r%imov)/dble(r%imovout)+r%astartmov) &
              & .or.(r%tendmov>0.and.g%t>=(r%tendmov-r%tstartmov)*dble(r%imov)/dble(r%imovout)+r%tstartmov))then
