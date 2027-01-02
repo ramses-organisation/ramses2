@@ -203,6 +203,12 @@ recursive subroutine m_amr_step(pst,ilevel,icount,done)
      if(r%imov.le.r%imovout)then
         if((r%aendmov>0.and.g%aexp>=(r%aendmov-r%astartmov)*dble(r%imov)/dble(r%imovout)+r%astartmov) &
              & .or.(r%tendmov>0.and.g%t>=(r%tendmov-r%tstartmov)*dble(r%imov)/dble(r%imovout)+r%tstartmov))then
+#ifdef _CUDA
+           call r_transfer_grid_host(pst)
+#endif
+#ifdef _METAL
+           call r_transfer_grid_host(pst)
+#endif
            call m_output_frame(pst)
         endif
      endif
