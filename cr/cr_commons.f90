@@ -7,7 +7,7 @@ module cr_commons
      real(kind=8),dimension(1:twotondim)::rho
      real(kind=8),dimension(1:twotondim,1:ncrgrp)::ecr
      real(kind=8),dimension(1:twotondim,1:ncruvar)::flux
-     real(kind=8),dimension(1:twotondim,1:6)::b
+     real(kind=8),dimension(1:twotondim,1:3)::b
   end type cr_coarse_t
 
   type cr_kernel_t
@@ -68,7 +68,7 @@ contains
     allocate(h%cellloc (h%io1:h%io2,h%jo1:h%jo2,h%ko1:h%ko2))
     allocate(h%nborloc (h%io1:h%io2,h%jo1:h%jo2,h%ko1:h%ko2,1:twondim))
 #ifdef MHD
-    allocate(h%bloc(h%iu1:h%iu2,h%ju1:h%ju2,h%ku1:h%ku2,1:6))
+    allocate(h%bloc(h%iu1:h%iu2,h%ju1:h%ju2,h%ku1:h%ku2,1:3))
 #endif
 #ifdef DO_CR
     allocate(h%cruloc (h%iu1:h%iu2,h%ju1:h%ju2,h%ku1:h%ku2,1:ncruvar))

@@ -381,6 +381,7 @@ subroutine cr_godfine1(s,ind_grid,ilevel,h,store)
 #ifdef MHD
   real(kind=8),dimension(0:twondim  ,1:6)::b1
   real(kind=8),dimension(1:twotondim,1:6)::b2
+  real(kind=8),dimension(1:twotondim,1:3)::bcell
   real(kind=8),dimension(1:twondim,1:twotondim,1:6)::b3
   logical,dimension(1:twondim)::refined
   logical::periodic
@@ -541,8 +542,9 @@ subroutine cr_godfine1(s,ind_grid,ilevel,h,store)
 #endif
 #ifdef MHD
                        ! Gather MHD variables
-                       do ivar=1,6
-                          h%bloc(i3,j3,k3,ivar)=m%bold(ind_son,ivar,ind_oct)
+                       do ivar=1,3
+                          h%bloc(i3,j3,k3,ivar)=0.5d0*(dble(m%bold(ind_son,ivar,ind_oct)) &
+                                                 & + dble(m%bold(ind_son,ivar+3,ind_oct)))
                        end do
 #endif
 #ifdef DO_CR
@@ -599,7 +601,7 @@ subroutine cr_godfine1(s,ind_grid,ilevel,h,store)
                  u2(:,1)=w%coarse(icoarse)%rho
                  u2(:,iecr:iecr+ncrgrp-1)=w%coarse(icoarse)%ecr
                  cr2=w%coarse(icoarse)%flux
-                 b2=w%coarse(icoarse)%b
+                 bcell=w%coarse(icoarse)%b
               else if(ichild==0)then
 #else
               if(ichild==0)then
@@ -669,6 +671,7 @@ subroutine cr_godfine1(s,ind_grid,ilevel,h,store)
 
                  ! Interpolate using MHD variables
                  call interpol_mhd(u1,u2,b1,b2,b3,refined,r%interpol_var,r%interpol_type,r%smallr)
+                 bcell=0.5d0*(b2(:,1:3)+b2(:,4:6))
 #else
                  ! Interpolate using hydro variables
                  call interpol_hydro(u1,u2,r%interpol_var,r%interpol_type,r%smallr)
@@ -686,7 +689,7 @@ subroutine cr_godfine1(s,ind_grid,ilevel,h,store)
                     w%coarse(icoarse)%rho=u2(:,1)
                     w%coarse(icoarse)%ecr=u2(:,iecr:iecr+ncrgrp-1)
                     w%coarse(icoarse)%flux=cr2
-                    w%coarse(icoarse)%b=b2
+                    w%coarse(icoarse)%b=bcell
                  endif
 #endif
               endif
@@ -725,8 +728,9 @@ subroutine cr_godfine1(s,ind_grid,ilevel,h,store)
 #endif
 #ifdef MHD
                           ! Gather MHD variables
-                          do ivar=1,6
-                             h%bloc(i3,j3,k3,ivar)=m%bold(ind_son,ivar,ichild)
+                          do ivar=1,3
+                             h%bloc(i3,j3,k3,ivar)=0.5d0*(dble(m%bold(ind_son,ivar,ichild)) &
+                                                    & + dble(m%bold(ind_son,ivar+3,ichild)))
                           end do
 #endif
 #ifdef DO_CR
@@ -750,8 +754,8 @@ subroutine cr_godfine1(s,ind_grid,ilevel,h,store)
                           end do
 #ifdef MHD
                           ! Gather interpolated MHD variables
-                          do ivar=1,6
-                             h%bloc(i3,j3,k3,ivar)=b2(ind_son,ivar)
+                          do ivar=1,3
+                             h%bloc(i3,j3,k3,ivar)=bcell(ind_son,ivar)
                           end do
 #endif
 #ifdef DO_CR
