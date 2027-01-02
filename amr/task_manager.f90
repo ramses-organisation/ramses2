@@ -342,7 +342,7 @@ function worker_init(mdl) result(pst)
   call mdl_add_service(pst%s%mdl,MDL_CR_UPLOAD_FINE,         pst,C_FUNLOC(r_cr_upload_fine),1,0,"cr_upload_fine")
   call mdl_add_service(pst%s%mdl,MDL_CR_INPUT_CONDINIT,      pst,C_FUNLOC(r_cr_input_condinit),1,0,"cr_input_condinit")
   call mdl_add_service(pst%s%mdl,MDL_OUTPUT_CR,              pst,C_FUNLOC(r_output_cr),flen,0,"output_cr")
-  call mdl_add_service(pst%s%mdl,MDL_CR_GODUNOV_FINE,        pst,C_FUNLOC(r_cr_godunov_fine),1,0,"cr_godunov_fine")
+  call mdl_add_service(pst%s%mdl,MDL_CR_GODUNOV_FINE,        pst,C_FUNLOC(r_cr_godunov_fine),2,0,"cr_godunov_fine")
 #if defined(_CUDA) && defined(DO_CR)
   call mdl_add_service(pst%s%mdl,MDL_CR_SOURCE_TERMS,        pst,C_FUNLOC(r_cr_source_terms),1,0,"cr_source_terms")
 #endif

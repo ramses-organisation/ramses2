@@ -56,7 +56,7 @@ subroutine m_cr_step(pst,ilevel)
      if(i>1)call r_set_crunew(pst,ilevel,1)
 
      ! Hyperbolic CR solver
-     if(r%cr_advect)call r_cr_godunov_fine(pst,ilevel,1)
+     if(r%cr_advect)call r_cr_godunov_fine(pst,(/ilevel,i_substep-i/),2)
 #if defined(_CUDA) && defined(DO_CR)
      if(r%cr_advect)call r_cr_source_terms(pst,ilevel,1)
 #endif

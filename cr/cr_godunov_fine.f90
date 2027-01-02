@@ -7,26 +7,25 @@ contains
 !###########################################################
 !###########################################################
 !###########################################################
-recursive subroutine r_cr_godunov_fine(pst,ilevel,input_size)
+recursive subroutine r_cr_godunov_fine(pst,input_array,input_size)
   use mdl_module
   use ramses_commons, only: pst_t
   use mdl_parameters
   implicit none
   type(pst_t)::pst
   integer,VALUE::input_size
-  integer::ilevel
-
+  integer,dimension(1:input_size)::input_array
   integer::rID
 
   if(pst%nLower>0)then
-     rID = mdl_send_request(pst%s%mdl,MDL_CR_GODUNOV_FINE,pst%iUpper+1,input_size,0,ilevel)
-     call r_cr_godunov_fine(pst%pLower,ilevel,input_size)
+     rID = mdl_send_request(pst%s%mdl,MDL_CR_GODUNOV_FINE,pst%iUpper+1,input_size,0,input_array)
+     call r_cr_godunov_fine(pst%pLower,input_array,input_size)
      call mdl_get_reply(pst%s%mdl,rID,0)
   else
 #if defined(_CUDA) && defined(DO_CR)
-     call gpu_cr_godunov(pst%s,ilevel)
+     call gpu_cr_godunov(pst%s,input_array(1))
 #else
-     call cr_godunov_fine(pst%s,ilevel)
+     call cr_godunov_fine(pst%s,input_array(1),input_array(2))
 #endif
   endif
 
@@ -35,7 +34,7 @@ end subroutine r_cr_godunov_fine
 !###########################################################
 !###########################################################
 !###########################################################
-subroutine cr_godunov_fine(s,ilevel)
+subroutine cr_godunov_fine(s,ilevel,steps_left)
   use amr_parameters, only: ndim, nsubgrid
   use ramses_commons, only: ramses_t
   use cache_commons
@@ -45,7 +44,7 @@ subroutine cr_godunov_fine(s,ilevel)
   use boundaries, only: init_bound_refine
   implicit none
   type(ramses_t)::s
-  integer::ilevel
+  integer::ilevel,steps_left
   type(msg_cr_realdp)::dummy_cr
   !--------------------------------------------------------------------------
   ! This routine is a wrapper to the second order Godunov solver.
@@ -53,11 +52,12 @@ subroutine cr_godunov_fine(s,ilevel)
   ! hydro solver. On entry, hydro variables are gathered from array cruold.
   ! On exit, crunew has been updated.
   !--------------------------------------------------------------------------
-  integer::igrid
+  integer::igrid,istat,nblock,maxcoarse
+  logical::store
 
   if(s%r%verbose.and.s%g%myid==1)write(*,'("   Entering godunov_fine for level ",I2)')ilevel
 
-  associate(r=>s%r,g=>s%g,m=>s%m,mdl=>s%mdl)
+  associate(r=>s%r,g=>s%g,m=>s%m,mdl=>s%mdl,w=>s%m%cr_w)
 
   call open_cache(mdl, m, pack_size=storage_size(dummy_cr)/32, &
        pack=pack_fetch_cr, unpack=unpack_fetch_cr, &
@@ -65,10 +65,30 @@ subroutine cr_godunov_fine(s,ilevel)
        combine=unpack_flush_cr_godunov, bound=init_bound_refine, &
        halo_level=ilevel, halo_order=ndim)
 
+  ! The coarse state is fixed during CR subcycling.
+  store=.false.
+  if(steps_left>0.and.ilevel>r%levelmin.and..not.allocated(w%coarse))then
+     if(r%nbound==0.and.all(r%periodic(1:ndim)))then
+        nblock=m%noct(ilevel)/nsubgrid**ndim
+        maxcoarse=min(int(m%ncachemax,8),int(nblock,8)*((nsubgrid+2)**ndim-nsubgrid**ndim))
+        if(maxcoarse>0)then
+           allocate(w%offset(0:nblock),stat=istat)
+           if(istat==0)then
+              allocate(w%coarse(maxcoarse),stat=istat)
+              store=istat==0
+              if(store)w%offset(0)=0
+              if(.not.store)deallocate(w%offset)
+           endif
+        endif
+     endif
+  endif
+
   ! Loop over active grids by blocks of nsubgrid**ndim octs
   do igrid=m%head(ilevel),m%tail(ilevel),nsubgrid**ndim
-     call cr_godfine1(s,igrid,ilevel,m%cr_w%kernel)
+     call cr_godfine1(s,igrid,ilevel,w%kernel,store)
   end do
+
+  if(steps_left==0.and.allocated(w%coarse))deallocate(w%coarse,w%offset)
 
   call cr_source_terms(s,ilevel)
   call close_cache(mdl)
@@ -320,9 +340,9 @@ end subroutine conserve_cr_flux
 !###########################################################
 !###########################################################
 !###########################################################
-subroutine cr_godfine1(s,ind_grid,ilevel,h)
+subroutine cr_godfine1(s,ind_grid,ilevel,h,store)
   use mdl_module
-  use amr_parameters, only: ndim, twondim, twotondim
+  use amr_parameters, only: ndim, twondim, twotondim, nsubgrid
   use hydro_parameters, only: nvar
   use cr_parameters, only: ncruvar,ncrgrp
 
@@ -337,6 +357,7 @@ subroutine cr_godfine1(s,ind_grid,ilevel,h)
   type(ramses_t)::s
   integer::ind_grid,ilevel,ncrvar
   type(cr_kernel_t)::h
+  logical,intent(in)::store
   !-------------------------------------------------------------------
   ! This routine gathers first CR variables from neighboring grids
   ! to set initial conditions in a 6x6x6 grid. It interpolates from
@@ -349,7 +370,7 @@ subroutine cr_godfine1(s,ind_grid,ilevel,h)
   !-------------------------------------------------------------------
   integer::ivar,idim,ind_son,ind_oct
   integer::icell,inbor,ipass
-  integer::igrid,ichild
+  integer::igrid,ichild,iblock,icoarse,last
   integer::i0,j0,k0,i1,j1,k1,i2,j2,k2,i3,j3,k3
   integer::ii0,jj0,kk0,ii1,jj1,kk1
   integer::i1min,i1max,j1min,j1max,k1min,k1max
@@ -385,8 +406,19 @@ subroutine cr_godfine1(s,ind_grid,ilevel,h)
   i3min=1; i3max=1; j3min=1; j3max=1; k3min=1; k3max=1
   okx=.true.; oky=.true.; okz=.true.
 
-  associate(r=>s%r,g=>s%g,m=>s%m,mdl=>s%mdl,iecr=>s%r%iecr)
+  associate(r=>s%r,g=>s%g,m=>s%m,mdl=>s%mdl,iecr=>s%r%iecr,w=>s%m%cr_w)
 
+  icoarse=0
+  last=0
+  if(allocated(w%coarse))then
+     iblock=(ind_grid-m%head(ilevel))/nsubgrid**ndim+1
+     icoarse=w%offset(iblock-1)
+     if(store)then
+        last=size(w%coarse)
+     else
+        last=w%offset(iblock)
+     endif
+  endif
   correct_flux=r%cr_nsubcycle.eq.1
 #ifdef MHD
   periodic=r%nbound==0.and.all(r%periodic(1:ndim))
@@ -561,8 +593,17 @@ subroutine cr_godfine1(s,ind_grid,ilevel,h)
               !----------------------------------------------------
               ! If grid does not exist, interpolate CR variables
               !----------------------------------------------------
+#ifdef DO_CR
+              if(ichild==0.and.icoarse<=last)icoarse=icoarse+1
+              if(ichild==0.and.icoarse<=last.and..not.store)then
+                 u2(:,1)=w%coarse(icoarse)%rho
+                 u2(:,iecr:iecr+ncrgrp-1)=w%coarse(icoarse)%ecr
+                 cr2=w%coarse(icoarse)%flux
+                 b2=w%coarse(icoarse)%b
+              else if(ichild==0)then
+#else
               if(ichild==0)then
-
+#endif
                  call get_parent_cell(s,hash_nbor,igrid,icell,flush_cache=correct_flux,fetch_cache=.true.,lock=.true.)
                  if(igrid==0)then
                     write(*,*)'CR-GODUNOV: parent_cell should exist'
@@ -641,6 +682,12 @@ subroutine cr_godfine1(s,ind_grid,ilevel,h)
                  end do
                  ! Interpolate using cr variables
                  call interpol_cr(cr1,cr2,r%interpol_type)
+                 if(store.and.icoarse<=last)then
+                    w%coarse(icoarse)%rho=u2(:,1)
+                    w%coarse(icoarse)%ecr=u2(:,iecr:iecr+ncrgrp-1)
+                    w%coarse(icoarse)%flux=cr2
+                    w%coarse(icoarse)%b=b2
+                 endif
 #endif
               endif
 
@@ -697,7 +744,8 @@ subroutine cr_godfine1(s,ind_grid,ilevel,h)
                        else
 
                           ! Gather interpolated hydro variables
-                          do ivar=1,nvar
+                          h%uloc(i3,j3,k3,1)=u2(ind_son,1)
+                          do ivar=iecr,iecr+ncrgrp-1
                              h%uloc(i3,j3,k3,ivar)=u2(ind_son,ivar)
                           end do
 #ifdef MHD
@@ -725,6 +773,7 @@ subroutine cr_godfine1(s,ind_grid,ilevel,h)
   end do
   ! End loop over octs
   end do
+  if(store)w%offset(iblock)=min(icoarse,last)
 
   !-------------------------------------------------
   ! Compute flux using second-order Godunov method

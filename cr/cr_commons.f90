@@ -1,6 +1,14 @@
 module cr_commons
   use amr_parameters
   use oct_commons
+  use cr_parameters, only: ncrgrp, ncruvar
+
+  type cr_coarse_t
+     real(kind=8),dimension(1:twotondim)::rho
+     real(kind=8),dimension(1:twotondim,1:ncrgrp)::ecr
+     real(kind=8),dimension(1:twotondim,1:ncruvar)::flux
+     real(kind=8),dimension(1:twotondim,1:6)::b
+  end type cr_coarse_t
 
   type cr_kernel_t
      integer::iu1,iu2,ju1,ju2,ku1,ku2
@@ -29,6 +37,8 @@ module cr_commons
 
   type cr_workspace_t
      type(cr_kernel_t)::kernel
+     type(cr_coarse_t),dimension(:),allocatable::coarse
+     integer,dimension(:),allocatable::offset
   end type cr_workspace_t
 
 contains
