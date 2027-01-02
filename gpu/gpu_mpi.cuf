@@ -20,7 +20,7 @@ module gpu_mpi
 #else
   integer, parameter :: mpi_real_dp = MPI_DOUBLE_PRECISION
 #endif
-  integer, parameter :: halo_tag = 703
+  integer, parameter :: halo_tag = 703, count_tag = 704
   integer(kind=cuda_stream_kind), parameter :: default_stream = 0
   ! gpu_halo_update gathers and scatters on its own high-priority stream, ahead of the subgrids
   ! that gpu_godunov integrates on another stream in the meantime.
@@ -34,6 +34,9 @@ module gpu_mpi
   integer, allocatable :: npeer(:), peers(:,:), soff(:,:), roff(:,:), requests(:)
   integer, allocatable :: hsend(:), hrecv(:)
   integer, device, allocatable :: isend(:), irecv(:)
+  ! For gpu_halo_flush: roff on the device, flags of the copies with values to return, and their count up to each rank
+  integer, device, allocatable :: roff_d(:,:), nflush_d(:)
+  integer, device, allocatable, target :: flush_d(:)
   real(dp), device, allocatable :: sbuf(:), rbuf(:)
   real(dp), pinned, allocatable :: sbuf_h(:), rbuf_h(:)
 #if defined(MHD) && !defined(PAPER)
@@ -270,6 +273,7 @@ contains
        npeer = 0
        soff = 0
        roff = 0
+       allocate(roff_d(0:ncpu,levelmin:sim%r%nlevelmax), nflush_d(1:ncpu))
        call check_cuda(cudaDeviceGetStreamPriorityRange(lowest, highest))
        call check_cuda(cudaStreamCreateWithPriority(halo_stream, cudaStreamNonBlocking, highest))
        call check_cuda(cudaEventCreateWithFlags(main_ready, cudaEventDisableTiming))
@@ -451,6 +455,12 @@ contains
        soff(r,ilevel) = soff(r-1,ilevel) + nsend(r)
        roff(r,ilevel) = roff(r-1,ilevel) + nrecv(r)
     end do
+    roff_d(:,ilevel) = roff(:,ilevel)
+    ! gpu_halo_flush sends positions in this list as real(dp)
+    if (nr > 2_8**digits(1.0_dp)) then
+       write(*,*) 'gpu_halo_build: too many copies to number them in real(dp)'
+       call mdl_abort(sim%mdl)
+    endif
     if (allocated(isend)) deallocate(isend, irecv)
     allocate(isend(1:max(soff(ncpu,ilevel),1)), irecv(1:max(roff(ncpu,ilevel),1)))
     if (soff(ncpu,ilevel) > 0) isend(1:soff(ncpu,ilevel)) = hsend(1:soff(ncpu,ilevel))
@@ -535,18 +545,72 @@ contains
     a(i,idx(i0+k+1)) = buf(k*twotondim*nc+i)
   end subroutine scatter_kernel
 
-  attributes(global) subroutine add_kernel(a, nc, idx, i0, n, buf, off)
+  ! Flag the copies with a nonzero value: sel is one for each of them, zero for the others.
+  attributes(global) subroutine touched_kernel(a, nc, idx, i0, n, sel)
+    integer, value :: nc, i0, n
+    real(dp), device :: a(1:twotondim*nc,*)
+    integer, device :: idx(*), sel(*)
+    integer :: k, i
+
+    k = (blockIdx%x-1)*blockDim%x + threadIdx%x
+    if (k > n) return
+    sel(k) = 0
+    do i = 1, twotondim*nc
+       if (a(i,idx(i0+k)) /= 0.0_dp) then
+          sel(k) = 1
+          return
+       endif
+    end do
+  end subroutine touched_kernel
+
+  ! Number of flagged copies up to the end of each rank's range (sel holds the scan of the flags).
+  attributes(global) subroutine count_kernel(sel, off, ncpu, nflag)
+    integer, device :: sel(*), off(0:*), nflag(*)
+    integer, value :: ncpu
+    integer :: r, k
+
+    r = (blockIdx%x-1)*blockDim%x + threadIdx%x
+    if (r > ncpu) return
+    k = off(r)-off(0)
+    nflag(r) = 0
+    if (k > 0) nflag(r) = sel(k)
+  end subroutine count_kernel
+
+  ! One buffer record per flagged copy: its position in the level's list, then its values, which restart at -0.
+  attributes(global) subroutine pack_flush_kernel(a, nc, idx, i0, n, sel, buf)
+    integer, value :: nc, i0, n
+    real(dp), device :: a(1:twotondim*nc,*), buf(*)
+    integer, device :: idx(*), sel(*)
+    integer :: k, i, j, prev
+
+    k = (blockIdx%x-1)*blockDim%x + threadIdx%x
+    if (k > n) return
+    prev = 0
+    if (k > 1) prev = sel(k-1)
+    if (sel(k) == prev) return
+    j = prev*(twotondim*nc+1)
+    buf(j+1) = real(k,dp)
+    do i = 1, twotondim*nc
+       buf(j+1+i) = a(i,idx(i0+k))
+       a(i,idx(i0+k)) = -0.0_dp
+    end do
+  end subroutine pack_flush_kernel
+
+  ! Add n records to the owned octs. Position k of the sender's list is oct idx(i0+k).
+  attributes(global) subroutine add_flush_kernel(a, nc, idx, i0, n, buf, off)
     integer, value :: nc, i0, n, off
     real(dp), device :: a(1:twotondim*nc,*), buf(*)
     integer, device :: idx(*)
-    integer :: t, k, i
+    integer :: k, i, j, oct_idx
 
-    t = (blockIdx%x-1)*blockDim%x + threadIdx%x-1
-    if (t >= n*twotondim*nc) return
-    k = t/(twotondim*nc)
-    i = t-k*twotondim*nc+1
-    a(i,idx(i0+k+1)) = a(i,idx(i0+k+1)) + buf(off+k*twotondim*nc+i)
-  end subroutine add_kernel
+    k = (blockIdx%x-1)*blockDim%x + threadIdx%x
+    if (k > n) return
+    j = (off+k-1)*(twotondim*nc+1)
+    oct_idx = idx(i0+nint(buf(j+1)))
+    do i = 1, twotondim*nc
+       a(i,oct_idx) = a(i,oct_idx) + buf(j+1+i)
+    end do
+  end subroutine add_flush_kernel
 
   attributes(global) subroutine fill_kernel(a, nc, idx, i0, n, val)
     integer, value :: nc, i0, n
@@ -819,31 +883,65 @@ contains
   end subroutine gpu_halo_update
 
   ! Return the values the copies collected to their owners, which add them in rank order; the copies restart at -0.
+  ! Only the copies with a nonzero value are sent, each with its position in the list shared with the owner.
   subroutine gpu_halo_flush(ilevel, a, nc)
+    use cub_inclusive_scan_mod, only: cub_inclusive_sum
+    use iso_c_binding, only: c_loc
     integer, intent(in) :: ilevel, nc
     real(dp), device :: a(*)
 #ifndef WITHOUTMPI
-    integer :: stride, ns, nr, n, k, r
+    integer :: so(0:ncpu), ri(0:ncpu), sinfo(1:2,1:ncpu), rinfo(1:2,1:ncpu)
+    integer :: ncopy, n, k, r, info
 
     if (.not. has_halo(ilevel)) return
-    stride = twotondim*nc
-    ns = roff(ncpu,ilevel)-roff(0,ilevel)
-    nr = soff(ncpu,ilevel)-soff(0,ilevel)
-    call grow_buffers(max(ns,nr)*stride)
-    if (ns > 0) then
-       call gather_kernel<<<(ns*stride+255)/256,256>>>(a, nc, irecv, roff(0,ilevel), ns, sbuf)
+
+    ! Flag and number the copies to send; they are in rank order
+    ncopy = roff(ncpu,ilevel)-roff(0,ilevel)
+    so = 0
+    if (ncopy > 0) then
+       if (allocated(flush_d)) then
+          if (size(flush_d) < ncopy) deallocate(flush_d)
+       endif
+       if (.not. allocated(flush_d)) allocate(flush_d(1:ncopy))
+       call touched_kernel<<<(ncopy+127)/128,128>>>(a, nc, irecv, roff(0,ilevel), ncopy, flush_d)
        call check_cuda(cudaGetLastError())
-       call fill_kernel<<<(ns*stride+255)/256,256>>>(a, nc, irecv, roff(0,ilevel), ns, -0.0_dp)
+       call cub_inclusive_sum(c_loc(flush_d), 1, ncopy)
+       call count_kernel<<<(ncpu+127)/128,128>>>(flush_d, roff_d(0,ilevel), ncpu, nflush_d)
+       call check_cuda(cudaGetLastError())
+       so(1:ncpu) = nflush_d
+    endif
+
+    ! Tell each peer the number of records, and where its range starts in this rank's list
+    do k = 1, npeer(ilevel)
+       r = peers(k,ilevel)
+       sinfo(1,r) = so(r)-so(r-1)
+       sinfo(2,r) = roff(r-1,ilevel)-roff(0,ilevel)
+       call MPI_IRECV(rinfo(1,r), 2, MPI_INTEGER, r-1, count_tag, MPI_COMM_WORLD, requests(2*k-1), info)
+       call MPI_ISEND(sinfo(1,r), 2, MPI_INTEGER, r-1, count_tag, MPI_COMM_WORLD, requests(2*k), info)
+    end do
+    call MPI_WAITALL(2*npeer(ilevel), requests, MPI_STATUSES_IGNORE, info)
+    ri = 0
+    do k = 1, npeer(ilevel)
+       r = peers(k,ilevel)
+       ri(r) = rinfo(1,r)
+    end do
+    do r = 1, ncpu
+       ri(r) = ri(r) + ri(r-1)
+    end do
+
+    if (max(so(ncpu),ri(ncpu)) == 0) return
+    call grow_buffers(max(so(ncpu),ri(ncpu))*(twotondim*nc+1))
+    if (so(ncpu) > 0) then
+       call pack_flush_kernel<<<(ncopy+127)/128,128>>>(a, nc, irecv, roff(0,ilevel), ncopy, flush_d, sbuf)
        call check_cuda(cudaGetLastError())
     endif
-    call exchange(ilevel, roff(:,ilevel), soff(:,ilevel), stride)
-    if (nr > 0) then
+    call exchange(ilevel, so, ri, twotondim*nc+1)
+    if (ri(ncpu) > 0) then
        do k = 1, npeer(ilevel)
           r = peers(k,ilevel)
-          n = soff(r,ilevel)-soff(r-1,ilevel)
+          n = ri(r)-ri(r-1)
           if (n == 0) cycle
-          call add_kernel<<<(n*stride+255)/256,256>>>(a, nc, isend, soff(r-1,ilevel), n, rbuf, &
-               & (soff(r-1,ilevel)-soff(0,ilevel))*stride)
+          call add_flush_kernel<<<(n+127)/128,128>>>(a, nc, isend, soff(r-1,ilevel)-rinfo(2,r), n, rbuf, ri(r-1))
           call check_cuda(cudaGetLastError())
        end do
        call check_cuda(cudaStreamSynchronize(default_stream))
