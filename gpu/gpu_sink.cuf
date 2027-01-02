@@ -7,7 +7,7 @@ module sink_device
   use cudafor
   use feedback_device, only: get_cell_by_key
   use gpu_runner, only: grid, uold, unew, bold, &
-       & sink_xp, sink_vp, sink_mp, sink_tp, sink_jp, sink_idp, sink_tm, sink_idm
+       & sink_xp, sink_vp, sink_mp, sink_tp, sink_jp, sink_idp, sink_tm, sink_idm, sink_log
   implicit none
 
   ! Krumholz et al. 2004 table of alpha = rho/rho_inf for x = r/r_Bondi in [0.01,2]
@@ -261,7 +261,7 @@ contains
     logical :: found
     real(kind=dp) :: xcen(3), xnei(3), x_rel(3), vv(3), v_rel(3), vp(3)
     real(kind=dp) :: w, d, e, ethermal, cs, mp, mtot
-    real(kind=dp) :: rho_gas, cs_gas, m_gas, weighted_bondi, total_divergence
+    real(kind=dp) :: rho_gas, cs_gas, m_gas, weighted_bondi, weighted_rho_inf, total_divergence
     real(kind=dp) :: vel_gas(3)
     real(kind=dp) :: div_right, div_left, v_bondi, bondi_mass, rb, rb_max, r_rel
     real(kind=dp) :: rho_inf, dMBH, dMED
@@ -294,7 +294,7 @@ contains
     ! Accretion outputs, also read by friction and AGN feedback
     ! (zero when accretion is disabled, as on the CPU)
     rho_gas = 0.0_dp; vel_gas = 0.0_dp; cs_gas = 0.0_dp; m_gas = 0.0_dp
-    weighted_bondi = 0.0_dp; total_divergence = 0.0_dp
+    weighted_bondi = 0.0_dp; weighted_rho_inf = 0.0_dp; total_divergence = 0.0_dp
     rho_inf = 0.0_dp; dMBH = 0.0_dp; dMED = 0.0_dp
 
     !===========================================
@@ -404,6 +404,7 @@ contains
              rho_inf = d
           endif
           weighted_bondi = 4.0_dp * pi * rho_inf * rb * rb * v_bondi * lambda_sonic * w
+          weighted_rho_inf = rho_inf * w
        endif
     endif
 
@@ -414,6 +415,7 @@ contains
     cs_gas           = block_reduce_dp_sum(cs_gas)
     m_gas            = block_reduce_dp_sum(m_gas)
     weighted_bondi   = block_reduce_dp_sum(weighted_bondi)
+    weighted_rho_inf = block_reduce_dp_sum(weighted_rho_inf)
     total_divergence = block_reduce_dp_sum(total_divergence)
 
     !-------------------------------------------
@@ -421,7 +423,7 @@ contains
     !-------------------------------------------
     if (j == 0) then
        dMBH = 0.0_dp
-       rho_inf = 0.0_dp
+       rho_inf = weighted_rho_inf
        if (accretion_type == 1) then
           if (use_local_bondi_rate) then
              dMBH = weighted_bondi
@@ -709,6 +711,23 @@ contains
        if (periodic_d(3)) then
           if (sink_xp(ipart, 3) <  0.0_dp) sink_xp(ipart, 3) = sink_xp(ipart, 3) + bs3
           if (sink_xp(ipart, 3) >= bs3   ) sink_xp(ipart, 3) = sink_xp(ipart, 3) - bs3
+       endif
+    endif
+
+    !===========================================
+    ! [E] Quantities for the high frequency dump
+    !===========================================
+    if (j == 0) then
+       sink_log(ipart, 1) = dMBH
+       sink_log(ipart, 2) = dMED
+       sink_log(ipart, 3) = rho_inf
+       sink_log(ipart, 4) = cs_gas
+       sink_log(ipart, 5:6) = 0.0_dp
+       if (agn) then
+          if (s_do_agn) then
+             sink_log(ipart, 5) = s_fbk_mom
+             sink_log(ipart, 6) = s_fbk_ener
+          endif
        endif
     endif
   end subroutine sink_evolution_kernel
@@ -1671,6 +1690,28 @@ contains
 
     end associate
   end subroutine gpu_sink_evolution
+
+  ! =========================================================================
+  ! Copy the sinks of a level and their dump quantities from device to host
+  ! =========================================================================
+  subroutine gpu_copy_sink_log(sim, ilevel, log_host)
+    use ramses_commons, only: ramses_t
+    implicit none
+    type(ramses_t) :: sim
+    integer, intent(in) :: ilevel
+    real(kind=dp), intent(out) :: log_host(1:sim%r%nsinkmax, 1:6)
+    integer :: head, tail
+
+    head = sim%sink%headp(ilevel)
+    tail = sim%sink%tailp(ilevel)
+    sim%sink%xp(head:tail, :) = sink_xp(head:tail, :)
+    sim%sink%vp(head:tail, :) = sink_vp(head:tail, :)
+    sim%sink%jp(head:tail, :) = sink_jp(head:tail, :)
+    sim%sink%mp(head:tail)    = sink_mp(head:tail)
+    sim%sink%idp(head:tail)   = sink_idp(head:tail)
+    log_host(head:tail, :)    = sink_log(head:tail, :)
+    call GPU_Error_Check(__FILE__, __LINE__)
+  end subroutine gpu_copy_sink_log
 
   ! =========================================================================
   ! Host Driver: 56-point sink accretion, friction, AGN feedback and periodic

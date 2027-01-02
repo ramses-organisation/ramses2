@@ -1575,9 +1575,9 @@ subroutine m_read_params(pst)
   endif
 
 #ifdef _CUDA
-  ! The GPU sink evolution does not provide the high frequency sink dump
-  if(sink.and.sink_delta_tout>0)then
-     write(*,*)'Error: sink_delta_tout>0 (high frequency sink dump) is not supported on GPU'
+  ! The GPU mechanical sink evolution does not provide the high frequency sink dump
+  if(sink.and.sink_mechanical.and.sink_delta_tout>0)then
+     write(*,*)'Error: sink_delta_tout>0 (high frequency sink dump) is not supported on GPU with sink_mechanical=.true.'
      nml_ok=.false.
   endif
   ! The GPU hydro has slope_type 0 to 3, and 0 to 2 under MHD

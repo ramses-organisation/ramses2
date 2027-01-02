@@ -809,6 +809,7 @@ subroutine gpu_allocate_sink(sim)
   if (sim%r%clump_finder) allocate(sink_hid(1:sim%r%nsinkmax))
   allocate(sink_idp(1:sim%r%nsinkmax))
   allocate(sink_idm(1:sim%r%nsinkmax))
+  allocate(sink_log(1:sim%r%nsinkmax, 1:6))
   ! Particle scratch and prefix sum arrays
   scan_size = sim%r%nsinkmax
   call ensure_part_swap_capacity(scan_size)

@@ -1,7 +1,7 @@
 module sink_evolution_module
   use rho_fine_module, only: cic_weight, cic_index, tsc_weight, tsc_index, pcs_weight, pcs_index
 #ifdef _CUDA
-  use sink_device, only: gpu_sink_evolution
+  use sink_device, only: gpu_sink_evolution, gpu_copy_sink_log
 #endif
   type :: in_sink_evolution_t
      integer::ilevel
@@ -36,6 +36,7 @@ contains
     else
 #ifdef _CUDA
        call gpu_sink_evolution(pst%s,input%ilevel,output%mass)
+       call dump_sink_device(pst%s,pst%s%sink,input%ilevel,input%texp_old)
 #else
        call sink_evolution(pst%s,pst%s%sink,input%ilevel,input%texp_old,output%mass)
 #endif
@@ -73,11 +74,11 @@ contains
 #ifdef HYDRO
 #if NDIM==3
     ! Local variables
-    real(kind=8)::scale_nH,scale_T2,scale_l,scale_d,scale_t,scale_v,factG,unit_yr ! Units
-    real(kind=8)::dx_loc,vol_loc,current_time,previous_time
+    real(kind=8)::scale_nH,scale_T2,scale_l,scale_d,scale_t,scale_v,factG ! Units
+    real(kind=8)::dx_loc,vol_loc
     integer::nBHnei,nBH_fb_nei
     real(kind=8)::jet_angle,tan_theta,lambda_sonic
-    integer::kk,jj,ii,ipart,istep,istep_previous,idim
+    integer::kk,jj,ii,ipart,idim
     real(kind=8),dimension(1:ndim)::x_rel
     real(kind=8)::r_rel,dmacc_loc
     type(msg_large_realdp)::dummy_large_realdp
@@ -125,19 +126,7 @@ contains
     ! Dump the sinks of this level if a multiple of sink_delta_tout falls
     ! within the time step of this level, so that each sink is dumped once
     ! whatever its level
-    output_file = .false.
-    if(r%sink_delta_tout>0)then
-       unit_yr = 3600*24*365.25
-       ! proper time in Myr (careful in cosmology it is negative)
-       current_time = g%texp * scale_t / g%aexp**2 / unit_yr / 1e6
-       previous_time = texp_old * scale_t / g%aexp**2 / unit_yr / 1e6
-       istep = floor(current_time / r%sink_delta_tout)
-       istep_previous = floor(previous_time / r%sink_delta_tout)
-       if(istep > istep_previous)then
-          p%step_counter = istep
-          output_file = .true.
-       endif
-    endif
+    call check_sink_dump(s,p,texp_old,scale_t,output_file)
 
     !-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-
     ! Prepare for the B-spline interpolation
@@ -303,7 +292,7 @@ contains
     real(kind=8)::d,e,ethermal,r2_sink,v_bondi,cs,velocity
     real(kind=8)::weight,r_rel
     real(kind=8)::d_acc,m_gas,bondi_mass
-    real(kind=8)::weighted_bondi
+    real(kind=8)::weighted_bondi,weighted_rho_inf
     real(kind=8)::div_cell,total_divergence,div_right,div_left
 #if NENER>0
     integer::irad
@@ -343,7 +332,7 @@ contains
     end if
 
     ! Initialise sink information at zero
-    rho_gas=0d0; vel_gas=0d0; cs_gas=0d0; m_gas=0d0; weighted_bondi=0d0; total_divergence=0d0
+    rho_gas=0d0; vel_gas=0d0; cs_gas=0d0; m_gas=0d0; weighted_bondi=0d0; weighted_rho_inf=0d0; total_divergence=0d0
 
     !-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-
     ! Collect local gas information
@@ -477,8 +466,10 @@ contains
           end if
           dMBH_overdt = 4.0d0 * pi * rho_inf * r2_sink * v_bondi * lambda_sonic
           weighted_bondi = weighted_bondi + dMBH_overdt * weight
+          weighted_rho_inf = weighted_rho_inf + rho_inf * weight
        end if
     end do
+    rho_inf = weighted_rho_inf
 
     !-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-
     ! Compute overall accretion rate
@@ -1245,6 +1236,90 @@ contains
     end if
 
   end subroutine psy_function
+  !##############################################################################
+  !##############################################################################
+  !##############################################################################
+  !##############################################################################
+  subroutine check_sink_dump(s,p,texp_old,scale_t,output_file)
+    use ramses_commons, only: ramses_t
+    use pm_commons, only: part_t
+    implicit none
+    type(ramses_t)::s
+    type(part_t)::p
+    real(kind=8)::texp_old,scale_t
+    logical::output_file
+    !==================================================================
+    ! Check if a multiple of sink_delta_tout falls within the time step
+    !==================================================================
+    real(kind=8)::unit_yr,current_time,previous_time
+    integer::istep,istep_previous
+
+    associate(r=>s%r,g=>s%g)
+
+    output_file = .false.
+    if(r%sink_delta_tout>0)then
+       unit_yr = 3600*24*365.25
+       ! proper time in Myr (careful in cosmology it is negative)
+       current_time = g%texp * scale_t / g%aexp**2 / unit_yr / 1e6
+       previous_time = texp_old * scale_t / g%aexp**2 / unit_yr / 1e6
+       istep = floor(current_time / r%sink_delta_tout)
+       istep_previous = floor(previous_time / r%sink_delta_tout)
+       if(istep > istep_previous)then
+          p%step_counter = istep
+          output_file = .true.
+       endif
+    endif
+
+    end associate
+  end subroutine check_sink_dump
+  !##############################################################################
+  !##############################################################################
+  !##############################################################################
+  !##############################################################################
+#ifdef _CUDA
+  subroutine dump_sink_device(s,p,ilevel,texp_old)
+    use amr_parameters, only: dp
+    use ramses_commons, only: ramses_t
+    use pm_commons, only: part_t
+    implicit none
+    type(ramses_t)::s
+    type(part_t)::p
+    integer::ilevel
+    real(kind=8)::texp_old
+    !==================================================================
+    ! High frequency dump of the sinks of this level for the GPU
+    !==================================================================
+    real(kind=8)::scale_nH,scale_T2,scale_l,scale_d,scale_t,scale_v
+    real(kind=dp),dimension(1:s%r%nsinkmax,1:6)::sink_log
+    integer::ipart
+    logical::output_file
+
+    associate(r=>s%r,g=>s%g)
+
+    call units(r,g,scale_l,scale_t,scale_d,scale_v,scale_nH,scale_T2)
+
+    call check_sink_dump(s,p,texp_old,scale_t,output_file)
+    if(.not.output_file .or. p%headp(ilevel)>p%tailp(ilevel))return
+
+    call gpu_copy_sink_log(s,ilevel,sink_log)
+
+    do ipart = p%headp(ilevel), p%tailp(ilevel)
+       if(p%mp(ipart)<=0.0d0 .or. p%idp(ipart)>=100000)cycle
+       if(r%agn)then
+          call dump_sink_data_fine_AGN(s,p,ipart,g%dtnew(ilevel),scale_l,scale_t,scale_d, &
+               &                       dble(sink_log(ipart,1)),dble(sink_log(ipart,2)), &
+               &                       dble(sink_log(ipart,3)),dble(sink_log(ipart,4)), &
+               &                       dble(sink_log(ipart,5)),dble(sink_log(ipart,6)))
+       else
+          call dump_sink_data_fine(s,p,ipart,g%dtnew(ilevel),scale_l,scale_t,scale_d, &
+               &                   dble(sink_log(ipart,1)),dble(sink_log(ipart,2)), &
+               &                   dble(sink_log(ipart,3)),dble(sink_log(ipart,4)))
+       endif
+    end do
+
+    end associate
+  end subroutine dump_sink_device
+#endif
   !##############################################################################
   !##############################################################################
   !##############################################################################
