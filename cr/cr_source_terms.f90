@@ -7,6 +7,7 @@ contains
 !###########################################################
 !###########################################################
 !###########################################################
+#if defined(_CUDA) && defined(DO_CR)
 recursive subroutine r_cr_source_terms(pst,ilevel,input_size)
   use mdl_module
   use ramses_commons, only: pst_t
@@ -23,28 +24,21 @@ recursive subroutine r_cr_source_terms(pst,ilevel,input_size)
      call r_cr_source_terms(pst%pLower,ilevel,input_size)
      call mdl_get_reply(pst%s%mdl,rID,0)
   else
-#if defined(_CUDA) && defined(DO_CR)
      call gpu_cr_source_terms(pst%s,ilevel)
-#else
-     call cr_source_terms(pst%s,ilevel)
-#endif
   endif
 
 end subroutine r_cr_source_terms
+#endif
 !###########################################################
 !###########################################################
 !###########################################################
 !###########################################################
 subroutine cr_source_terms(s,ilevel)
   use amr_parameters, only: ndim, nvector, twondim, twotondim
-  use boundaries, only: init_bound_refine
-  use cache
-  use cache_commons, only: msg_large_realdp
 #ifdef DO_CR
   use cr_flux_module, only: invrotatevec, rotatevec
 #endif
   use cr_parameters, only: ncrgrp, smallecr, cr_lambda, cr_lambda_rad
-  use marshal, only: pack_fetch_refine,unpack_fetch_refine
   use nbors_utils
   use ramses_commons, only: ramses_t
   implicit none
@@ -60,7 +54,6 @@ subroutine cr_source_terms(s,ilevel)
        & (/-1,0,0,1,0,0,0,-1,0,0,1,0,0,0,-1,0,0,1/),(/3,6/))
   integer(kind=8),dimension(0:ndim)::hash_key,hash_nbor
   integer,dimension(1:twondim)::igridn,icelln,refined
-  type(msg_large_realdp)::dummy_large_realdp
   real(kind=8),dimension(1:nvector,1:ndim,1:ncrgrp),save::gradecr_loc,gradpcr_loc
   real(kind=8),dimension(1:3)::vs_loc,vs_grp,bloc
 
@@ -75,7 +68,7 @@ subroutine cr_source_terms(s,ilevel)
   real(kind=8)::scale_nH, scale_T2, scale_l, scale_d, scale_t, scale_v
   real(kind=8)::dtcool, nH, T2_cr, d_egy
   ! -------------------------------------------------------------------
-  associate(r=>s%r,g=>s%g,m=>s%m,mdl=>s%mdl)
+  associate(r=>s%r,g=>s%g,m=>s%m)
   if(r%verbose.and.g%myid==1)write(*,'("   Entering cr_source_terms for level ",I2)')ilevel
   dx = r%boxlen/2**ilevel
   cr_c_two = g%cr_c(ilevel)**2
@@ -88,11 +81,6 @@ subroutine cr_source_terms(s,ilevel)
   endif
 
   hash_key(0)=ilevel+1
-
-  call open_cache(mdl, m, pack_size=storage_size(dummy_large_realdp)/32, &
-       pack=pack_fetch_refine, unpack=unpack_fetch_refine, &
-       init=init_flush_cr_source_terms, flush=pack_flush_cr_source_terms, &
-       combine=unpack_flush_cr_source_terms, bound=init_bound_refine)
 
   call units(r,g,scale_l,scale_t,scale_d,scale_v,scale_nH,scale_T2)
   dtcool = 0d0
@@ -345,123 +333,9 @@ subroutine cr_source_terms(s,ilevel)
      end do ! End loop over octs
   end do ! End loop over cells
 
-  call close_cache(mdl)
-
   end associate
 #endif
 end subroutine cr_source_terms
-!###########################################################
-!###########################################################
-!###########################################################
-!###########################################################
-subroutine init_flush_cr_source_terms(mesh,igrid,hash_key)
-  use amr_commons, only: mesh_t
-  use amr_parameters, only: ndim, twotondim
-  use cache_commons, only: msg_large_realdp
-  use cr_parameters, only: ncruvar
-  use hydro_parameters, only: nvar
-  type(mesh_t)::mesh
-  integer::igrid
-  integer(kind=8),dimension(0:ndim)::hash_key
-
-#ifdef HYDRO
-  integer::ind,ivar
-
-  mesh%grid(igrid)%lev=hash_key(0)
-  mesh%grid(igrid)%ckey(1:ndim)=hash_key(1:ndim)
-  do ivar=1,nvar ! Joki: not sure this is needed. hydro vars are updated though...
-     do ind=1,twotondim
-        mesh%unew(ind,ivar,igrid)=0.0d0
-     enddo
-  enddo
-#ifdef DO_CR
-  do ivar=1,ncruvar
-     do ind=1,twotondim
-        mesh%crunew(ind,ivar,igrid)=0.0d0
-     enddo
-  enddo
-#endif
-#endif
-
-end subroutine init_flush_cr_source_terms
-!###########################################################
-!###########################################################
-!###########################################################
-!###########################################################
-subroutine pack_flush_cr_source_terms(mesh,igrid,msg_size,msg_array)
-  use amr_commons, only: mesh_t
-  use amr_parameters, only: twotondim
-  use cache_commons, only: msg_large_realdp
-  use cr_parameters, only: ncruvar
-  use hydro_parameters, only: nvar
-  type(mesh_t)::mesh
-  integer::igrid
-  integer::msg_size
-  integer,dimension(1:msg_size),optional::msg_array
-
-#ifdef HYDRO
-  integer::ind,ivar
-  type(msg_large_realdp)::msg
-
-  do ivar=1,nvar
-     do ind=1,twotondim
-        msg%realdp_hydro(ind,ivar)=mesh%unew(ind,ivar,igrid)
-     end do
-  end do
-
-#ifdef DO_CR
-  do ivar=1,ncruvar
-     do ind=1,twotondim
-        msg%realdp_cr(ind,ivar)=mesh%crunew(ind,ivar,igrid)
-     end do
-  end do
-#endif
-
-  msg_array=transfer(msg,msg_array)
-#endif
-
-end subroutine pack_flush_cr_source_terms
-!###########################################################
-!###########################################################
-!###########################################################
-!###########################################################
-subroutine unpack_flush_cr_source_terms(mesh,igrid,msg_size,msg_array,hash_key)
-  use amr_commons, only: mesh_t
-  use amr_parameters, only: ndim, twotondim
-  use cache_commons, only: msg_large_realdp
-  use cr_parameters, only: ncruvar
-  use hydro_parameters, only: nvar
-  type(mesh_t)::mesh
-  integer::igrid
-  integer::msg_size
-  integer,dimension(1:msg_size),optional::msg_array
-  integer(kind=8),dimension(0:ndim)::hash_key
-
-#ifdef HYDRO
-  integer::ind,ivar
-  type(msg_large_realdp)::msg
-
-  mesh%grid(igrid)%lev=hash_key(0)
-  mesh%grid(igrid)%ckey(1:ndim)=hash_key(1:ndim)
-  msg=transfer(msg_array,msg)
-
-  do ivar=1,nvar
-     do ind=1,twotondim
-        mesh%unew(ind,ivar,igrid)=mesh%unew(ind,ivar,igrid)+msg%realdp_hydro(ind,ivar)
-     end do
-  end do
-
-#ifdef DO_CR
-  do ivar=1,ncruvar
-     do ind=1,twotondim
-        mesh%crunew(ind,ivar,igrid)=mesh%crunew(ind,ivar,igrid)+msg%realdp_cr(ind,ivar)
-     end do
-  end do
-#endif
-
-#endif
-
-end subroutine unpack_flush_cr_source_terms
 !###########################################################
 !###########################################################
 !###########################################################

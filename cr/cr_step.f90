@@ -7,7 +7,9 @@ contains
 subroutine m_cr_step(pst,ilevel)
   use ramses_commons, only: pst_t
   use cr_godunov_fine_module, only: r_cr_godunov_fine,r_set_crunew,r_set_cruold
+#if defined(_CUDA) && defined(DO_CR)
   use cr_source_terms_module, only: r_cr_source_terms
+#endif
   use cr_upload_module, only: m_cr_upload_fine
   use constants,only: c_cgs
   type(pst_t)::pst
@@ -55,7 +57,9 @@ subroutine m_cr_step(pst,ilevel)
 
      ! Hyperbolic CR solver
      if(r%cr_advect)call r_cr_godunov_fine(pst,ilevel,1)
+#if defined(_CUDA) && defined(DO_CR)
      if(r%cr_advect)call r_cr_source_terms(pst,ilevel,1)
+#endif
 
      ! Set cruold equal to crunew
      call r_set_cruold(pst,ilevel,1)

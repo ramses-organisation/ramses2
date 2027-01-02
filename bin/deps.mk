@@ -31,12 +31,12 @@ cr_boundana.o: amr_commons.o amr_parameters.o cr_parameters.o
 cr_commons.o: amr_parameters.o cr_parameters.o hydro_parameters.o oct_commons.o
 cr_condinit.o: amr_commons.o amr_parameters.o cr_input_condinit.o cr_parameters.o
 cr_flux_module.o: amr_commons.o amr_parameters.o cr_commons.o cr_parameters.o hydro_parameters.o
-cr_godunov_fine.o: amr_commons.o amr_parameters.o boundaries.o cache.o cache_commons.o cr_commons.o cr_parameters.o cr_upload.o hash.o hydro_parameters.o mdl.o mdl_commons.o nbors_utils.o ramses_commons.o
+cr_godunov_fine.o: amr_commons.o amr_parameters.o boundaries.o cache.o cache_commons.o cr_commons.o cr_parameters.o cr_source_terms.o cr_upload.o hash.o hydro_parameters.o mdl.o mdl_commons.o nbors_utils.o ramses_commons.o
 cr_godunov_utils.o: amr_commons.o
 cr_init_flow_fine.o: amr_commons.o amr_parameters.o constants.o cr_input_condinit.o cr_parameters.o mdl.o mdl_commons.o ramses_commons.o
 cr_input_condinit.o: amr_commons.o amr_parameters.o cr_parameters.o mdl.o mdl_commons.o ramses_commons.o
 cr_parameters.o: amr_parameters.o
-cr_source_terms.o: amr_commons.o amr_parameters.o boundaries.o cache.o cache_commons.o cr_parameters.o hydro_parameters.o marshal.o mdl.o mdl_commons.o nbors_utils.o ramses_commons.o
+cr_source_terms.o: amr_parameters.o cr_parameters.o mdl.o mdl_commons.o nbors_utils.o ramses_commons.o
 cr_step.o: amr_parameters.o constants.o cr_godunov_fine.o cr_source_terms.o cr_upload.o mdl.o newdt_fine.o ramses_commons.o update_time.o
 cr_upload.o: amr_commons.o amr_parameters.o cache.o cache_commons.o cr_parameters.o hydro_parameters.o mdl.o mdl_commons.o nbors_utils.o ramses_commons.o
 cross_sections_module.o: constants.o

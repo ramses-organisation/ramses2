@@ -41,6 +41,7 @@ subroutine cr_godunov_fine(s,ilevel)
   use cache_commons
   use cache
   use cr_upload_module, only: pack_fetch_cr, unpack_fetch_cr
+  use cr_source_terms_module, only: cr_source_terms
   use boundaries, only: init_bound_refine
   implicit none
   type(ramses_t)::s
@@ -69,6 +70,7 @@ subroutine cr_godunov_fine(s,ilevel)
      call cr_godfine1(s,igrid,ilevel,m%cr_w%kernel)
   end do
 
+  call cr_source_terms(s,ilevel)
   call close_cache(mdl)
 
   end associate
