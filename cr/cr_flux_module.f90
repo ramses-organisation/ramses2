@@ -70,7 +70,7 @@ SUBROUTINE cmp_cr_flux_tensors(r, kcr, iGrp, cr_c)
         Ecr2=Ecr**2
           ! Magnetic field, needed for M1
         do idim=1,ndim
-          bcell(idim) = 0.5*(kcr%bloc(i,j,k,idim)+kcr%bloc(i,j,k,3+idim))
+          bcell(idim) = kcr%bloc(i,j,k,idim)
         end do
         b_norm2    =SUM(bcell(1:ndim)**2)
         Fcr_norm=SUM(Fcr**2)
@@ -143,7 +143,7 @@ SUBROUTINE cmp_cr_wavespeeds(r, kcr, iGrp, cr_c, dx, dt)
      ! Magnetic field, needed for Dcr along each axis and for bdotgradpcr
      norm=0.
      do idim=1,3
-        bcell(idim) = 0.5*(kcr%bloc(i,j,k,idim)+kcr%bloc(i,j,k,3+idim))
+        bcell(idim) = kcr%bloc(i,j,k,idim)
         norm = norm + bcell(idim)**2
      end do
      norm = max(sqrt(norm), 1d-30)
